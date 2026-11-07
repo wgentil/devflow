@@ -5,7 +5,7 @@ description: Record fresh, attempt-bound verification evidence for Devflow work 
 
 # build-work
 
-Implement the current eligible work item and record fresh attempt-bound evidence. For code, prove actual target RED then GREEN with unchanged locked test hashes. IaC needs plan/policy proof and explicit exact-scope apply authorization; agent configuration needs the recorded baseline/post evaluation.
+Implement the current eligible work item and record fresh attempt-bound evidence. For code, prove actual assertion RED then GREEN with unchanged locked test hashes; use v2 JSON or classified JUnit. IaC needs plan/policy proof and explicit exact-scope apply authorization; agent configuration needs the recorded baseline/post evaluation.
 
 For current review-policy runs, derive the scoped [implementation contract](../../docs/reference/adversarial-review.md#derived-implementation-contracts-and-configured-checks) before dispatch; preserve real clarification text and labeled causal hypotheses. Current defect acceptance requires distinct baseline/corrected source and independent oracle approval.
 
@@ -19,7 +19,7 @@ flowchart LR
     Checks --> Prep{Required context ready?}
     Prep -->|Blocked| Context[Explain phase and resolve preparation]
     Prep -->|Ready| Contract[Derived intent and neighboring cases]
-    Contract --> Source[Same-token RED or explicit qualified recorded RED]
+    Contract --> Source[Assertion RED: v2 JSON or classified JUnit]
     Source --> Work[Current bound verification]
     Work --> Result{Worker outcome}
     Result -->|Complete scoped report| Evidence[Current evidence and next gate]

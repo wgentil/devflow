@@ -256,7 +256,8 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         failed_integrity={}
         if integrity_contract is not None:
             from .test_integrity import parse_test_evidence
-            failed_integrity={**parse_test_evidence(stdout,stderr,report_format),'contract':integrity_contract,'passed':False,
+            failed_integrity={**parse_test_evidence(stdout,stderr,report_format,
+                governing_receipt=state['data'].get('governing_input_receipt')),'contract':integrity_contract,'passed':False,
                 'source_identity':before_observation['source_identity'],'exit_code':exit_code,
                 'stdout_ref':_blob(root,stdout_raw),'stderr_ref':_blob(root,stderr_raw)}
         return {"passed": False, "failure": failure, "exit_code": exit_code,'phase':phase,
@@ -282,7 +283,8 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         from .tool_execution import proof_context
         proof.update(proof_context(run))
         proof['protection_receipts'] = protection_after
-        integrity = {**parse_test_evidence(stdout, stderr, report_format), 'phase': phase,
+        integrity = {**parse_test_evidence(stdout, stderr, report_format,
+            governing_receipt=state['data'].get('governing_input_receipt')), 'phase': phase,
             'contract': integrity_contract, 'semantic_status': 'pending-review', 'source_identity': observation['source_identity'],
             'passed': True, 'exit_code': exit_code, 'stdout_ref': proof['stdout_ref'], 'stderr_ref': proof['stderr_ref']}
         if phase == 'RED':

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "assertion_markers": [
+    "AssertionError",
+    "AssertionFailedError",
+    "assert ",
+    "expect(",
+    "Expected",
+    "toBe",
+    "toEqual"
+  ]
+}

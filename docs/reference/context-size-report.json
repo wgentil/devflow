@@ -1,11 +1,11 @@
 {
-  "aggregate_entry_bytes": 28628,
+  "aggregate_entry_bytes": 28691,
   "baseline": {
     "aggregate_entry_bytes": 65937
   },
   "duplicate_prose_bytes": 15976,
   "entry_bytes": {
-    "skills/build-work/SKILL.md": 3592,
+    "skills/build-work/SKILL.md": 3621,
     "skills/ingest/SKILL.md": 2093,
     "skills/issues/SKILL.md": 2626,
     "skills/migrate/SKILL.md": 1707,
@@ -15,14 +15,14 @@
     "skills/specify/SKILL.md": 2244,
     "skills/stats/SKILL.md": 2101,
     "skills/ux-reviewer/SKILL.md": 1872,
-    "skills/workflow/SKILL.md": 4036
+    "skills/workflow/SKILL.md": 4070
   },
   "schema_version": 1,
   "stage_load_bytes": {
-    "acceptance": 10750,
-    "build-work": 10953,
+    "acceptance": 10784,
+    "build-work": 10982,
     "context": 6348,
-    "implementation": 10953,
+    "implementation": 10982,
     "ingest": 9352,
     "issues": 6566,
     "migrate": 5680,
@@ -35,7 +35,7 @@
     "specify": 9707,
     "stats": 7830,
     "ux-reviewer": 6674,
-    "workflow": 10750
+    "workflow": 10784
   },
   "unit_bytes": {
     "common#1e6f0adae858d8e7": 3702,
@@ -116,7 +116,7 @@
     "guide.workflow.8#1fab5625e73a1d08": 3049,
     "guide.workflow.9#fcc8d853fb00b40d": 2404,
     "host-lifecycle.1#cfedd292c1723bfb": 4919,
-    "procedure.build-work#1e6f0adae858d8e7": 8309,
+    "procedure.build-work#1e6f0adae858d8e7": 8994,
     "procedure.build-work.1#8802045e96dc9375": 5282,
     "procedure.ingest#1e6f0adae858d8e7": 977,
     "procedure.issues#1e6f0adae858d8e7": 1128,
@@ -131,21 +131,21 @@
     "procedure.specify.1#148cd2d22847083f": 3389,
     "procedure.stats#1e6f0adae858d8e7": 1930,
     "procedure.ux-reviewer#1e6f0adae858d8e7": 2837,
-    "procedure.workflow#1e6f0adae858d8e7": 12252,
+    "procedure.workflow#1e6f0adae858d8e7": 12246,
     "procedure.workflow.1#8d1f71859ff19c32": 11435,
-    "procedure.workflow.2#2cf878c42c6d0ea9": 794,
+    "procedure.workflow.2#2cf878c42c6d0ea9": 788,
     "recovery.input-scope#0d522a9ae1c7b207": 1850,
     "recovery.item-reviews#75510150b7dbdb97": 599,
     "recovery.red-source#2d63e3e19961a310": 570,
     "recovery.reverification#2dfd1e346c4b6509": 917,
-    "recovery.runner#9e553683d5623f2b": 925,
+    "recovery.runner#9e553683d5623f2b": 926,
     "review.findings#06fa852c61e0e0ac": 503,
     "routing.escalation#8b77941fdf1f0989": 1579,
     "routing.host-controls#85503ba0e4c8d586": 1701,
     "routing.outcomes#9e7b29b98e841dd6": 1628,
     "routing.task-decisions#c888a6b16adcb56f": 2291,
     "setup.approval#c627a7acf47a5d98": 1149,
-    "skill.build-work#1e6f0adae858d8e7": 3592,
+    "skill.build-work#1e6f0adae858d8e7": 3621,
     "skill.ingest#1e6f0adae858d8e7": 2093,
     "skill.issues#1e6f0adae858d8e7": 2626,
     "skill.migrate#1e6f0adae858d8e7": 1707,
@@ -155,6 +155,6 @@
     "skill.specify#1e6f0adae858d8e7": 2244,
     "skill.stats#1e6f0adae858d8e7": 2101,
     "skill.ux-reviewer#1e6f0adae858d8e7": 1872,
-    "skill.workflow#1e6f0adae858d8e7": 4036
+    "skill.workflow#1e6f0adae858d8e7": 4070
   }
 }

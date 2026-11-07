@@ -210,3 +210,11 @@ flowchart LR
     Bounds --> Red
     Fix -->|Uncertain| Recover[Observed recovery without replacement]
 ```
+
+## Assertion failure phases in JSON and JUnit
+
+Current-policy RED must substantiate a target assertion failure. Use `devflow-test-report-v2` JSON with each failing target declaring `failure_phase: test-assertion`; generic outcome-only JSON does not establish that phase. Setup/import/discovery/teardown errors do not qualify. See the [v2 example](../../docs/examples/target-test-report-v2.json).
+
+With `--report-format junit`, a `<failure>` establishes `test-assertion` when its `type`, `message` or body contains a shipped literal marker: `AssertionError`, `AssertionFailedError`, `assert ` (including its trailing space), `expect(`, `Expected`, `toBe`, or `toEqual`. Matching is case-sensitive. The list is shipped in [junit-assertion-markers.json](../../definitions/junit-assertion-markers.json). `<error>` takes precedence and classifies as `setup-or-runtime`, even if it contains an assertion marker. An unclassified `<failure>` stays `unknown`; neither establishes RED. Independent review still assesses the assertion's oracle and requirement relevance.
+
+An approved JSON governing document may add `"junit_assertion_markers": ["ProjectPredicate"]`. Declare that document through the existing governing-document workflow and approve its exact change. Extensions add literal markers to the shipped list; they cannot remove defaults. Changed governing input still requires the existing reassessment/fresh-run process. Marker settings come from the current approved governing receipt, never from the test report.

@@ -45,9 +45,22 @@ def evaluate_action(action: str, scope: dict, context: dict) -> dict:
     return result
 
 
+def blocked_action_details(decision: dict) -> dict:
+    blockers = list(decision.get('blocker_ids', []))
+    recovery = list(decision.get('recovery', []))
+    message = ', '.join(decision.get('reason_codes', []))
+    if blockers:
+        message += ': ' + ', '.join(blockers)
+    if recovery:
+        message += '\n' + '\n'.join(recovery)
+    return {'message': message, 'blocker_ids': blockers, 'recovery': recovery}
+
+
 def require_action(decision: dict) -> None:
     if decision.get('status') not in {'allow', 'not-applicable'}:
-        raise WorkflowError('ACTION_BLOCKED', ', '.join(decision.get('reason_codes', [])))
+        details = blocked_action_details(decision)
+        message = details.pop('message')
+        raise WorkflowError('ACTION_BLOCKED', message, details)
 
 
 def adopt_enforcement(run: dict, authorization: dict) -> dict:

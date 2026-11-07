@@ -985,3 +985,7 @@ Observed acceptance output retains `requirements` with each planned ID, verdict,
 ## Undefined-name check
 
 Source CI installs development-only `pyflakes==3.4.0` and runs `python scripts/check_undefined_names.py skills scripts tests`. The checker fails on undefined names, undefined locals and syntax/read errors; other pyflakes warnings are outside this check. For local development, install that pinned tool in a development environment before running the command. The installed DevFlow runtime does not depend on pyflakes.
+
+## Action denial details
+
+An `ACTION_BLOCKED` error from `run next` retains exit status 2 and adds `blocker_ids` and `recovery` to its JSON error. The message is `<reason>: <blocker ids>` followed by the recovery line. `host check` and TaskCompleted hook decisions expose those fields at the top level while retaining their existing policy decision and blocking status. A missing item contract is identified as `contract:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE`. Resolve the named evidence blocker before retrying; these diagnostics do not grant approval.

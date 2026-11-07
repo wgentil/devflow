@@ -3,7 +3,7 @@ import json
 from .store import WorkflowError
 
 
-def parse_test_evidence(stdout: str, stderr: str, report_format: str) -> dict:
+def parse_test_evidence(stdout: str, stderr: str, report_format: str, *, governing_receipt: dict | None = None) -> dict:
     from .evidence import _report
     outcomes = _report(stdout, stderr, report_format)
     # Generic failure reports establish outcome, not failure phase or relevance.
@@ -17,6 +17,13 @@ def parse_test_evidence(stdout: str, stderr: str, report_format: str) -> dict:
                     classifications[row['id']] = 'assertion'
                 elif phase in {'setup', 'import', 'discovery', 'teardown'}:
                     classifications[row['id']] = phase
+    elif report_format == 'junit':
+        from .junit_reports import failure_phases
+        phases = failure_phases(stdout, governing_receipt)
+        classifications = {key: 'assertion' if phases.get(key) == 'test-assertion' else phases.get(key, 'unknown')
+                           for key in outcomes}
+        return {'outcomes': outcomes, 'classification': classifications, 'failure_phases': phases,
+                'limitation': 'JUnit assertion markers establish phase; independent review establishes business-rule relevance.'}
     return {'outcomes': outcomes, 'classification': classifications,
             'limitation': 'Generic reports do not substantiate assertion phase or business-rule relevance.'}
 

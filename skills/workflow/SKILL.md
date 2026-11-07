@@ -77,4 +77,4 @@ See [governing guidance](../../docs/reference/governing-inputs.md).
 
 For blocked reviewer routing, follow [scoped consent](../review-work/GUIDE.md#run-scoped-observed-reviewer-choice): exact human approval, observed high effort, unvalidated suitability and unchanged gates/budgets. Never invent mappings or revisions.
 
-Malformed delegation returns `NATIVE_INPUT_REQUIRED`.
+Malformed delegation: `NATIVE_INPUT_REQUIRED`. Denials expose `blocker_ids`/`recovery`.

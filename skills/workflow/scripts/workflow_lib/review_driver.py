@@ -324,7 +324,7 @@ def run_orchestration(location:Path,request:dict,operation_id:str,max_actions:in
 def _verification_failure(adapter,execution_id):
     """Re-read retained raw failure; this never creates a passing verifier proof."""
     from .test_integrity import parse_test_evidence
-    _,subject=adapter.read()
+    state,subject=adapter.read()
     if adapter.session:
         execution=subject.get('executions',{}).get(execution_id,{})
         result=execution.get('result',{}) if execution.get('status')=='failed' else {}
@@ -347,7 +347,8 @@ def _verification_failure(adapter,execution_id):
                 value=target.read_bytes();need(hashlib.sha256(value).hexdigest()==target.parent.name+target.name,'Raw failure content changed.')
                 return value.decode()
             stdout=raw(integrity['stdout_ref']);stderr=raw(integrity['stderr_ref'])
-        parsed=parse_test_evidence(stdout,stderr,integrity['contract']['report_format'])
+        parsed=parse_test_evidence(stdout,stderr,integrity['contract']['report_format'],
+            governing_receipt=state.get('data',{}).get('governing_input_receipt'))
         need(parsed['outcomes']==integrity['outcomes'] and parsed['classification']==integrity['classification'],'Actual raw failure differs from recorded outcome.')
         return {'execution_id':execution_id,'source_identity':source,'integrity':deepcopy(integrity)}
     except (WorkflowError,KeyError,OSError,UnicodeError,ValueError):return None

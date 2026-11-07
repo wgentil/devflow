@@ -708,3 +708,11 @@ For this permission, the approving human must be distinct from known reviewer an
 ### Malformed delegation requests
 
 If host delegation receives a JSON array or another non-object value, it returns `NATIVE_INPUT_REQUIRED`. Supply a request object through the host integration. No additional runtime package is required; the undefined-name CI check is source-development tooling.
+
+### Blocked-action recovery
+
+When work is blocked, DevFlow reports the specific blocker IDs and recovery instructions. A missing implementation contract is named `contract:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE`; ask the agent to record the item’s approved behavior contract against current source, then retry. Host completion remains blocked until the required evidence exists.
+
+### Assertion reports for verification
+
+For current-policy RED evidence, supply v2 JSON with `failure_phase: test-assertion`, or a JUnit assertion failure matching the shipped markers. Error-only and unclassified failure reports cannot establish RED. Approved governing JSON documents may extend the marker list. See the [build report contract](../skills/build-work/GUIDE.md#assertion-failure-phases-in-json-and-junit).

@@ -1,0 +1,10 @@
+{
+  "schema": "devflow-test-report-v2",
+  "tests": [
+    {
+      "id": "sync.upserts_existing_row",
+      "outcome": "failed",
+      "failure_phase": "test-assertion"
+    }
+  ]
+}

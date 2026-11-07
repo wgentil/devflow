@@ -587,3 +587,7 @@ The agent supplies an explicit bounded context for authorized reviewers and veri
 ## Host delegation input errors
 
 `host delegation-prepare` requires a JSON object. A non-object request returns the JSON error `NATIVE_INPUT_REQUIRED` with exit status 2. Source CI checks undefined Python names separately from runtime tests.
+
+## Blocked-action diagnostics
+
+`run next`, `host check` and TaskCompleted decisions expose top-level `blocker_ids` and `recovery`. Their message shows the policy reason, a colon and comma-separated blocker IDs, then the recovery instructions on following lines. For example, a missing implementation contract names `contract:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE`; inspect the named blocker and supply its required evidence before retrying. Completion decisions retain their existing `blockers` and `policy_decision` fields. No `host complete-task` command exists.
