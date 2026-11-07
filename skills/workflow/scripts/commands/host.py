@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 from .journal import add_journal_options
+from workflow_lib.store import WorkflowError
 
 
 def register_commands(parser):
@@ -87,7 +88,6 @@ def _dispatch(parsed):
         from workflow_lib.bootstrap import initialize_project
         return initialize_project(Path(parsed.project_dir), Path(parsed.root) if parsed.root else None,
                                   parsed.operation_id if parsed.operation_id_explicit else '', parsed.expected_version)
-    from workflow_lib.store import WorkflowError
     from workflow_lib.host_projection import read_host
     from workflow_lib.hosts import binding_for_session
     if parsed.host_command == 'brief':
@@ -276,7 +276,6 @@ def _repair_task_index(data, result, root):
 
 def _repair_retired_task_indexes(data, current, root):
     from workflow_lib.host_locators import read_locator, write_task_index
-    from workflow_lib.store import WorkflowError
     # Attachment and exact retries repair stale project hints from retired
     # session metadata without expanding any retired run or review payload.
     from workflow_lib.storage_format import detect_layout

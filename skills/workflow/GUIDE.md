@@ -583,3 +583,7 @@ flowchart LR
 ```
 
 The agent supplies an explicit bounded context for authorized reviewers and verifies human/agent actor separation. Independent acceptance output seals its requirement-level decisions; a caller cannot substitute them at acceptance. Readiness and the prepared delivery manifest disclose any unvalidated reviewer suitability used by the run. A genuine released-validated route remains available without selecting the run-scoped authorization.
+
+## Host delegation input errors
+
+`host delegation-prepare` requires a JSON object. A non-object request returns the JSON error `NATIVE_INPUT_REQUIRED` with exit status 2. Source CI checks undefined Python names separately from runtime tests.

@@ -155,7 +155,6 @@ helpers yourself; no user environment variables or direct Python setup are neede
 Capture `version` while loading these instructions and retain its release descriptor.
 Call `host init --project-dir <actual host working directory> --operation-id <unique ID>`.
 Use the returned control root and stable repo ID. Select a run only when one is
-unambiguous; ask a concise selection question for multiple runs. Initialization
-never approves specs or creates a run without its ordinary prerequisites.
+unambiguous; ask a concise selection question for multiple runs. Malformed delegation returns `NATIVE_INPUT_REQUIRED`; initialization never approves specs.
 
 For stale completed code, use [reverification](../build-work/REFERENCE.md#reverify-completed-work).

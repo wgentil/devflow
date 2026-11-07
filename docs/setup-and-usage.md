@@ -704,3 +704,7 @@ The native host must report the actual provider, model and high-effort setting. 
 The unmodified v0.3.19 plugin does not provide this route. This route is available in v0.3.20. Reload the upgraded plugin and explicitly refresh the host attachment under the ordinary upgrade checks. Updating repository source does not update an installed plugin or automatically unblock an existing run. Claude remains ineligible while its adapter cannot report effective reasoning effort.
 
 For this permission, the approving human must be distinct from known reviewer and implementer agents. Independent acceptance retains the reviewer's requirement-level verdicts and evidence; the agent cannot replace them with its own conclusions. The delivery approval artifact also discloses unvalidated reviewer suitability. A genuinely validated reviewer remains an available alternative when its released mapping is eligible.
+
+### Malformed delegation requests
+
+If host delegation receives a JSON array or another non-object value, it returns `NATIVE_INPUT_REQUIRED`. Supply a request object through the host integration. No additional runtime package is required; the undefined-name CI check is source-development tooling.

@@ -981,3 +981,7 @@ The [selection example](examples/review-model-authorization.json) uses an illust
 Authorized native reviewer requests must include a positive explicit `context_max_bytes` (for example, 32768), alongside their `review_authorization_hash`; absence/null/boolean/invalid limits block before reservation or backend creation. Known attached and historical reviewer-agent identities cannot supply consent or revocation, and human consent actors cannot later attach as reviewer agents.
 
 Observed acceptance output retains `requirements` with each planned ID, verdict, citations and rationale. Its versioned `observed-acceptance-output/v1` seal covers these decisions; `run accept` must submit exactly those independent requirements. Historical semantic hashes remain unchanged. An opted-in acceptance scope may subsequently use a genuinely released-validated native receipt, with the same complete output provenance, instead of a selected authorization.
+
+## Undefined-name check
+
+Source CI installs development-only `pyflakes==3.4.0` and runs `python scripts/check_undefined_names.py skills scripts tests`. The checker fails on undefined names, undefined locals and syntax/read errors; other pyflakes warnings are outside this check. For local development, install that pinned tool in a development environment before running the command. The installed DevFlow runtime does not depend on pyflakes.

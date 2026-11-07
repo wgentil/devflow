@@ -4,6 +4,17 @@ on:
     branches: [main, feat/windows-portability, fix/native-windows-compatibility, fix/bandpick-prompt-hook-latency, feat/archive-backed-control-state]
   pull_request:
 jobs:
+  undefined-names:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install development lint tool
+        run: python -m pip install pyflakes==3.4.0
+      - name: Reject undefined names
+        run: python scripts/check_undefined_names.py skills scripts tests
   python:
     timeout-minutes: 90
     strategy:
