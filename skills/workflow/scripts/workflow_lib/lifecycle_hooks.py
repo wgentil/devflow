@@ -8,8 +8,9 @@ import sys
 import time
 from uuid import uuid4
 
-from .context_artifacts import inspect_context_artifact, store_context_artifact
+from .context_artifacts import store_context_artifact
 from .document_units import canonical, digest
+from .hook_envelopes import project_control, load_control
 from .process_transport import JsonLineProcess
 from .store import WorkflowError
 
@@ -111,10 +112,11 @@ def execute_hook(name: str, request: dict, *, max_bytes: int, deadline_seconds: 
         result = check_context_regressions(Path(request['fixture_root']))
     body = {'status': 'allow', 'reason_code': 'HOOK_COMPLETE', 'result': result,
             'source_hashes': source_hashes, 'configuration_hash': config_hash, 'artifact_refs': []}
-    if len(canonical(body)) > max_bytes - 768:
+    if ('work_items' in result or 'implementation_contracts' in result
+            or len(canonical(body)) > max_bytes - 768):
         ref = store_context_artifact(root, result, {'hook': name, 'request_hash': digest(request)})
         # Keep current control-state decisions visible beside the complete artifact.
-        envelope = {k: v for k, v in result.items() if k not in {'task_view', 'budget', 'units', 'content', 'stdout', 'stderr'}}
+        envelope = project_control(result)
         body['result'] = {**envelope, 'full_result_artifact_id': ref['artifact_id']}
         body['artifact_refs'] = [ref]
         if len(canonical(body)) > max_bytes - 768:
@@ -131,14 +133,12 @@ def _prepared_response(root,prepared,*,deadline_seconds=5,max_bytes=8192,require
         response=_dispatch_worker('prepare-context',{'root':str(Path(root).resolve()),'run_id':prepared.scope['run_id'],
             'preparation_ref':reference,'binding_hash':prepared.binding_hash},deadline_seconds=deadline_seconds,max_bytes=max_bytes,required=required)
         if response['status']=='allow':
-            result=response['result']
-            if result.get('full_result_artifact_id'):result=inspect_context_artifact(root,result['full_result_artifact_id'])
+            result=load_control(root,response['result'],expected=prepared.payload['envelope'])
             assert_preparation_current(root,prepared,prepared._state)
             result=finish_prepared(prepared,result,response.get('elapsed_ms',0))
             if response['result'].get('full_result_artifact_id'):
                 ref=store_context_artifact(root,result,{'hook':'prepare-context','binding_hash':prepared.binding_hash})
-                response['result']={**{k:v for k,v in response['result'].items() if k!='preparation'},
-                    'full_result_artifact_id':ref['artifact_id'],'preparation':result['preparation']}
+                response['result']={**project_control(result), 'full_result_artifact_id':ref['artifact_id']}
                 response['artifact_refs']=[ref]
             else:response['result']=result
             for _ in range(10):
@@ -185,8 +185,7 @@ def prepared_context(root: Path, run: dict, envelope: dict, item_ids: list[str],
     try:
         response=_prepared_response(root,prepared)
         if response['status']!='allow':raise WorkflowError(response['reason_code'],'Required context preparation failed.',{'phase':'composition','hook':response,**response.get('details',{})})
-        result=response['result']
-        if result.get('full_result_artifact_id'):result=inspect_context_artifact(root,result['full_result_artifact_id'])
+        result=load_control(root,response['result'],expected=prepared.payload['envelope'])
         from .context_preparation import assert_preparation_current
         assert_preparation_current(root,prepared,prepared._state)
         if on_prepared is not None:

@@ -86,7 +86,8 @@ budget. The internal runner accepts explicit recorded overrides (1,024–1,048,5
 output bytes and up to 3,600 seconds). Process-tree cleanup follows timeout or
 overflow. Results record effective limits, elapsed time, exact output bytes,
 input/config/source identities and complete artifact references. Large prepared
-views use a bounded reference response that the caller explicitly loads.
+views use verified body references; internal callers hydrate the complete result.
+The fixed wrapper reserve is 768 bytes within the 8,192-byte default wire cap.
 
 Required context failure blocks the dependent operation. Advisory formatting or
 telemetry failure exposes a diagnostic and preserves the original verifier verdict,
@@ -242,3 +243,37 @@ preparation and attempt commits preserve historical package references. Explicit
 inspection and full audit still restore complete logical detail. Legacy public
 roots retain replay until explicitly migrated through the maintenance interface. Preparation also checks layout/generation changes and reserves
 in-flight content so maintenance cannot remove it during composition or dispatch.
+
+## Hook body references
+
+Claude hook briefs always carry work items and implementation contracts by
+reference, even when their bodies are small. Lifecycle context-hook responses use
+the same projection whenever either field is present. `control_projection_version: 1`
+distinguishes reference rows from full bodies:
+
+- `work_items` retains ordered `{id, binding_hash}` rows; `work_item_count` is their
+  count. Each binding hash is the canonical digest of that exact full item body.
+- `implementation_contracts.records` retains ordered `{id, contract_hash}` rows,
+  where IDs use contract scope keys such as `item:W1`. `count` reports their number;
+  `required` and the existing aggregate `binding` remain unchanged.
+- The lifecycle `full_result_artifact_id` identifies the complete result. The
+  Claude brief uses `artifact_ref.artifact_id`. The document-only artifact inside
+  `task_view` is a different reference and does not supply item/contract bodies.
+
+Agents load the verified artifact before using full bodies. The existing artifact
+inspector checks the content address, builder version, size and safe location;
+missing or corrupt bytes remain errors. The lifecycle parent also matches IDs,
+order, counts, hashes and remaining decisions to that artifact and its original
+bound preparation before returning full bodies. Internal run/host briefs,
+checkpoint/delta processing, native prompts and delegation retain complete views.
+The Python `hook_envelopes.load_control` boundary checks a projected envelope
+against its verified artifact; direct inspection alone does not approve work.
+
+Status/reason, blockers/recovery, attempt/token, stage, package and clarification
+bindings stay inline. Neither the 8,192-byte cap nor the 768-byte lifecycle wrapper
+reserve changes. A body reference cannot waive a gate or a full-context budget.
+If remaining mandatory decisions alone exceed the output bound,
+`HOOK_OUTPUT_OVERFLOW` still blocks; callers must not suppress it. Legacy full
+artifacts remain inspectable without conversion. Third-party consumers of inline
+bodies must adopt verified reference loading; reference rows are not full objects.
+See the [developer example](examples/hook-body-references.md).

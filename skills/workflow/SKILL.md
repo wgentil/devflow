@@ -9,6 +9,8 @@ Resolve the bundled helper; require Python 3.11+, capture `version`, and run `ho
 
 Inspect read-only; verify worker input bytes. Follow journal gates, eligible attempts and the active token. Require independent item/branch/acceptance reviews, hardening and exact-head delivery. After recording delivery, ask once whether to update the [DevFlow Codex site](https://devflow-field-guide.waygent.chatgpt.site/); update it only if accepted.
 
+Verify full hook artifacts before using item/contract reference bodies.
+
 For [maintenance](GUIDE.md#control-state-maintenance), inspect read-only; apply an authorized exact plan and preserve history.
 
 Read [invariants](../../docs/reference/workflow-invariants.md), stage sections and [delegation routing](../../docs/reference/task-routing.md#task-decisions). The harness runs helpers; preserve user constraints.
@@ -20,7 +22,7 @@ flowchart LR
     Mode -->|Change| Checks[Live inputs and effective settings]
     Checks --> Prep{Required context ready?}
     Prep -->|Blocked| Context[Explain phase and resolve preparation]
-    Prep -->|Ready| ReviewRoute[For reviewers check mapping or exact scoped consent]
+    Prep -->|Ready| ReviewRoute[Verify bodies and reviewer mapping or scoped consent]
     ReviewRoute --> Work[Stage or bounded repair]
     Work --> Result{Worker outcome}
     Result -->|Complete scoped report| Evidence[Current coverage and next gate]
@@ -39,11 +41,11 @@ flowchart LR
 
 For stale completed code, use [reverification](../build-work/REFERENCE.md#reverify-completed-work).
 
-For context timeout, stale preparation or mandatory overflow, follow [preparation recovery](../../docs/context-efficiency.md#preparation-recovery) before starting work.
+For timeout, stale preparation or mandatory overflow, use [preparation recovery](../../docs/context-efficiency.md#preparation-recovery) before work.
 
 ## Documentation
 
-Read the matching [procedures](REFERENCE.md) and [guide section](GUIDE.md) before verification, review or recovery. User entry: [quick start](../../docs/quick-start.md).
+Before work read [procedures](REFERENCE.md) and [guide sections](GUIDE.md). User entry: [quick start](../../docs/quick-start.md).
 
 ## Work orchestration
 

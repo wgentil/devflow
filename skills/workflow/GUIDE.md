@@ -3,8 +3,9 @@
 Run next/retry/brief now return complete bounded task views; attached clients can
 use `host brief`. See [context selection and limits](../../docs/context-efficiency.md).
 Attached session start/compaction/handoff rebuild full context. A prompt refresh timeout is advisory; required context and completion checks still apply. See [host recovery](../../docs/hosts.md#prompt-refresh-and-timeouts). A reference-only hook
-response must be explicitly loaded before model work. Native invocations receive
-full context once, after required preparation succeeds.
+response carries item/contract IDs, hashes and counts. The agent loads its verified
+artifact for full bodies before work; native invocations receive hydrated context
+once after required preparation succeeds. See [body references](../../docs/context-efficiency.md#hook-body-references).
 
 Start with the [complete setup and initialization guide](../../docs/setup-and-usage.md). For native Windows, distinguish core/runtime, installed-package and signed-in gates in the [platform matrix](../../docs/windows-validation.md). Live Windows event/worker/handoff acceptance remains unverified; WSL2 is a separate target.
 

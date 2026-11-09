@@ -69,3 +69,12 @@ commands cannot assert this native provenance. Acceptance retains its ordinary
 `acceptance` stage and independent requirements-review role.
 
 Known attached and prior reviewer-agent actors cannot act as the human consent authority; recorded consent actors cannot attach as reviewer agents later. Explicit positive `context_max_bytes` is required for authorized calls. In opted-in acceptance, `review_report_kind: observed-acceptance-output/v1` identifies the versioned seal retaining requirement verdicts/citations, for both authorized and subsequent genuinely validated native routes. Historical semantic hashes remain unchanged.
+
+## Hook brief body loading
+
+Claude hook briefs always expose item/contract IDs, hashes and counts rather than
+full bodies. Agents load the verified full artifact before work. The shared parent
+hydrates complete context for internal/native consumers; summary rows grant no
+execution or completion authority. Attempt, stage, package, clarification and
+blocking decisions stay inline. [Wire fields and recovery](../context-efficiency.md#hook-body-references)
+retain the 8,192-byte cap, artifact checks and ordinary gates.

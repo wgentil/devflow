@@ -263,3 +263,13 @@ Default released-mapping resolution is unchanged. Native receipt admission must
 also validate the current authorization; consent alone is not execution evidence.
 
 Authorized review requests must supply an explicit positive context budget before reservation or launch. Acceptance after scope opt-in can use either the selected authorization or a genuinely released-validated native route; both must bind the independent requirement verdicts and citations to actual output. Default historical acceptance hashes are unchanged.
+
+## Verified hook bodies in worker context
+
+Hook item/contract rows are references, not complete intent. The parent verifies
+the full artifact and reference/preparation bindings before checkpoints, native
+prompt construction or interactive delegation consume the bodies. Native workers
+receive full context once; a reference-only host brief must be inspected before
+agent work. Artifact or control overflow failures remain blockers. This changes
+context transport only, with no model launch, receipt or eligibility exception.
+See [body references](context-efficiency.md#hook-body-references).

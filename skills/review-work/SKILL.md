@@ -5,11 +5,11 @@ description: Prepare content-bound review packages and record independent Devflo
 
 # review-work
 
-Review current item/branch/acceptance packages independently. Verify full input bytes before/after dispatch; return exact `review_input_ref` and `reviewed_inputs`. Cover changes, requirements and cited obligations. No self-approval.
+Review item/branch/acceptance packages independently. Hydrate item/contract references from verified artifacts. Check full input bytes before/after dispatch; return exact `review_input_ref` and `reviewed_inputs`. Cover changes, requirements and cited obligations; never self-approve.
 
 Current-policy test review requires independent oracle authority, behavior-to-assertion mapping and relevant discrimination; see [test quality](../../docs/reference/adversarial-review.md#test-quality-assessment).
 
-Bind real independent invocations to perspective/package and eligible route; retain requested/resolved/observed settings. Preparation or advisory candidates cannot prove coverage.
+Bind independent invocations to perspective/package and eligible route; retain requested/resolved/observed settings. Preparation/advisory candidates prove no coverage.
 
 Read package/rework procedures; renew affected evidence after rework. UX reports/digests are inputs. PRs require full diff, exact head and confirmed status; never merge implicitly.
 
@@ -18,7 +18,7 @@ Read [invariants](../../docs/reference/workflow-invariants.md), stage sections a
 ```mermaid
 flowchart LR
     Scope[Workflow package or canonical standalone Git root] --> Checks[Live checks and shared invariants]
-    Checks --> Inputs[Complete scoped item inputs or whole-tree checks]
+    Checks --> Inputs[Complete inputs and verified full bodies]
     Inputs --> Eligibility[Released mapping or exact run-scoped consent]
     Eligibility --> Model[Trusted observed settings and intact input]
     Model --> Quality[Independent oracle and discrimination]

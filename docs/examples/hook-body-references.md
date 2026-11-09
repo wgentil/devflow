@@ -1,0 +1,37 @@
+# Hook body reference inspection
+
+This optional developer example uses illustrative IDs/hashes. Replace them with
+actual returned values; placeholders are not approvals or usable artifact IDs.
+Plugin users ask their agent to load the verified artifact and need no shell setup.
+
+A lifecycle result contains fields of this form alongside unchanged decisions:
+
+```json
+{
+  "control_projection_version": 1,
+  "work_items": [{"id": "W1", "binding_hash": "ACTUAL_ITEM_BODY_HASH"}],
+  "work_item_count": 1,
+  "implementation_contracts": {
+    "required": true,
+    "binding": "ACTUAL_CONTRACT_BINDING",
+    "records": [{"id": "item:W1", "contract_hash": "ACTUAL_CONTRACT_HASH"}],
+    "count": 1
+  },
+  "full_result_artifact_id": "ACTUAL_FULL_RESULT_ID"
+}
+```
+
+Using the conventions in the [developer reference](../developer-cli.md), inspect
+that actual full result, rather than the document-only `task_view` artifact:
+
+```sh
+df context-artifact inspect --root "$CONTROL" --id ACTUAL_FULL_RESULT_ID
+```
+
+For Claude, select `artifact_ref.artifact_id` from the hook brief instead. The
+inspector verifies the content address before returning complete bodies. Check
+ordered IDs, counts and body/contract hashes against those bodies before use;
+the shared Python `hook_envelopes.load_control` boundary performs that check and
+returns the full object. Internal consumers keep their existing full-view APIs.
+A missing, corrupt or mismatched reference is a refusal, not permission to work.
+See [the complete wire contract](../context-efficiency.md#hook-body-references).

@@ -2,9 +2,9 @@
 
 ## Work orchestration
 
-The coordinator selects skills, runs helpers and arranges independent reviews.
-The journal enforces gates. Legacy opted-in repair launches one worker for a
-failed configured gate. See the explicit [bounded state upgrade](../../docs/reference/adversarial-review.md#bounded-orchestration-state).
+The coordinator selects skills/helpers and independent reviewers; the journal
+enforces gates. Legacy opt-in repair launches one worker per failed configured
+gate; see [bounded state upgrade](../../docs/reference/adversarial-review.md#bounded-orchestration-state).
 
 ```mermaid
 flowchart TD
@@ -15,7 +15,7 @@ flowchart TD
     Reassess --> Fresh["Fresh run when governing digest changed"]
     Fresh --> Plan
     Init["Discover Git project and initialize/resume"] --> Attach["Explicit host/session binding"]
-    Attach --> Context["project-context: resolve scoped context"] --> Ground["First-use ground interview: inspect evidence, close material decisions"]
+    Attach --> Context["project-context: resolve context and verify artifact bodies"] --> Ground["First-use ground interview: inspect evidence, close material decisions"]
     Ground --> Spec["specify: create or refine requirements and Mermaid diagram"]
     Sources["ingest: index source evidence"] -.-> Spec
     Issues["issues: capture and group complete snapshot"] -.-> Spec
@@ -149,12 +149,15 @@ After recording each completed build's delivery outcome, including a ready-to-me
 
 ## Explicit project initialization
 
-When the user invokes workflow, resolve `scripts/run.py` relative to this loaded
-skill directory. Detect an existing Python 3.11+ interpreter and invoke bundled
-helpers yourself; no user environment variables or direct Python setup are needed.
-Capture `version` while loading these instructions and retain its release descriptor.
+Resolve `scripts/run.py` relative to this skill. Use an existing Python 3.11+
+and run bundled helpers for the user; no user environment variables or direct
+Python setup. Capture `version` at load and retain its release descriptor.
 Call `host init --project-dir <actual host working directory> --operation-id <unique ID>`.
-Use the returned control root and stable repo ID. Select a run only when one is
-unambiguous; ask a concise selection question for multiple runs. Initialization never approves specs. Action denials expose `blocker_ids`/`recovery`.
+Retain its root/repo IDs. Select an unambiguous run; ask which run when several
+exist. Initialization never approves specs. Denials expose `blocker_ids`/`recovery`.
 
 For stale completed code, use [reverification](../build-work/REFERENCE.md#reverify-completed-work).
+
+## Hook body references
+
+Hook rows use ID/hash refs; verify full artifacts before body use. [Wire contract](../../docs/context-efficiency.md#hook-body-references).

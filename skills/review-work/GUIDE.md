@@ -9,11 +9,9 @@ Commands below are optional developer reference and use its `df` function and pa
 
 ## Purpose and prerequisites
 
-For delegated model work, the harness supplies [task facts](../../docs/reference/task-routing.md#task-decisions). Load controls/recovery sections only when needed; prepared interactive requests do not start workers.
+The harness supplies delegated [task facts](../../docs/reference/task-routing.md#task-decisions). Load controls/recovery when needed; preparation starts no workers.
 
-Prepare review packages and record reports from genuinely separate invocations.
-The implementer and each reviewer role need distinct actors. Capture exact base
-and current head for each reviewed repository; include all relevant repositories.
+Load verified hook artifacts for item/contract bodies. Prepare packages and record reports from separate invocations and distinct implementer/reviewer actors. Capture exact base/head for every relevant repository.
 
 ## Package and item-review example
 

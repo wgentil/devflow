@@ -123,3 +123,17 @@ Review summaries retain eligibility, suitability and unknown revision metadata
 in portable JSON, Markdown and CSV exports.
 
 Authorized reviewer calls require explicit positive `context_max_bytes`. Acceptance records retain requirements under a separate versioned output seal; historical semantic hashes do not change. Scope opt-in makes provenance mandatory, while still allowing a genuinely released-validated native acceptance receipt. Known attached/detached agent identities cannot authorize or revoke consent; consent actors cannot later become reviewer agents. Prepared delivery manifests and readiness disclose the unvalidated eligibility basis and unknown revisions.
+
+## Hook body references
+
+Inline hook item/contract rows contain IDs, hashes and counts. Load the complete
+verified artifact before using bodies; the helper validates their correspondence
+and returns full views to internal consumers. Decision fields stay inline and
+control-only overflow still blocks. See [the wire contract](../../docs/context-efficiency.md#hook-body-references).
+
+```mermaid
+flowchart LR
+    Inline[Inline decisions and body references] --> Verify[Verify artifact and bindings]
+    Verify --> Full[Complete item and contract bodies]
+    Full --> Stage[Independent review consumer]
+```

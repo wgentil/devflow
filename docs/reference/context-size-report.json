@@ -1,9 +1,9 @@
 {
-  "aggregate_entry_bytes": 28691,
+  "aggregate_entry_bytes": 28736,
   "baseline": {
     "aggregate_entry_bytes": 65937
   },
-  "duplicate_prose_bytes": 15976,
+  "duplicate_prose_bytes": 15761,
   "entry_bytes": {
     "skills/build-work/SKILL.md": 3621,
     "skills/ingest/SKILL.md": 2093,
@@ -11,15 +11,15 @@
     "skills/migrate/SKILL.md": 1707,
     "skills/plan-work/SKILL.md": 2419,
     "skills/project-context/SKILL.md": 2333,
-    "skills/review-work/SKILL.md": 3605,
+    "skills/review-work/SKILL.md": 3636,
     "skills/specify/SKILL.md": 2244,
     "skills/stats/SKILL.md": 2101,
     "skills/ux-reviewer/SKILL.md": 1872,
-    "skills/workflow/SKILL.md": 4070
+    "skills/workflow/SKILL.md": 4084
   },
   "schema_version": 1,
   "stage_load_bytes": {
-    "acceptance": 10784,
+    "acceptance": 10798,
     "build-work": 10982,
     "context": 6348,
     "implementation": 10982,
@@ -29,13 +29,13 @@
     "plan-work": 8870,
     "planning": 8870,
     "project-context": 6348,
-    "review": 10088,
-    "review-work": 10088,
+    "review": 10040,
+    "review-work": 10040,
     "specification": 9707,
     "specify": 9707,
     "stats": 7830,
     "ux-reviewer": 6674,
-    "workflow": 10784
+    "workflow": 10798
   },
   "unit_bytes": {
     "common#1e6f0adae858d8e7": 3702,
@@ -78,7 +78,7 @@
     "guide.project-context.5#e5ffb998f64803c0": 113,
     "guide.project-context.6#c6e9779cd2c67ab4": 2980,
     "guide.project-context.7#ab498915a4bc51b9": 4356,
-    "guide.review-work#401c80edd6cd7e3e": 490,
+    "guide.review-work#401c80edd6cd7e3e": 411,
     "guide.review-work.2#a6a739f6b7486707": 1123,
     "guide.review-work.3#dfeec7039d3aef8e": 907,
     "guide.review-work.4#eb2901bfec6392e3": 592,
@@ -115,7 +115,7 @@
     "guide.workflow.7#efe49938aab31de8": 867,
     "guide.workflow.8#1fab5625e73a1d08": 3049,
     "guide.workflow.9#fcc8d853fb00b40d": 2404,
-    "host-lifecycle.1#cfedd292c1723bfb": 4919,
+    "host-lifecycle.1#cfedd292c1723bfb": 4920,
     "procedure.build-work#1e6f0adae858d8e7": 8994,
     "procedure.build-work.1#8802045e96dc9375": 5282,
     "procedure.ingest#1e6f0adae858d8e7": 977,
@@ -125,15 +125,15 @@
     "procedure.project-context#1e6f0adae858d8e7": 4158,
     "procedure.project-context.1#866caac64ee2ccdc": 1430,
     "procedure.project-context.2#b826364728fa0c69": 1880,
-    "procedure.review-work#1e6f0adae858d8e7": 9893,
+    "procedure.review-work#1e6f0adae858d8e7": 10497,
     "procedure.review-work.1#972f29c8a2ac7304": 5930,
     "procedure.specify#1e6f0adae858d8e7": 3411,
     "procedure.specify.1#148cd2d22847083f": 3389,
     "procedure.stats#1e6f0adae858d8e7": 1930,
     "procedure.ux-reviewer#1e6f0adae858d8e7": 2837,
-    "procedure.workflow#1e6f0adae858d8e7": 12246,
-    "procedure.workflow.1#8d1f71859ff19c32": 11435,
-    "procedure.workflow.2#2cf878c42c6d0ea9": 788,
+    "procedure.workflow#1e6f0adae858d8e7": 12237,
+    "procedure.workflow.1#8d1f71859ff19c32": 11425,
+    "procedure.workflow.2#2cf878c42c6d0ea9": 625,
     "recovery.input-scope#0d522a9ae1c7b207": 1850,
     "recovery.item-reviews#75510150b7dbdb97": 599,
     "recovery.red-source#2d63e3e19961a310": 570,
@@ -151,10 +151,10 @@
     "skill.migrate#1e6f0adae858d8e7": 1707,
     "skill.plan-work#1e6f0adae858d8e7": 2419,
     "skill.project-context#1e6f0adae858d8e7": 2333,
-    "skill.review-work#1e6f0adae858d8e7": 3605,
+    "skill.review-work#1e6f0adae858d8e7": 3636,
     "skill.specify#1e6f0adae858d8e7": 2244,
     "skill.stats#1e6f0adae858d8e7": 2101,
     "skill.ux-reviewer#1e6f0adae858d8e7": 1872,
-    "skill.workflow#1e6f0adae858d8e7": 4070
+    "skill.workflow#1e6f0adae858d8e7": 4084
   }
 }

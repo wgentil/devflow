@@ -6,6 +6,7 @@ from .host_locators import read_locator, locator_path, read_task_index
 from .hosts import binding_for_session
 from .host_completion import check_completion, host_brief
 from .store import WorkflowError, _atomic_json
+from .hook_envelopes import project_control, HOST_OMITTED, HOST_MESSAGE
 
 
 def evaluate(project_dir, session_id, event, task_id=None):
@@ -71,12 +72,13 @@ def evaluate(project_dir, session_id, event, task_id=None):
     fingerprint=brief['fingerprint']
     checkpoint_id=brief['checkpoint']['id']
     encoded=json.dumps(brief,separators=(',',':'))
-    if len(encoded.encode()) > 8192:
+    if ('work_items' in brief or 'implementation_contracts' in brief
+            or len(encoded.encode()) > 8192):
         from .context_artifacts import store_context_artifact
         ref=store_context_artifact(root,brief,{'binding_id':binding['binding_id'],'revision':binding['revision']})
-        brief={key:value for key,value in brief.items() if key not in {'task_view','budget'}}
+        brief=project_control(brief,omitted=HOST_OMITTED)
         brief.update(reason_code='FULL_CONTEXT_REFERENCE',context_complete=False,artifact_ref=ref,
-            message='Load the complete context artifact before proceeding; this inline envelope contains control state only.')
+            message=HOST_MESSAGE)
         if len(json.dumps(brief,separators=(',',':')).encode('utf-8')) > 8192:
             return {'status':'block','reason_code':'HOOK_OUTPUT_OVERFLOW','message':'Mandatory control state exceeds inline budget; inspect host brief.'}
     path.parent.mkdir(parents=True,exist_ok=True)

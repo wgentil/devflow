@@ -20,6 +20,13 @@ The internal Python lifecycle runner defaults to five seconds and 8,192 output
 bytes. Required preparation stops on errors; advisory diagnostics preserve verifier
 outcomes. See [hook limits and behavior](context-efficiency.md#portable-lifecycle-hooks).
 
+Context hooks return `work_items` as ID/body-hash rows with `work_item_count`;
+contract rows carry scope IDs/recorded hashes and `count`. Inspect the full
+`full_result_artifact_id`, or the Claude brief's `artifact_ref.artifact_id`, before
+using those bodies. Native/internal callers hydrate automatically after validation.
+[Reference format and example](examples/hook-body-references.md) retains every
+inline decision and the existing hook/body limits.
+
 Use `df docs --discover` for active documentation, `--include-history` for explicit
 history. Ingest supports `--include-history`, repeated `--required-path`, and
 `--output-mode refs`. Inspect returned content with

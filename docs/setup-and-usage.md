@@ -68,8 +68,8 @@ Local source-package testing is described in the optional [developer guide](deve
 
 Run/host briefs include complete bounded task context. Required missing/oversized
 inputs stop the operation; optional omissions are named. Session start, compaction
-and handoff rebuild full context. Load complete referenced artifacts before model
-work. Focused feedback and failure digests preserve full verification gates. See
+and handoff rebuild full context. Hook item/contract rows are IDs, hashes and
+counts; the agent loads verified full artifacts for their bodies before model work. Focused feedback and failure digests preserve full verification gates. See
 [context behavior and measurement limits](context-efficiency.md).
 
 ## Initialize a project
