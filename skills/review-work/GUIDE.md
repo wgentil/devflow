@@ -11,7 +11,7 @@ Commands below are optional developer reference and use its `df` function and pa
 
 The harness supplies delegated [task facts](../../docs/reference/task-routing.md#task-decisions). Load controls/recovery when needed; preparation starts no workers.
 
-Load verified hook artifacts for item/contract bodies. Prepare packages and record reports from separate invocations and distinct implementer/reviewer actors. Capture exact base/head for every relevant repository.
+Hydrate verified hook item/contract bodies. Use separate invocations and distinct implementer/reviewer actors; bind exact base/head per repo. Preserve sealed [report fields](REFERENCE.md#sealed-report-fields).
 
 ## Package and item-review example
 

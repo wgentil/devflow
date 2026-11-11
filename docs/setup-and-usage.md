@@ -647,6 +647,12 @@ commit range or working tree and external session output. It defaults to report 
 source edits and project command execution need separate authorization. Explicit bounded repair is available after exact scope authorization; missing
 eligible mappings still block automatic specialist work. See [current review scope](reference/adversarial-review.md).
 
+When recording a sealed review, retain its complete report, including blockers
+and reviewed file order. Each blocker needs a reason and next action. Do not
+remove those fields to force admission: altered sealed output still refuses, and
+a recorded block remains nonpassing. Ask the agent to diagnose mismatches using
+the [report field contract](../skills/review-work/REFERENCE.md#sealed-report-fields).
+
 Finding grouping uses evidence in existing independent reviews, retains every original obligation and never resets limits. [Finding lineage](reference/adversarial-review.md#finding-lineage-and-dispositions) describes atomic member closure and distinct resolved/rejected/deferred/waived outcomes; diagnostics cannot authorize current-policy resolution or rejection.
 
 An explicit [bounded orchestration policy](reference/adversarial-review.md#bounded-orchestration-state) now exposes shared workflow/session next actions and actual clarification text. It preserves clocks, spending and original obligations. Configuration/status do not run a loop. Explicit [bounded execution](reference/adversarial-review.md#bounded-live-execution) now runs authorized steps through actual tools and independent native reviewers. Ask the agent to fix the selected findings within finite limits; missing eligibility or business authority remains blocked. Standalone review stays report-only until the fix request is bound to its exact editable scope.

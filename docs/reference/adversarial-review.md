@@ -197,6 +197,17 @@ compact effective review references. Scope contains `role` and optional `item_id
 See [report shape](../examples/adversarial-report.json); its placeholder identities
 are illustrative and cannot serve as verification or approval evidence.
 
+Workflow report admission retains optional `blockers` and `reviewed_files` without
+dropping, sorting or rewriting them. Each blocker has nonempty string `reason`
+and `next_action`; extra fields remain intact. Reviewed files are nonempty path
+strings, preserved in their reported order, and do not replace `reviewed_inputs`.
+Supplied arrays are copied independently; absence and empty arrays retain their
+existing meanings. The actual-output semantic seal is unchanged and still refuses
+changed nonempty fields. Matching nonpassing reports remain nonpassing. This
+producer correction does not rewrite historical decisions or authorize admission
+of a changed old report. See [exact field handling](../../skills/review-work/REFERENCE.md#sealed-report-fields)
+and the [illustrative blocked report](../examples/sealed-review-report.json).
+
 
 ## Finding lineage and dispositions
 

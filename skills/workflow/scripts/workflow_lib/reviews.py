@@ -230,6 +230,19 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict) ->
               "findings": report["findings"], "review_id": hashlib.sha256(
                   _canonical({"package": package_hash, "actor": actor, "invocation": invocation,
                               "report": report}).encode()).hexdigest()}
+    if 'blockers' in report:
+        blockers = report['blockers']
+        if (not isinstance(blockers, list) or any(
+                not isinstance(row, dict) or not isinstance(row.get('reason'), str)
+                or not row['reason'].strip() or not isinstance(row.get('next_action'), str)
+                or not row['next_action'].strip() for row in blockers)):
+            raise ValueError('review blockers need nonempty reason and next_action strings')
+        review['blockers'] = deepcopy(blockers)
+    if 'reviewed_files' in report:
+        files = report['reviewed_files']
+        if not isinstance(files, list) or any(not isinstance(path, str) or not path.strip() for path in files):
+            raise ValueError('reviewed_files must be an array of nonempty path strings')
+        review['reviewed_files'] = deepcopy(files)
     if enforcement_version(run) == 1:
         if report.get('perspective') is not None:
             perspective = report['perspective']

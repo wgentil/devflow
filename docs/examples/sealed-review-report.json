@@ -1,0 +1,22 @@
+{
+  "package_hash": "ACTUAL_PACKAGE_HASH",
+  "perspective": "architecture",
+  "verdict": "block",
+  "findings": [],
+  "blockers": [
+    {
+      "reason": "A required review input is unavailable.",
+      "next_action": "Restore the original input, verify the complete package and request independent review."
+    }
+  ],
+  "reviewed_files": [
+    "src/retention.py"
+  ],
+  "review_input_ref": "ACTUAL_REQUIRED_ARTIFACT_ID",
+  "reviewed_inputs": [
+    {
+      "repo_id": "app",
+      "path": "src/retention.py"
+    }
+  ]
+}

@@ -5,7 +5,7 @@ description: Prepare content-bound review packages and record independent Devflo
 
 # review-work
 
-Review item/branch/acceptance packages independently. Hydrate item/contract references from verified artifacts. Check full input bytes before/after dispatch; return exact `review_input_ref` and `reviewed_inputs`. Cover changes, requirements and cited obligations; never self-approve.
+Review item/branch/acceptance independently. Hydrate verified item/contract bodies. Check full input bytes before/after dispatch; return exact `review_input_ref` and `reviewed_inputs`. Cover changes, requirements and cited obligations; never self-approve. Keep sealed fields intact.
 
 Current-policy test review requires independent oracle authority, behavior-to-assertion mapping and relevant discrimination; see [test quality](../../docs/reference/adversarial-review.md#test-quality-assessment).
 
@@ -21,7 +21,7 @@ flowchart LR
     Checks --> Inputs[Complete inputs and verified full bodies]
     Inputs --> Eligibility[Released mapping or exact run-scoped consent]
     Eligibility --> Model[Trusted observed settings and intact input]
-    Model --> Quality[Independent oracle and discrimination]
+    Model --> Quality[Oracle, discrimination and intact seal]
     Quality --> Coverage[Latest current independent perspectives]
     Coverage --> Work[Stage responsibility]
     Work --> Result{Worker outcome}

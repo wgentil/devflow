@@ -137,3 +137,32 @@ flowchart LR
     Verify --> Full[Complete item and contract bodies]
     Full --> Stage[Independent review consumer]
 ```
+
+
+## Sealed report fields
+
+`review record` preserves optional `blockers` and `reviewed_files` exactly as the
+reviewer reported them. `blockers` must be an array of objects with nonempty
+string `reason` and `next_action`; additional fields and nested evidence remain
+intact. `reviewed_files` must be an array of nonempty path strings. Array order,
+text and values are retained without sorting or normalization; stored arrays do
+not alias the caller's report. Absent fields stay absent and supplied empty arrays
+stay empty. `reviewed_files` does not replace repository-qualified `reviewed_inputs`
+or grant coverage. The verdict is retained; recording a block does not grant pass.
+
+The existing actual-output seal binds every nonempty field. Validation and exact
+copying precede its unchanged comparison. Malformed fields or altered sealed
+content refuse; never omit blockers, rewrite a report, or reseal output to admit
+it. Existing historical decisions are not backfilled or relabelled. See the
+[blocked report example](../../docs/examples/sealed-review-report.json).
+
+In a self-hosted repair, invoke a fresh `python -B` process using the candidate
+worktree's helper. Observe source and explicitly refresh release attachments
+before packaging/review; current fingerprints, complete package verification and
+the original seal comparison still apply. A commit is not the helper's source
+selector. Commit an exact reviewed tree only after the required acceptance.
+
+`verify_review_input` remains content-read-only but takes a writable storage pin
+and lock. Truly read-only reviewer sandboxes may report this limitation. A GC-safe
+read-only inspection facility is a Phase 2 candidate, not part of this repair;
+never claim that helper verified an input when its lock acquisition failed.
