@@ -121,7 +121,7 @@ def resolve_workflow_review(data,binding,context,policy,*,diagnostic=False,autho
 def dispatch_workflow_review(root,request,operation_id):
     from .host_projection import read_host
     from .hosts import validate_binding
-    from .native_runtime import policy,preferences,invoke
+    from .native_runtime import policy,preferences,invoke,inspect_agent_messages
     root=Path(root).resolve();state=read_host(root,request=request,operation_id=operation_id);data=state['data']
     binding=data.get('host_bindings',{}).get(request.get('binding_id'))
     need(binding,'Attach an independent reviewer to the exact current package.')
@@ -132,11 +132,13 @@ def dispatch_workflow_review(root,request,operation_id):
         cached=subject.get('model_receipts',{}).get(request.get('invocation_id'),{})
         if cached.get('dispatch') is False and cached.get('review_request_hash'):
             need(cached['review_request_hash']==client_hash and cached.get('operation_id')==operation_id,'Review identity belongs to another request.')
+            inspect_agent_messages(root,cached)
             return {**cached,'next_action':'inspect-review-receipt-and-reconcile-if-uncertain','replayed':True}
     if prior:
         need(prior.get('review_request_hash')==client_hash and prior.get('operation_id')==operation_id,'Review invocation identity belongs to another exact request.')
         if prior.get('status')=='running':raise WorkflowError('NATIVE_INVOCATION_ACTIVE','Inspect and reconcile the stopped worker; never relaunch an uncertain specialist.')
         cached=subject['model_receipts'][request['invocation_id']]
+        inspect_agent_messages(root,cached)
         return {**cached,**({'next_action':'inspect-review-receipt-and-reconcile-if-uncertain'} if cached.get('status')!='allow' else {}),'replayed':True}
     binding=validate_binding(data,binding['binding_id'],request.get('revision'))
     need(binding.get('role')!='implementer' and request.get('perspective')==binding.get('perspective'),'Bind the explicit perspective to its independent reviewer.')
@@ -157,6 +159,7 @@ def dispatch_workflow_review(root,request,operation_id):
     native_request={**deepcopy(request),'stage':'acceptance' if scope['role']=='acceptance' else 'review',
         'access':'read-only','review_request_hash':client_hash}
     result=invoke(root,native_request,operation_id)
+    inspect_agent_messages(root,result)
     if result.get('status')!='allow':return {**result,'next_action':'inspect-review-receipt-and-reconcile-if-uncertain'}
     return result
 

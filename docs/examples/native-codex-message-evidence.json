@@ -1,0 +1,55 @@
+{
+  "evidence": {
+    "invocation_id": "fixture-only",
+    "invocation_ref": "codex://fixture-thread",
+    "items": [
+      {
+        "id": "progress",
+        "phase": "commentary",
+        "text": "Inspecting required sources: 進捗.",
+        "type": "agentMessage"
+      },
+      {
+        "id": "answer",
+        "phase": "final_answer",
+        "text": "{\"verdict\":\"block\",\"findings\":[]}",
+        "type": "agentMessage"
+      }
+    ],
+    "schema_version": 1,
+    "scope": {
+      "binding_id": "fixture-binding",
+      "revision": 1
+    },
+    "thread_id": "fixture-thread"
+  },
+  "purpose": "Illustrative only; no live invocation, workflow permission or accepted review.",
+  "receipt_fields": {
+    "agent_messages_hash": "2789725122e606823443e6fa389b6c8dcfb90ede0d510515e0e352988f174414",
+    "agent_messages_ref": "artifacts/sha256/27/89725122e606823443e6fa389b6c8dcfb90ede0d510515e0e352988f174414",
+    "report_selection": {
+      "final_answer_count": 1,
+      "message_count": 2,
+      "mode": "phased",
+      "phase_counts": {
+        "commentary": 1,
+        "final_answer": 1,
+        "null": 0,
+        "partial_answer": 0,
+        "unknown": 0
+      },
+      "reason_code": "SINGLE_FINAL_ANSWER",
+      "selected_item_id": "answer",
+      "status": "selected"
+    }
+  },
+  "selected_id_encoding_example": {
+    "decode": "JSON-decode selected_item_id only when this encoding tag is present. Encodable IDs have no new tag and retain their original representation.",
+    "purpose": "Illustrative metadata only; original ID remains in the bound raw message.",
+    "report_selection": {
+      "selected_item_id": "\"\\ud800\"",
+      "selected_item_id_encoding": "json-string-ascii"
+    }
+  },
+  "serialization": "Sorted compact ASCII-escaped JSON; all decoded raw message values round-trip."
+}

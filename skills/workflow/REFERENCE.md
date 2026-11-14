@@ -2,8 +2,7 @@
 
 ## Work orchestration
 
-The coordinator selects skills/helpers and independent reviewers; the journal
-enforces gates. Legacy opt-in repair launches one worker per failed configured
+Coordinator selects skills/helpers and independent reviewers; journal gates apply. Legacy opt-in repair launches one worker per failed configured
 gate; see [bounded state upgrade](../../docs/reference/adversarial-review.md#bounded-orchestration-state).
 
 ```mermaid
@@ -124,14 +123,14 @@ Unconfigured tests are not enforced. Gap discovery/interviews are agent-led;
 `spec gaps` lists recorded unanswered questions and approval does not currently
 reject them automatically. Migration delivery also requires recorded predecessor
 and parity evidence. Resume any stage from journaled run status and gate status.
-Hardening gates default to command exit status. When a scanner is configured
-with `json-report` version 1, require a valid `{"findings":[]}` report: missing
-or malformed output and nonempty findings block advancement even if the command
-exits zero. Keep the configured report contract bound to its journaled proof.
+Hardening defaults to exit status. A `json-report` v1 scanner needs valid
+`{"findings":[]}`; missing/malformed output or findings block even on exit zero.
+Bind its configured contract to its journaled proof. See the
+[timeout schema](../../docs/usage.md#gate-command-timeouts).
 See [specify](../specify/SKILL.md), [build-work](../build-work/SKILL.md) and
 [review-work](../review-work/SKILL.md) for the focused flows.
 
-Use the bundled helper to inspect or advance a workflow. Supply an explicit control root for stateful commands; loading this skill does not create files. Devflow supports context, repository registration, approved requirements, validated plans, resumable attempts, attempt-bound code/IaC/agent-evaluation proof, independent review records, requirement acceptance, and exact-head delivery manifests. Infrastructure apply, hardening tools, external PR creation, merge execution, and cleanup remain conditional on configured tools and explicit user authorization.
+Use the bundled helper to inspect or advance a workflow. Supply an explicit control root for stateful commands; loading this skill creates no files. Devflow supports context, repository registration, approved requirements, validated plans, resumable attempts, attempt-bound code/IaC/agent-evaluation proof, independent review records, requirement acceptance, and exact-head delivery manifests. Infrastructure apply, hardening tools, external PR creation, merge execution, and cleanup remain conditional on configured tools and explicit user authorization.
 
 [Optional helper commands](../../docs/developer-cli.md).
 
@@ -161,3 +160,5 @@ For stale completed code, use [reverification](../build-work/REFERENCE.md#reveri
 ## Hook body references
 
 Hook rows use ID/hash refs; verify full artifacts before body use. [Wire contract](../../docs/context-efficiency.md#hook-body-references).
+
+[UTF8/replay](../../docs/native-models.md#native-report-phases).

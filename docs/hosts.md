@@ -306,3 +306,17 @@ invocation; changing independent stage/perspective identity remains prohibited.
 With an explicitly selected [review orchestration policy](reference/adversarial-review.md#bounded-orchestration-state), host briefs/resume views expose the current deterministic next action and actual pending question. This metadata does not start a hook loop or satisfy verification.
 
 The [bounded review driver](reference/adversarial-review.md#bounded-live-execution) uses actual native/session producers and current scope. It never substitutes host instructions for an executed receipt. Unknown launches retain their claims and require observed recovery; actual implementation and independent specialist roles retain their separate model policies.
+
+## Codex final-answer evidence
+
+Native Codex progress is retained with its original message phases. One declared
+final answer supplies report text; a missing or ambiguous final blocks report
+admission. All-null legacy streams keep their previous handling. See
+[native report phases](native-models.md#native-report-phases) for
+raw evidence, inspection, refusal and historical-output rules. This changes no
+model/effort authorization or workflow gate.
+
+Malformed UTF-8 final answers terminate with a journaled, unsealed refusal; raw
+message values remain lossless. Public review dispatch verifies retained phase
+evidence on both first return and cached replay. See the native report rules
+above for the separate public `next_action` recovery field and legacy behaviour.

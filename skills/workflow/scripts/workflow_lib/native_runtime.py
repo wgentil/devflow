@@ -20,6 +20,72 @@ from .native_models import NativeCache, CodexBackend, ClaudeBackend, NativeError
 from .host_completion import host_brief
 from .evidence import _blob
 
+def _message_blob(root, reference, expected_hash=None):
+    """Read only the exact confined content-addressed native evidence object."""
+    def refuse():
+        raise WorkflowError('NATIVE_MESSAGE_EVIDENCE_INVALID', 'Missing, corrupt or substituted native message evidence.')
+    if not isinstance(reference, str): refuse()
+    parts = reference.split('/')
+    if len(parts) != 4 or parts[:2] != ['artifacts', 'sha256']: refuse()
+    identifier = parts[2] + parts[3]
+    if len(parts[2]) != 2 or len(identifier) != 64 or any(c not in '0123456789abcdef' for c in identifier): refuse()
+    if expected_hash is not None and identifier != expected_hash: refuse()
+    root = Path(root).resolve(); path = root.joinpath(*parts)
+    if any(candidate.is_symlink() for candidate in (path, path.parent, path.parent.parent, path.parent.parent.parent)): refuse()
+    try:
+        if not path.resolve().is_relative_to(root) or not path.is_file(): refuse()
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise WorkflowError('NATIVE_MESSAGE_EVIDENCE_INVALID', 'Native evidence is unavailable.') from exc
+    if hashlib.sha256(raw).hexdigest() != identifier: refuse()
+    return raw
+
+
+def inspect_agent_messages(root, receipt):
+    """Verify new evidence against its journal-held receipt; old receipts stay legacy."""
+    fields = ('agent_messages_ref', 'agent_messages_hash', 'report_selection')
+    if not any(field in receipt for field in fields): return None
+    def need(value):
+        if not value: raise WorkflowError('NATIVE_MESSAGE_EVIDENCE_INVALID', 'Native message evidence differs from its actual receipt.')
+    need(all(field in receipt for field in fields))
+    try:
+        value = json.loads(_message_blob(root, receipt['agent_messages_ref'], receipt['agent_messages_hash']))
+    except (ValueError, UnicodeError) as exc:
+        raise WorkflowError('NATIVE_MESSAGE_EVIDENCE_INVALID', 'Malformed native message evidence.') from exc
+    need(isinstance(value, dict) and set(value) == {'schema_version', 'invocation_id', 'invocation_ref', 'thread_id', 'scope', 'items'})
+    need(value['schema_version'] == 1 and value['invocation_id'] == receipt.get('invocation_id')
+         and value['invocation_ref'] == receipt.get('invocation_ref') and value['scope'] == receipt.get('scope'))
+    need(isinstance(value['thread_id'], str) and value['invocation_ref'] == 'codex://' + value['thread_id'])
+    need(isinstance(value['items'], list) and all(isinstance(item, dict) and item.get('type') == 'agentMessage' for item in value['items']))
+    from .native_models import select_agent_message_output
+    output, selection = select_agent_message_output(value['items'])
+    need(selection == receipt['report_selection'])
+    if receipt.get('transport_completed') is True:
+        need(_message_blob(root, receipt.get('output_ref')) == output.encode('utf-8'))
+    return value
+
+
+def _retain_agent_messages(root, binding, identifier, scope, backend, result):
+    if binding['host'] != 'codex': return
+    items = result.pop('agent_messages', None)
+    if items is None: items = getattr(backend, 'agent_messages', None)
+    # Older injected/retained producers have no message stream; never invent one.
+    if not isinstance(items, list): return
+    from .native_models import select_agent_message_output
+    _, selection = select_agent_message_output(items)
+    configured = getattr(backend, 'configured', None)
+    configured = configured if isinstance(configured, dict) else {}
+    invocation = result.get('invocation_ref') or configured.get('invocation_ref')
+    if not invocation: return
+    result.setdefault('invocation_ref', invocation)
+    value = {'schema_version': 1, 'invocation_id': identifier, 'invocation_ref': invocation,
+             'thread_id': configured.get('thread_id'), 'scope': deepcopy(scope), 'items': deepcopy(items)}
+    raw = json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(',', ':')).encode('utf-8')
+    result.update(agent_messages_ref=_blob(root, raw), agent_messages_hash=hashlib.sha256(raw).hexdigest(),
+                  report_selection=selection)
+    _message_blob(root, result['agent_messages_ref'], result['agent_messages_hash'])
+
+
 @contextmanager
 def _native_lease(path):
     with path.open('a+b') as handle:
@@ -190,6 +256,7 @@ def invoke(root,request,operation_id):
     if prior:
         if prior.get('request_hash')!=request_hash or prior.get('operation_id')!=operation_id:raise WorkflowError('OPERATION_CONFLICT','Invocation ID belongs to another request.')
         if prior['status']=='running':raise WorkflowError('NATIVE_INVOCATION_ACTIVE','Invocation is already running; inspect native status and reconcile only after it stops.')
+        inspect_agent_messages(root, run['model_receipts'][identifier])
         return {**run['model_receipts'][identifier],'replayed':True}
     binding=validate_binding(data,request['binding_id'],request['revision'])
     parity=check_release(binding['release'],release_descriptor(),1)
@@ -235,6 +302,7 @@ def invoke(root,request,operation_id):
         if prior:
             if prior.get('request_hash')!=request_hash or prior.get('operation_id')!=operation_id:raise WorkflowError('OPERATION_CONFLICT','Invocation ID belongs to another request.')
             if prior['status']=='running':raise WorkflowError('NATIVE_INVOCATION_ACTIVE','Interrupted launcher requires explicit stopped-worker reconciliation.')
+            inspect_agent_messages(root, run['model_receipts'][identifier])
             return {**run['model_receipts'][identifier],'replayed':True}
         binding=validate_binding(data,request['binding_id'],request['revision'])
         enforcement_effect = None
@@ -444,6 +512,9 @@ def invoke(root,request,operation_id):
             else:result['dispatch']=False
             # Backend completion is independent of the worker's semantic report.
             result['transport_completed'] = result.get('status') == 'completed' and bool(result.get('invocation_ref'))
+            if result.get('report_selection', {}).get('reason_code') == 'UNENCODABLE_FINAL_ANSWER':
+                result.update(status='interrupted', error_kind='unavailable',
+                              reason_code='UNENCODABLE_FINAL_ANSWER')
             if task_facts is not None and result.get('status') == 'completed':
                 from .routing_receipts import project_worker_result
                 result=project_worker_result(result,invocation_scope(binding,run,stage,{}))
@@ -452,13 +523,14 @@ def invoke(root,request,operation_id):
                 invocation_id=identifier, consumer_id=binding['session_id'],
                 configuration_bytes=len(native_input['configuration_text'].encode('utf-8')), turn_bytes=len(prompt.encode('utf-8')),
                 runtime_usage=explicit_runtime_usage(result.get('usage')))
-            if controlled_review:
+            if controlled_review and result.get('status') == 'completed':
                 from .adversarial_reviews import seal_actual_report
                 if acceptance_controlled:
                     from .review_authorizations import seal_acceptance_output
                     result['review_report_hash'] = seal_acceptance_output(result.get('output', ''))
                 else:
                     result['review_report_hash']=seal_actual_report(result.get('output',''))
+            _retain_agent_messages(root,binding,identifier,start['expected_scope'],backend,result)
             result['output_ref']=_blob(root,result.pop('output',''))
         except NativeError as exc:
             if context:invalidate(root,binding,context)
@@ -466,6 +538,7 @@ def invoke(root,request,operation_id):
                 failure={'status':'block','reason_code':exc.code,'error_kind':exc.error_kind,'message':str(exc)}
                 return abort_specialist(failure) if controlled_review else failure
             result={'status':'interrupted','error_kind':exc.error_kind,'reason_code':exc.code}
+            _retain_agent_messages(root,binding,identifier,start['expected_scope'],backend,result)
         except WorkflowError as exc:
             if started:
                 actual=result if isinstance(result,dict) else {}
@@ -474,12 +547,15 @@ def invoke(root,request,operation_id):
                     failed['transport_completed']=True
                     failed['output_ref']=_blob(root,failed.pop('output',''))
                 if not invoked:failed['dispatch']=False
+                _retain_agent_messages(root,binding,identifier,start['expected_scope'],backend,failed)
                 _commit(root,operation_id+':native-finish','native-finish',finish_request(failed),binding)
             raise
         except BaseException:
             if started:
+                failed={'status':'interrupted','error_kind':'unavailable','reason_code':'NATIVE_EXECUTION_INTERRUPTED'}
+                _retain_agent_messages(root,binding,identifier,start['expected_scope'],backend,failed)
                 if backend:backend.close();backend=None
-                _commit(root,operation_id+':native-finish','native-finish',finish_request({'status':'interrupted','error_kind':'unavailable','reason_code':'NATIVE_EXECUTION_INTERRUPTED'}),binding)
+                _commit(root,operation_id+':native-finish','native-finish',finish_request(failed),binding)
             raise
         finally:
             if backend:backend.close()

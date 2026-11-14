@@ -1,10 +1,10 @@
 # workflow usage guide
 
-Run next/retry/brief now return complete bounded task views; attached clients can
+Run next/retry/brief return complete bounded task views; attached clients can
 use `host brief`. See [context selection and limits](../../docs/context-efficiency.md).
-Attached session start/compaction/handoff rebuild full context. A prompt refresh timeout is advisory; required context and completion checks still apply. See [host recovery](../../docs/hosts.md#prompt-refresh-and-timeouts). A reference-only hook
+Attached session start/compaction/handoff rebuild full context. A prompt refresh timeout is advisory; required context and completion checks still apply. See [host recovery, UTF8 and replay](../../docs/hosts.md#prompt-refresh-and-timeouts). A reference-only hook
 response carries item/contract IDs, hashes and counts. The agent loads its verified
-artifact for full bodies before work; native invocations receive hydrated context
+artifact for full bodies before work; native workers receive hydrated context
 once after required preparation succeeds. See [body references](../../docs/context-efficiency.md#hook-body-references).
 
 Start with the [complete setup and initialization guide](../../docs/setup-and-usage.md). For native Windows, distinguish core/runtime, installed-package and signed-in gates in the [platform matrix](../../docs/windows-validation.md). Live Windows event/worker/handoff acceptance remains unverified; WSL2 is a separate target.
@@ -14,7 +14,7 @@ Commands below are optional developer reference and use its `df` function and pa
 
 ## Purpose and prerequisites
 
-For delegated model work, the harness supplies [task facts](../../docs/reference/task-routing.md#task-decisions). Load controls/recovery sections only when needed; prepared interactive requests do not start workers.
+For delegated model/report work, the harness supplies [task facts](../../docs/reference/task-routing.md#task-decisions). Load controls/recovery sections only when needed; prepared requests start no workers.
 
 Coordinate the whole process shown in [SKILL.md](SKILL.md). Begin with registered
 repositories, resolved context, a human-approved specification and a validated
@@ -72,15 +72,14 @@ verification and affected reviews, then reruns the gate with a new operation ID.
 Interrupted execution reports `EXECUTION_INTERRUPTED`; a new execution requires
 a new ID. Exact successful retries return committed proof without running again.
 
-The default gate uses `exit-status`: exit zero passes, and command output is not
-interpreted. For a scanner that emits a structured report, configure
-`"contract":{"kind":"json-report","version":1}` as in
-[structured-gate.json](../../docs/examples/structured-gate.json). Version 1
-requires one JSON object with a `findings` array; each finding has a nonempty
-string `id`. An empty array passes. Missing, malformed, oversized or nonempty
-reports fail even when the scanner exits zero. The example runs the unit suite
-and reports a finding if it fails; replace that command with the project's
-actual scanner when using this contract for security checks.
+Gates default to `exit-status`: exit zero passes; output stays raw. Optional
+`timeout_seconds` is an integer 1–1200 (default 900), capped by remaining run time.
+Invalid values refuse with `INVALID_GATE_TIMEOUT`. For structured scanners, use
+`"contract":{"kind":"json-report","version":1}`; see
+[structured-gate.json](../../docs/examples/structured-gate.json). Version 1 needs
+one JSON object with a `findings` array of nonempty string `id` objects. Only an
+empty array passes; missing, malformed, oversized or nonempty reports fail even
+on exit zero. The example wraps unit tests; replace it with your security scanner.
 
 ```sh
 df harden configure --root "$CONTROL" --input "$EXAMPLES/structured-gate.json" --operation-id configure-structured-v1

@@ -203,7 +203,7 @@ Configured hardening gates use command exit status by default. A version 1
 `json-report` gate also requires valid JSON with a `findings` array; missing or
 malformed output and reported findings fail the gate even on exit zero. The
 [workflow guide](../skills/workflow/GUIDE.md#configured-hardening-example)
-shows both contracts.
+shows both contracts. Per-gate `timeout_seconds` optionally sets an integer 1–1200 seconds (default 900), capped by remaining run time; invalid values refuse with `INVALID_GATE_TIMEOUT`.
 
 Reviewers use separate invocations and distinct actors, excluding every actor who
 implemented the run. Item reviews allow four correction waves; branch/acceptance
@@ -722,3 +722,16 @@ When work is blocked, DevFlow reports the specific blocker IDs and recovery inst
 ### Assertion reports for verification
 
 For current-policy RED evidence, supply v2 JSON with `failure_phase: test-assertion`, or a JUnit assertion failure matching the shipped markers. Error-only and unclassified failure reports cannot establish RED. Approved governing JSON documents may extend the marker list. See the [build report contract](../skills/build-work/GUIDE.md#assertion-failure-phases-in-json-and-junit).
+
+## Native review report recovery
+
+Codex review progress is retained separately from its declared final answer.
+Missing or multiple final answers stop report admission; the agent preserves the
+raw evidence and reports the blocker. Historical unsealed outputs remain
+unadmitted. See [native report phases](native-models.md#native-report-phases).
+
+`UNENCODABLE_FINAL_ANSWER` means the selected final text cannot encode as UTF-8.
+DevFlow records a terminal refusal and keeps the original messages for audit;
+it does not repair the text or parse progress as a substitute. Missing, corrupt
+or substituted phase evidence blocks cached public review replay. Preserve the
+reported evidence and use its recovery guidance; old outputs are not resealed.

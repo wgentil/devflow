@@ -116,3 +116,5 @@ never accepts an existing project root or removes existing run history.
 [standalone-review.json](standalone-review.json) selects a read-only working-tree review. It does not authorize project commands, fixes or model spending.
 
 [review-orchestration.json](review-orchestration.json) illustrates the explicit finite policy wrapper. Replace illustrative timestamps and hashes using actual user authorization; it is not an approval or execution receipt.
+
+- [Native Codex message evidence](native-codex-message-evidence.json): illustrative lossless phased raw evidence and verified receipt references; no live approval.

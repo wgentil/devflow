@@ -1,5 +1,6 @@
 """Supported native host transports. No credentials, model catalog scraping or updater."""
 from __future__ import annotations
+from copy import deepcopy
 import hashlib
 import json
 import os
@@ -186,6 +187,42 @@ class RPC:
         finally:self.process.stdin.close();self.process.stdout.close()
 
 
+def select_agent_message_output(items):
+    """Select protocol-declared final text, never search message content for JSON."""
+    counts = {name: 0 for name in ('commentary', 'partial_answer', 'final_answer', 'null', 'unknown')}
+    for item in items:
+        phase = item.get('phase')
+        name = ('null' if phase is None else phase if isinstance(phase, str)
+                and phase in counts and phase not in {'null', 'unknown'} else 'unknown')
+        counts[name] += 1
+    phased = any(item.get('phase') is not None for item in items)
+    metadata = {'mode': 'phased' if phased else 'legacy-null', 'message_count': len(items),
+                'phase_counts': counts, 'final_answer_count': counts['final_answer'],
+                'selected_item_id': None, 'status': 'selected', 'reason_code': 'LEGACY_NULL_PHASES'}
+    if not phased:
+        return '\n'.join(item['text'] for item in items if isinstance(item.get('text'), str)), metadata
+    final = [item for item in items if item.get('phase') == 'final_answer']
+    reason = ('UNKNOWN_MESSAGE_PHASE' if counts['unknown'] else
+              'FINAL_ANSWER_COUNT' if len(final) != 1 else
+              'INVALID_FINAL_ANSWER_ITEM' if not isinstance(final[0].get('id'), str)
+              or not final[0]['id'] or not isinstance(final[0].get('text'), str) else None)
+    if reason:
+        return '', {**metadata, 'status': 'refused', 'reason_code': reason}
+    try:
+        final[0]['text'].encode('utf-8')
+    except UnicodeEncodeError:
+        return '', {**metadata, 'status': 'refused', 'reason_code': 'UNENCODABLE_FINAL_ANSWER'}
+    selected_id = final[0]['id']
+    id_encoding = {}
+    try:
+        selected_id.encode('utf-8')
+    except UnicodeEncodeError:
+        selected_id = json.dumps(selected_id, ensure_ascii=True)
+        id_encoding = {'selected_item_id_encoding': 'json-string-ascii'}
+    return final[0]['text'], {**metadata, 'selected_item_id': selected_id, **id_encoding,
+                             'reason_code': 'SINGLE_FINAL_ANSWER'}
+
+
 class CodexBackend:
     def __init__(self,project,rpc=None):self.project=str(project);self.rpc=rpc or RPC(project);self.configured=None
     def identity(self):
@@ -225,8 +262,9 @@ class CodexBackend:
         return self.configured
     def invoke(self,resolved,prompt,actor,access='read-only',timeout=300):
         if not self.configured:self.configure(resolved,'DevFlow actor '+actor,access)
+        self.agent_messages=[]
         thread=self.configured['thread_id'];self.rpc.request('turn/start',{'threadId':thread,'input':[{'type':'text','text':prompt}]})
-        deadline=time.monotonic()+timeout;messages=[];usage=None;rerouted=False
+        deadline=time.monotonic()+timeout;usage=None;rerouted=False
         while True:
             value=self.rpc.notifications.pop(0) if self.rpc.notifications else self.rpc.next(deadline)
             params=value.get('params',{})
@@ -235,12 +273,13 @@ class CodexBackend:
                 rerouted=True;self.configured['observed']={**self.configured['observed'],'model':params.get('toModel')}
             if value.get('method')=='item/completed':
                 item=params.get('item',{})
-                if item.get('type')=='agentMessage' and isinstance(item.get('text'),str):messages.append(item['text'])
+                if item.get('type')=='agentMessage':self.agent_messages.append(deepcopy(item))
             if value.get('method')=='thread/tokenUsage/updated':usage=params.get('tokenUsage')
             if value.get('method')=='turn/completed':
                 turn=params.get('turn',{})
                 if turn.get('status')!='completed':raise NativeError(error_kind(turn.get('error') or 'unavailable'))
-                return {**self.configured,'status':'interrupted' if rerouted else 'completed','error_kind':'unavailable' if rerouted else None,'reason_code':'MODEL_SUBSTITUTED' if rerouted else 'NATIVE_INVOCATION_COMPLETED','output':'\n'.join(messages),'usage':usage}
+                output, selection = select_agent_message_output(self.agent_messages)
+                return {**self.configured,'status':'interrupted' if rerouted else 'completed','error_kind':'unavailable' if rerouted else None,'reason_code':'MODEL_SUBSTITUTED' if rerouted else 'NATIVE_INVOCATION_COMPLETED','output':output,'agent_messages':deepcopy(self.agent_messages),'report_selection':selection,'usage':usage}
     def close(self):self.rpc.close()
 
 

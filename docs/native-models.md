@@ -273,3 +273,55 @@ receive full context once; a reference-only host brief must be inspected before
 agent work. Artifact or control overflow failures remain blockers. This changes
 context transport only, with no model launch, receipt or eligibility exception.
 See [body references](context-efficiency.md#hook-body-references).
+
+## Codex final-answer evidence
+
+Native Codex progress is retained with its original message phases. One declared
+final answer supplies report text; a missing or ambiguous final blocks report
+admission. All-null legacy streams keep their previous handling. See
+[native report phases](#native-report-phases) for
+raw evidence, inspection, refusal and historical-output rules. This changes no
+model/effort authorization or workflow gate.
+
+## Native report phases
+
+Codex app-server progress and final answers are separate `agentMessage` items.
+If any item has a non-null phase, report output is the exact text of one
+`final_answer`. Zero or multiple finals, unknown phases, or malformed final items
+produce no report text and no report seal; commentary, partial and null-phase
+items are never searched for JSON. When every phase is null or absent, the
+previous newline join remains. The report parser, semantic hash and independent
+seal comparison are unchanged. `outputSchema` is not used by this change.
+
+Every completed message item keeps all original fields, text and phases in a
+content-addressed raw artifact encoded as sorted, compact ASCII-escaped JSON,
+including null or absent phase fields and unpaired Unicode surrogates. Native
+receipts bind `agent_messages_ref`, `agent_messages_hash` and `report_selection`
+(mode, counts, selected item and refusal reason) to the actual invocation and
+scope. `native_runtime.inspect_agent_messages`, native invocation replay and
+public review dispatch (both fresh and cached returns) verify the
+confined reference, bytes, scope, message selection and completed output. Missing,
+corrupt or substituted new evidence refuses with `NATIVE_MESSAGE_EVIDENCE_INVALID`.
+Legacy receipts without these fields remain legacy. The raw evidence grants no
+permission and cannot replace trusted model settings or input verification.
+
+Progress remains available for audit. Historical flattened unsealed output has
+no recoverable phase boundaries; keep it unmodified and unadmitted. Never strip
+commentary, extract a JSON suffix, infer phases or reseal an old output. New
+reviews use unique invocation evidence paths, fresh coordinator verification
+before and after, and the original final-text seal. Read-only lock limitations
+remain disclosed for the independent reviewer to assess.
+
+A protocol-declared final answer must encode as UTF-8. If it cannot, DevFlow
+journals a terminal interrupted refusal (`UNENCODABLE_FINAL_ANSWER`) without
+parsing or sealing it. The completed transport is accounted separately; the
+original message code units remain losslessly available in raw evidence. There
+is no replacement character, normalization or fallback to commentary. A valid
+final with malformed Unicode only in commentary can still complete normally.
+
+A public blocked review response adds `next_action` recovery guidance. That
+response field is separate from the stored model receipt. Cached replay verifies
+new phase evidence before returning either form; old receipts without evidence
+fields retain their prior behaviour and are never migrated or resealed.
+
+Selected message IDs that cannot encode as UTF-8 use a lossless journal-safe representation: `report_selection.selected_item_id` holds an ASCII JSON string and `selected_item_id_encoding` is `json-string-ascii`. JSON-decoding that string recovers the exact original code units. Raw evidence retains the original ID. Encodable IDs, legacy receipts and historical hashes are unchanged; valid final text still completes durably and replays without relaunch.

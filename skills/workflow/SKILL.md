@@ -13,13 +13,13 @@ Verify full hook artifacts before using item/contract reference bodies.
 
 For [maintenance](GUIDE.md#control-state-maintenance), inspect read-only; apply an authorized exact plan and preserve history.
 
-Read [invariants](../../docs/reference/workflow-invariants.md), stage sections and [delegation routing](../../docs/reference/task-routing.md#task-decisions). The harness runs helpers; preserve user constraints.
+Read [invariants](../../docs/reference/workflow-invariants.md), stage sections and [delegation routing](../../docs/reference/task-routing.md#task-decisions). The harness runs helpers; keep user constraints.
 
 ```mermaid
 flowchart LR
     Scope[Initialized root and current task] --> Mode{Inspect or change?}
     Mode -->|Inspect| Inspect[Read-only state and input checks]
-    Mode -->|Change| Checks[Live inputs and effective settings]
+    Mode -->|Change| Checks[Inputs, settings, UTF8 final, replay]
     Checks --> Prep{Required context ready?}
     Prep -->|Blocked| Context[Explain phase and resolve preparation]
     Prep -->|Ready| ReviewRoute[Verify bodies and reviewer mapping or scoped consent]

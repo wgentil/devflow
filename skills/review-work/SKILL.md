@@ -5,11 +5,11 @@ description: Prepare content-bound review packages and record independent Devflo
 
 # review-work
 
-Review item/branch/acceptance independently. Hydrate verified item/contract bodies. Check full input bytes before/after dispatch; return exact `review_input_ref` and `reviewed_inputs`. Cover changes, requirements and cited obligations; never self-approve. Keep sealed fields intact.
+Review item/branch/acceptance independently. Hydrate verified item/contract bodies. Check full input bytes before/after dispatch; return exact `review_input_ref` and `reviewed_inputs`. Cover changes, requirements and cited obligations; never self-approve. Keep seals and raw evidence.
 
-Current-policy test review requires independent oracle authority, behavior-to-assertion mapping and relevant discrimination; see [test quality](../../docs/reference/adversarial-review.md#test-quality-assessment).
+Current-policy test review needs independent oracle authority, behavior-to-assertion mapping and relevant discrimination; see [test quality](../../docs/reference/adversarial-review.md#test-quality-assessment).
 
-Bind independent invocations to perspective/package and eligible route; retain requested/resolved/observed settings. Preparation/advisory candidates prove no coverage.
+Bind independent invocations to perspective/package and eligible route; retain requested/resolved/observed settings. Preparatory/advisory work proves no coverage.
 
 Read package/rework procedures; renew affected evidence after rework. UX reports/digests are inputs. PRs require full diff, exact head and confirmed status; never merge implicitly.
 
@@ -20,7 +20,7 @@ flowchart LR
     Scope[Workflow package or canonical standalone Git root] --> Checks[Live checks and shared invariants]
     Checks --> Inputs[Complete inputs and verified full bodies]
     Inputs --> Eligibility[Released mapping or exact run-scoped consent]
-    Eligibility --> Model[Trusted observed settings and intact input]
+    Eligibility --> Model[Observed settings, input, UTF8 final and replay]
     Model --> Quality[Oracle, discrimination and intact seal]
     Quality --> Coverage[Latest current independent perspectives]
     Coverage --> Work[Stage responsibility]
