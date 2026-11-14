@@ -106,3 +106,17 @@ GREEN and reusable RED must report every requested target. A process/import fail
 ## JUnit assertion classification
 
 `build verify --report-format junit` classifies each case's failure phase from `definitions/junit-assertion-markers.json` and any approved JSON governing-document `junit_assertion_markers` extensions. Error cases use `setup-or-runtime`; failures without a recognized marker use `unknown`. Only a failing declared target classified `test-assertion` substantiates assertion RED. The integrity record retains `failure_phases` per JUnit case and the existing `classification` used by linked proof validation. The `devflow-test-report-v2` JSON path is unchanged. See the [marker and report contract](GUIDE.md#assertion-failure-phases-in-json-and-junit).
+
+## Configured platform gates
+
+[Platform contract](../../docs/reference/platform-suite.md): execution/fallback, blob reuse, raw failures, limitations. Diagnostics grant no gate status.
+
+```mermaid
+flowchart LR
+    Plan[Parent inventory] --> Workers[Bounded workers]
+    Workers -->|Valid| Outcomes[Original outcomes]
+    Workers -->|Rejected return| Parent[Disclosed serial fallback]
+    Parent --> Outcomes
+    Workers -->|Missing or exception| Block[Fail closed]
+    Plan -->|Custom or failfast| Serial[Original serial path]
+```

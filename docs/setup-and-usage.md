@@ -735,3 +735,7 @@ DevFlow records a terminal refusal and keeps the original messages for audit;
 it does not repair the text or parse progress as a substitute. Missing, corrupt
 or substituted phase evidence blocks cached public review replay. Preserve the
 reported evidence and use its recovery guidance; old outputs are not resealed.
+
+### Platform gate timeouts
+
+Ask the agent to inspect raw failures and disclosed serial fallbacks under the [platform contract](reference/platform-suite.md); partial success grants no retry permission.

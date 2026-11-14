@@ -25,7 +25,7 @@ flowchart LR
     Prep -->|Ready| ReviewRoute[Verify bodies and reviewer mapping or scoped consent]
     ReviewRoute --> Work[Stage or bounded repair]
     Work --> Result{Worker outcome}
-    Result -->|Complete scoped report| Evidence[Current coverage and next gate]
+    Result -->|Complete scoped report| Evidence[Coverage and raw gate evidence]
     Result -->|Stale completed proof| Reverify[Reverify with fresh token and GREEN]
     Result -->|Partial or blocked| Recover[Questions or missing controls]
     Evidence -->|Terminal, opted-in idle v2| Compact[Best-effort compaction]

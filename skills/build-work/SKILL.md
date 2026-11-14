@@ -5,13 +5,13 @@ description: Record fresh, attempt-bound verification evidence for Devflow work 
 
 # build-work
 
-Implement the current eligible work item and record fresh attempt-bound evidence. For code, prove actual assertion RED then GREEN with unchanged locked test hashes; use v2 JSON or classified JUnit. IaC needs plan/policy proof and explicit exact-scope apply authorization; agent configuration needs the recorded baseline/post evaluation.
+Implement the eligible work item; record fresh attempt-bound evidence. For code, prove actual assertion RED then GREEN with unchanged locked test hashes; use v2 JSON or classified JUnit. IaC needs plan/policy proof and explicit exact-scope apply authorization; agent configuration needs the recorded baseline/post evaluation.
 
 For current review-policy runs, derive the scoped [implementation contract](../../docs/reference/adversarial-review.md#derived-implementation-contracts-and-configured-checks) before dispatch; preserve real clarification text and labeled causal hypotheses. Current defect acceptance requires distinct baseline/corrected source and independent oracle approval.
 
-Read the matching verification/rework procedure before running checks. Focused validation plans never replace full required checks. Preserve original failure verdicts and raw evidence when a digest is unavailable. Changes require renewed evidence; completion needs `outcome: passed` and the current `verifier_proof_id`; a result alone does not complete an item.
+Read the matching verification/rework procedure before checks. Focused validation never replaces full required checks. Keep original failure verdicts and raw evidence when a digest is unavailable. Changes need renewed evidence; completion needs `outcome: passed` and current `verifier_proof_id`; a result alone cannot complete an item.
 
-Read [shared invariants](../../docs/reference/workflow-invariants.md) and the declared stage sections before work. The harness runs helpers and guides the user. For delegated work read [task routing](../../docs/reference/task-routing.md#task-decisions); use the actual stage and preserve user constraints.
+Read [shared invariants](../../docs/reference/workflow-invariants.md) and declared stage sections before work. The harness runs helpers and guides users. For delegated work read [task routing](../../docs/reference/task-routing.md#task-decisions); use the actual stage; preserve user constraints.
 
 ```mermaid
 flowchart LR
@@ -43,7 +43,7 @@ Read [procedures](REFERENCE.md) for the matching stage/mode before verification,
 
 ## Verification and rework
 
-See [canonical guidance](REFERENCE.md#verification-and-rework).
+[Verification](REFERENCE.md#verification-and-rework); [gate evidence](REFERENCE.md#configured-platform-gates).
 
 ## Shared host contract
 

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
 from workflow_lib.utf8_io import write_utf8
+from platform_test_workers import PlanningLoader, execute
 
 
 def sqlite_metadata():
@@ -41,25 +42,20 @@ def sqlite_metadata():
 def run_suite(start_dir: Path, patterns: list[str], report_path: Path, *, failfast: bool = False) -> dict:
     started = time.monotonic()
     suite = unittest.TestSuite()
-    loader = unittest.TestLoader()
+    loader = PlanningLoader()
     for pattern in patterns:
         suite.addTests(loader.discover(str(start_dir.resolve()), pattern=pattern))
-    result = unittest.TextTestRunner(verbosity=2, failfast=failfast).run(suite)
+    result, execution = execute(suite, loader, failfast=failfast)
     git = subprocess.run(['git', '--version'], capture_output=True, encoding='utf-8', check=False)
-    def traces(rows):
-        limit=65536
-        return [{'id':test.id(),'traceback':trace if len(trace)<=limit else
-                 trace[:limit//2]+'\n[traceback excerpt truncated]\n'+trace[-limit//2:],
-                 'truncated':len(trace)>limit} for test,trace in rows]
-    report = {'schema_version': 1, 'success': result.wasSuccessful() and result.testsRun > 0,
-        'tests_run': result.testsRun, 'failures': [test.id() for test, _ in result.failures],
-        'errors': [test.id() for test, _ in result.errors],
-        'failure_traces':traces(result.failures),'error_traces':traces(result.errors),
-        'skips': [{'id': test.id(), 'reason': reason} for test, reason in result.skipped],
-        'expected_failures': [test.id() for test, _ in result.expectedFailures],
-        'unexpected_successes': [test.id() for test in result.unexpectedSuccesses],
+    report = {'schema_version': 1, 'success': result['successful'] and result['tests_run'] > 0,
+        'tests_run': result['tests_run'], 'failures': [row['id'] for row in result['failure_traces']],
+        'errors': [row['id'] for row in result['error_traces']],
+        'failure_traces':result['failure_traces'],'error_traces':result['error_traces'],
+        'skips': result['skips'],
+        'expected_failures': result['expected_failures'],
+        'unexpected_successes': result['unexpected_successes'],
         'elapsed_seconds': round(time.monotonic() - started, 3),
-        'metadata': {'platform': platform.platform(), 'python': sys.version, 'executable': sys.executable,
+        'metadata': {'execution': execution, 'platform': platform.platform(), 'python': sys.version, 'executable': sys.executable,
             'git': git.stdout.strip(), 'preferred_encoding': locale.getpreferredencoding(False),
             'filesystem_encoding': sys.getfilesystemencoding(), 'stdout_encoding': sys.stdout.encoding,
             'stderr_encoding': sys.stderr.encoding, 'utf8_mode': sys.flags.utf8_mode,

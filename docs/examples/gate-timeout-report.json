@@ -1,0 +1,12 @@
+{
+  "example_only": true,
+  "passed": false,
+  "failure": "TIMEOUT",
+  "exception_type": "TimeoutExpired",
+  "timeout_seconds": 900,
+  "command_elapsed_seconds": 900.1,
+  "exit_code": null,
+  "stdout_ref": "ACTUAL_CONTENT_ADDRESSED_STDOUT_REF",
+  "stderr_ref": "ACTUAL_CONTENT_ADDRESSED_STDERR_REF",
+  "output_hash": "ACTUAL_HASH_OF_RAW_STDOUT_AND_STDERR"
+}

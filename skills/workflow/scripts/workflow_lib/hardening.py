@@ -2,6 +2,7 @@
 from __future__ import annotations
 from pathlib import Path
 import hashlib,subprocess
+import base64,time
 import shutil
 from .gate_reports import parse_gate_report
 
@@ -22,13 +23,28 @@ def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict
  if context:
   from .storage_access import read_current
   from .review_orchestration import remaining_seconds
-  import time
   remaining=remaining_seconds(read_current(context['root'],run_id=context['run_id'])['data']['runs'][context['run_id']],int(time.time()*1000))
   if remaining is not None:timeout=min(timeout,remaining)
  timeout_fields={'timeout_seconds':configured_timeout,'effective_timeout_seconds':timeout}
+ command_started=time.monotonic()
+ def failed_command(exc, timed_out):
+  def raw(value):return value.encode("utf-8") if isinstance(value,str) else (value or b"")
+  stdout=raw(getattr(exc,"stdout",None));stderr=raw(getattr(exc,"stderr",None))
+  details={"passed":False,"failure":"TIMEOUT" if timed_out else "COMMAND_UNAVAILABLE",
+   "exception_type":type(exc).__name__,"message":str(exc),"run_id":run_id,"gate_id":gate_id,
+   "argv":command,"timeout_seconds":configured_timeout,"effective_timeout_seconds":timeout,"command_elapsed_seconds":time.monotonic()-command_started,
+   "output_hash":hashlib.sha256(stdout+stderr).hexdigest(),"exit_code":None}
+  if getattr(exc,"errno",None) is not None:details["errno"]=exc.errno
+  if artifacts_root is not None:
+   from .evidence import _blob
+   details.update(stdout_ref=_blob(artifacts_root,stdout),stderr_ref=_blob(artifacts_root,stderr))
+  else:
+   details.update(stdout_base64=base64.b64encode(stdout).decode("ascii"),stderr_base64=base64.b64encode(stderr).decode("ascii"),stdout_bytes=len(stdout),stderr_bytes=len(stderr))
+  return details
  try:
   started();result=subprocess.run(command,cwd=root,capture_output=True,timeout=timeout,check=False);ended()
- except (OSError,subprocess.TimeoutExpired): return {'passed':False,'failure':'COMMAND_UNAVAILABLE',**timeout_fields}
+ except subprocess.TimeoutExpired as exc:return failed_command(exc,True)
+ except OSError as exc:return failed_command(exc,False)
  digest=hashlib.sha256(result.stdout+result.stderr).hexdigest()
  try: after=repository_fingerprint(root)
  except Exception: after=None

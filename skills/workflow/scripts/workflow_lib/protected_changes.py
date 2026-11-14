@@ -21,6 +21,27 @@ def snapshot_protected(repo: Path, inventory: dict) -> dict:
     if not isinstance(paths, list) or any(not isinstance(p, str) or not p or Path(p).is_absolute() or '..' in Path(p).parts for p in paths):
         raise WorkflowError('INVALID_PROTECTION_INVENTORY', 'Declare repository-relative protected paths.')
     entries = {}
+    # Capture-local reuse of verified immutable Git blob bytes only. Index,
+    # HEAD and worktree observations below still run separately for each path.
+    blob_images = {}
+    def blob_image(oid):
+        if oid in blob_images:
+            return blob_images[oid]
+        content = _git(repo, 'cat-file', 'blob', oid)
+        encoded = base64.b64encode(content).decode('ascii')
+        algorithm = {40: 'sha1', 64: 'sha256'}.get(len(oid))
+        if algorithm:
+            try:
+                identity = hashlib.new(algorithm,
+                    b'blob ' + str(len(content)).encode('ascii') + b'\0' + content,
+                    usedforsecurity=False).hexdigest()
+            except ValueError:
+                identity = None
+            if identity == oid:
+                blob_images[oid] = encoded
+        # An unsupported/unverified identity follows the original uncached
+        # lookup behavior; cache eligibility never changes a gate decision.
+        return encoded
     for name in sorted(set(paths)):
         path = repo / name
         if not path.parent.resolve().is_relative_to(repo):
@@ -47,10 +68,10 @@ def snapshot_protected(repo: Path, inventory: dict) -> dict:
                 oid = metadata[1 if index_layer else 2].decode('ascii')
                 mode = metadata[0].decode('ascii')
                 # Gitlinks identify another repository rather than a blob.
-                content = None if mode == '160000' or set(oid) == {'0'} else _git(repo, 'cat-file', 'blob', oid)
+                content = None if mode == '160000' or set(oid) == {'0'} else blob_image(oid)
                 images.append({'mode': mode, 'object_id': oid,
                     'stage': metadata[2].decode('ascii') if index_layer else None,
-                    'content_base64': base64.b64encode(content).decode('ascii') if content is not None else None})
+                    'content_base64': content})
             return images
         entries[name] = {'worktree': worktree, 'index': index.hex(), 'commit': commit.hex(),
             'index_preimages': preimages(index, True), 'commit_preimages': preimages(commit, False)}

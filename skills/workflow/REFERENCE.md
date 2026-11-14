@@ -39,7 +39,7 @@ flowchart TD
     More -->|Yes| Next
     More -->|No| Branch["Independent branch review"]
     Branch --> Accept["Independent acceptance review and requirement verdicts"]
-    Accept --> Harden["Run and validate configured hardening gates"]
+    Accept --> Harden["Validate gates and retain raw evidence"]
     Harden --> DeliverySpecGate["Check live approved pair before delivery"]
     DeliverySpecGate --> Manifest["Prepare and verify exact delivery manifest"]
     Manifest --> Choice["Human chooses merge, PR or retained branch"]
@@ -162,3 +162,5 @@ For stale completed code, use [reverification](../build-work/REFERENCE.md#reveri
 Hook rows use ID/hash refs; verify full artifacts before body use. [Wire contract](../../docs/context-efficiency.md#hook-body-references).
 
 [UTF8/replay](../../docs/native-models.md#native-report-phases).
+
+Gates: docs/reference/platform-suite.md.
