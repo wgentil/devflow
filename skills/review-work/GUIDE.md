@@ -1,8 +1,7 @@
 # review-work usage guide
 
-Failure digests are navigation aids, not verification proof. Review original
-evidence and named omissions; focused validation never discharges the complete
-required-check set. See [context feedback](../../docs/context-efficiency.md#validation-feedback-and-failure-digests).
+Failure digests navigate original evidence and named omissions; they are not proof.
+Focused validation never discharges the full required-check set. See [context feedback](../../docs/context-efficiency.md#validation-feedback-and-failure-digests).
 
 Read the [shared setup and conventions](../../docs/skills.md#shared-setup) first.
 Commands below are optional developer reference and use its `df` function and path variables. Plugin users describe their goal; the agent runs the helpers.
@@ -11,7 +10,7 @@ Commands below are optional developer reference and use its `df` function and pa
 
 The harness supplies delegated [task facts](../../docs/reference/task-routing.md#task-decisions). Load controls/recovery when needed; preparation starts no workers.
 
-Load verified item/contract bodies. Use separate invocations and distinct implementer/reviewer actors; bind exact base/head per repo. Keep sealed [fields, UTF8 and replay](REFERENCE.md#sealed-report-fields).
+Load verified item/contract bodies. Use separate invocations and distinct implementer/reviewer actors; bind exact base/head per repo. Keep sealed [fields, IDs and replay](REFERENCE.md#sealed-report-fields).
 
 ## Package and item-review example
 
@@ -306,7 +305,7 @@ without claiming a pass; unresolved important findings survive later reports.
 flowchart LR
     Artifact[Full content-bound package artifact] --> Separate[Independent actual perspectives]
     Separate --> Sealed[Seal actual structured report content]
-    Sealed --> Latest[Latest current scope and input coverage]
+    Sealed --> Latest[Latest scope, input and live phase evidence]
     Latest --> Gate{All required perspectives and prerequisites?}
     Gate -->|Yes| Next[Next distinct workflow stage]
     Gate -->|No| Block[Findings, clarification or concrete missing evidence]
@@ -425,7 +424,7 @@ invent changes. See the [selection safeguards](../../docs/reference/adversarial-
 
 If no released reviewer mapping is eligible, explain the blocker. Offer a named permitted Codex model at deep-reasoning/high with suitability explicitly unvalidated, for this workflow run only. Prepare the exact content-bound proposal and obtain actual human approval before recording it. Existing spending and effect limits remain. The agent handles the helpers; plugin users do not edit policy files or run setup commands.
 
-Each actual invocation names its authorization hash. The native adapter must observe the approved provider/model/effort, bind the complete package and record the real independent output. Admission and coverage recheck current consent. Revocation prevents dependent coverage and reuse while preserving output and usage. A new authorization cannot revive an earlier revoked invocation.
+Each actual invocation names its authorization hash. The native adapter must observe the approved provider/model/effort, bind the complete package and record the real independent output. Consent and the shared live guard are rechecked at use. Revocation prevents dependent coverage and reuse while preserving output and usage. A new authorization cannot revive an earlier revoked invocation.
 
 Acceptance retains its ordinary requirements-review role. Architecture/security coverage, test-quality checks and independent actors remain required where already selected. Claude remains blocked without effective effort observation. This route does not apply to standalone review or repair. The unchanged v0.3.19 installation lacks it; a compatible released upgrade and explicit host refresh are required.
 
@@ -434,7 +433,7 @@ flowchart LR
     Blocked[No released reviewer mapping] --> Proposal[Exact run and model proposal]
     Proposal --> Human[Actual human confirmation]
     Human --> Native[Independent native reviewer at observed high effort]
-    Native --> Check[Current consent and complete package checks]
+    Native --> Check[Consent, inputs and shared live guard]
     Check --> Coverage[Ordinary independent review coverage]
     Revoke[Human revocation] --> Reject[Reject affected coverage; retain evidence]
 ```

@@ -266,7 +266,7 @@ Authorized review requests must supply an explicit positive context budget befor
 
 ## Verified hook bodies in worker context
 
-Hook item/contract rows are references, not complete intent. The parent verifies
+Hook item/contract rows and finding summaries reference bodies. The parent verifies
 the full artifact and reference/preparation bindings before checkpoints, native
 prompt construction or interactive delegation consume the bodies. Native workers
 receive full context once; a reference-only host brief must be inspected before
@@ -325,3 +325,64 @@ new phase evidence before returning either form; old receipts without evidence
 fields retain their prior behaviour and are never migrated or resealed.
 
 Selected message IDs that cannot encode as UTF-8 use a lossless journal-safe representation: `report_selection.selected_item_id` holds an ASCII JSON string and `selected_item_id_encoding` is `json-string-ascii`. JSON-decoding that string recovers the exact original code units. Raw evidence retains the original ID. Encodable IDs, legacy receipts and historical hashes are unchanged; valid final text still completes durably and replays without relaunch.
+
+## Live phase evidence
+
+The [phase transport](#native-report-phases) is unchanged. Fresh review
+admission for every role, PR recording/publication/completion, acceptance and
+live gate evaluation use the current journal-held receipt and actual caller
+root with `native_runtime.inspect_agent_messages`. Missing, corrupt, partial,
+substituted or conflicting evidence refuses with
+`NATIVE_MESSAGE_EVIDENCE_INVALID` before new permission, provider writes or
+append. No worker is relaunched. The latest logically current assessment is
+selected before evidence eligibility; invalid latest evidence cannot revive an
+older pass, including legacy-policy/reference-only acceptance.
+
+A nonempty model invocation ID is authoritative: it must exist and any supplied
+invocation reference must match it. It never falls back to another receipt.
+Only an ID-absent historical record may resolve a unique journal-held reference;
+ambiguity refuses. New PR records retain receipt IDs under every policy.
+The report, package and artifact never choose the root. Session consumers use
+the selected session artifact directory. Genuine receipts without any of the
+three phase fields keep their existing legacy checks; partial fields are not a
+legacy opt-out.
+
+Control-root write access is the trust boundary. These are consistency checks,
+not attestation against an actor able to forge the journal and artifacts.
+Historical reducers, state verification and `live=False` projections remain
+filesystem-free and preserve original IDs, report text, receipts and hashes.
+Restore exact unavailable bytes from a trusted retained copy or seek explicit
+authorization for a new review; never migrate, relabel or reseal an old report.
+
+### Shared live-evidence guard
+
+
+
+An already-committed operation or cached return reproduces stored facts without
+live phase re-verification. Review-record/package integrity checks reject different
+run/action/package/operation inputs with `OPERATION_CONFLICT`, including
+cross-run and same-run different-package retries. Generic storage and unrelated
+CLI retries retain their existing committed-fact/error contracts. Cached facts are not fresh
+authorization. They cannot bypass a later new gate or append. Native transport
+receipt replay keeps the integrity checks described above; this distinction
+changes neither its parser nor its seals.
+
+Owned-handler regressions distinguish fresh live refusal from exact committed
+replay, and separately exercise scope conflicts in generic CLI, handlers and
+both stores. The earlier broad cached-return live-guard conformance requirement
+is superseded. Absent historical test paths provide no current coverage.
+
+### Review replay identity and append dependencies
+
+The review-record handler compares the committed and requested report, actor,
+invocation reference and effective model invocation ID together. Acceptance
+uses its existing requirements-binding report hash; changes to requirement
+verdicts, citations or rationale conflict too. An omitted ID retains the
+committed identity (or its unique journal-held legacy reference). Explicit
+flag/report IDs cannot substitute a receipt. The CLI shares this handler check.
+PR retry identity uses the same sorted-file storage normalization as admission.
+Legacy acceptance retries use the committed record's requirements retention;
+controlled records still compare all retained requirement content. Neither
+historical hashes nor exact retries require phase-file reads. Fresh reuse verifies
+the exact named original receipt's evidence, even when a newer review owns its seat.
+

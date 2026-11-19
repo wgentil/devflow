@@ -85,6 +85,10 @@ def check_completion(state: dict, binding: dict, task_id: str, live: bool = True
     receipt=run.get('model_receipts',{}).get(task.get('invocation_id'),{})
     if receipt:
         if not receipt_matches_task(receipt,binding,task):return _decision('block','INVOCATION_SCOPE_MISMATCH')
+        if live and task.get('scope')=='review':
+            from .review_evidence import verify_review_evidence
+            try:verify_review_evidence(control_root,run,{'model_invocation_id':task.get('invocation_id')})
+            except WorkflowError as exc:return _decision('block',exc.code,message=str(exc))
         if receipt.get('review_authorization_hash') or 'eligibility' in receipt:
             from .review_authorizations import validate_authorized_receipt, authorization_scope
             try:validate_authorized_receipt(run, receipt, authorization_scope(binding, stage))
@@ -117,6 +121,10 @@ def check_completion(state: dict, binding: dict, task_id: str, live: bool = True
         history=set(run.get('implementer_actors',[]))|{run.get('actors',{}).get('implementer')}
         if binding['actor_id'] in history:return _decision('block','REVIEWER_NOT_INDEPENDENT')
         review=next((r for r in reversed(run.get('reviews',{}).get(role,[])) if r.get('package_hash')==task['package_hash'] and r.get('actor_id')==binding['actor_id'] and r.get('invocation_ref') and r.get('fresh',True) and r.get('verdict') in ({'pass','changes-requested','human-decision-required','blocked'} if role=='pr' else {'pass','request-changes','block'}) and (role!='item' or r.get('item_id')==task.get('item_id'))),None)
+        if review and live:
+            from .review_evidence import verify_review_evidence
+            try:verify_review_evidence(control_root,run,review)
+            except WorkflowError as exc:return _decision('block',exc.code,message=str(exc))
         from .review_policy import review_version
         if review and review_version(run) is not None and role!='acceptance':
             from .adversarial_reviews import validate_adversarial_review
@@ -130,6 +138,10 @@ def check_completion(state: dict, binding: dict, task_id: str, live: bool = True
     delivery=run.get('delivery',{})
     if run.get('status') != 'delivered' or not delivery.get('actual_result') or not delivery.get('manifest_hash'):
         return _decision('block','TERMINAL_DELIVERY_REQUIRED')
+    if live:
+        from .review_evidence import guard_live_evidence
+        try:guard_live_evidence(control_root,subject=run)
+        except WorkflowError as exc:return _decision('block',exc.code,message=exc.message)
     return _decision('allow','DELIVERY_RECORDED',evidence_refs=[{'manifest_hash':delivery['manifest_hash']}])
 
 

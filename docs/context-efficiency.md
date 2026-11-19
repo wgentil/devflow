@@ -248,7 +248,7 @@ in-flight content so maintenance cannot remove it during composition or dispatch
 
 Claude hook briefs always carry work items and implementation contracts by
 reference, even when their bodies are small. Lifecycle context-hook responses use
-the same projection whenever either field is present. `control_projection_version: 1`
+the same projection when either field or a nonempty registered body collection is present. `control_projection_version: 1`
 distinguishes reference rows from full bodies:
 
 - `work_items` retains ordered `{id, binding_hash}` rows; `work_item_count` is their
@@ -256,21 +256,38 @@ distinguishes reference rows from full bodies:
 - `implementation_contracts.records` retains ordered `{id, contract_hash}` rows,
   where IDs use contract scope keys such as `item:W1`. `count` reports their number;
   `required` and the existing aggregate `binding` remain unchanged.
+- `collection_projection_version: 1` adds fixed collection rows: `name`,
+  `record_count` and `binding_hash` of the complete canonical collection. Lists
+  retain record order in that hash. The registry is `unresolved_findings`,
+  `fix_rationales.records`, `artifacts`, `context.values` and
+  `context.provenance`. Per-record IDs, lineage and complete
+  body text remain required artifact content. Findings add finite severity/status
+  counters; rationales add finite status counters. Unknown/missing aggregate
+  values use `other`; aggregate keys never grow with free text.
+  Absent/empty collections keep their previous wire bytes. Historical per-record
+  finding envelopes retain their exact validated compatibility route; removing a
+  marker from a collection row cannot select that route.
 - The lifecycle `full_result_artifact_id` identifies the complete result. The
   Claude brief uses `artifact_ref.artifact_id`. The document-only artifact inside
-  `task_view` is a different reference and does not supply item/contract bodies.
+  `task_view` is a different reference and does not supply item, contract or finding bodies.
 
 Agents load the verified artifact before using full bodies. The existing artifact
 inspector checks the content address, builder version, size and safe location;
 missing or corrupt bytes remain errors. The lifecycle parent also matches IDs,
-order, counts, hashes and remaining decisions to that artifact and its original
+order, counts, finite aggregates, hashes and remaining decisions to that artifact and its original
 bound preparation before returning full bodies. Internal run/host briefs,
 checkpoint/delta processing, native prompts and delegation retain complete views.
 The Python `hook_envelopes.load_control` boundary checks a projected envelope
 against its verified artifact; direct inspection alone does not approve work.
 
-Status/reason, blockers/recovery, attempt/token, stage, package and clarification
-bindings stay inline. Neither the 8,192-byte cap nor the 768-byte lifecycle wrapper
+Decisions, approvals and permissions stay inline: clarification records and
+bindings, questions, blockers, context declines/conflicts, latest attempt/results
+and the entire next-action descriptor. Status/reason, attempt/token, stage and
+package controls also stay inline. `evidence_refs` and `instructions` also remain
+full inline under the historical wire contract. This projection does not bound
+them; neither grows per finding or correction round. In the saved c3 correction
+context, instructions occupy 253 canonical bytes and evidence_refs is absent.
+Oversized remaining inline content still refuses; no text is truncated. Neither the 8,192-byte cap nor the 768-byte lifecycle wrapper
 reserve changes. A body reference cannot waive a gate or a full-context budget.
 If remaining mandatory decisions alone exceed the output bound,
 `HOOK_OUTPUT_OVERFLOW` still blocks; callers must not suppress it. Legacy full

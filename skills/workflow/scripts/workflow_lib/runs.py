@@ -169,7 +169,11 @@ def abandon_attempt(run: dict, token: str) -> dict:
     return updated
 
 
-def run_summary(run: dict) -> dict:
+def run_summary(run: dict, *, control_root=None) -> dict:
+    return _summary(run, control_root=control_root, live=True)
+
+
+def _summary(run: dict, *, control_root=None, live: bool) -> dict:
     from .gates import gate_status
     completed = sorted(item_id for item_id, value in run["items"].items() if value["status"] == "complete")
     pending = sorted(item_id for item_id, value in run["items"].items() if value["status"] != "complete")
@@ -177,7 +181,7 @@ def run_summary(run: dict) -> dict:
             **resume_status(run),
             "completed_items": completed, "pending_items": pending,
             "active_attempt": run["active_attempt"], "unavailable_gates": list(run["unavailable_gates"]),
-            "gate_status": gate_status(run)}
+            "gate_status": gate_status(run,control_root=control_root) if live else gate_status(run,live=False)}
 
 
 def resume_status(run: dict) -> dict:
@@ -195,3 +199,8 @@ def resume_status(run: dict) -> dict:
             "blocked_items": [{"id": item["id"], "blocked_by": sorted(set(item.get("dependencies", [])) - completed)}
                               for item in sorted(run["plan"]["work_items"], key=lambda item: item["id"])
                               if item["id"] not in completed and set(item.get("dependencies", [])) - completed]}
+
+
+def replay_summary(run: dict) -> dict:
+    """Journal-only summary of committed facts, never fresh gate authority."""
+    return _summary(run, live=False)

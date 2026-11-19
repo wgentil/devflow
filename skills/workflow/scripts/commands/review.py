@@ -122,7 +122,16 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         adapter=Subject(location,request);_,subject=adapter.read()
         if parsed.review_command=='summary':return summarize_review(subject)
         record=json.loads(Path(parsed.input).read_text(encoding='utf-8'))
-        if parsed.review_command=='reuse':adapter.live(subject)
+        if parsed.review_command=='reuse':
+            if session:
+                from workflow_lib.review_sessions import lookup_operation as session_operation
+                prior=session_operation(location,parsed.operation_id)
+            else:prior=operation_lookup(location,parsed.operation_id)
+            if prior is None:
+                adapter.live(subject)
+                from workflow_lib.review_evidence import verify_reuse_evidence, session_artifacts
+                verify_reuse_evidence(session_artifacts(location) if session else location,
+                                      subject, record.get('review_id'))
         return adapter.event('report-escaped-defect' if parsed.review_command=='escaped-defect' else 'record-review-reuse',record,parsed.operation_id)
     if parsed.review_command in {'start','status','next','report','recover','repair-proposal','authorize-repair'}:
         from workflow_lib.standalone_reviews import start_standalone,standalone_status
@@ -156,7 +165,7 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         from workflow_lib.adversarial_reviews import review_coverage
         scope=json.loads(Path(parsed.input).read_text(encoding='utf-8'))
         state=read_current(root,run_id=parsed.run_id)
-        result=review_coverage(state['data']['runs'][parsed.run_id],scope['role'],scope.get('item_id'))
+        result=review_coverage(state['data']['runs'][parsed.run_id],scope['role'],scope.get('item_id'), control_root=root, live=True)
         effective=result.pop('effective',{})
         return {**result,'effective_reviews':{p:{k:r.get(k) for k in ('review_id','package_hash','verdict','actor_id','invocation_ref','model_invocation_id')} for p,r in effective.items()}}
     if parsed.review_command=='dispatch':
@@ -215,6 +224,9 @@ def dispatch(parsed: argparse.Namespace) -> dict:
                         else f"review-package:{parsed.run_id}:{package['package_hash']}")
         previous = operation_lookup(root, operation_id, state)
         if previous is not None:
+            from workflow_lib.operation_integrity import verify_operation
+            verify_operation(previous, run_id=parsed.run_id, kind='review.package.prepared',
+                             package_hash=package['package_hash'], operation_id=operation_id)
             return {"package": previous["payload"]["package"], "state_version": state["version"], "replayed": True}
         response = transact(root, state["version"], operation_id,
             {"kind": "review.package.prepared", "payload": {"run_id": parsed.run_id, "package": package}})
@@ -229,9 +241,29 @@ def dispatch(parsed: argparse.Namespace) -> dict:
                         else "review-record:" + parsed.package_hash + ":" + parsed.actor_id + ":" +
                         hashlib.sha256(json.dumps(report, sort_keys=True,
                             separators=(",", ":")).encode()).hexdigest())
-        previous = operation_lookup(root, operation_id, state)
+        previous = operation_lookup(root, operation_id, state, expected_run_id=parsed.run_id, expected_kind='review.recorded')
+        from workflow_lib.review_evidence import verify_review_evidence
         if previous is not None:
+            from workflow_lib.operation_integrity import verify_operation
+            verify_operation(previous, run_id=parsed.run_id, kind='review.recorded', package_hash=parsed.package_hash, operation_id=operation_id)
+            from workflow_lib.adversarial_reviews import semantic_report_hash
+            from workflow_lib.review_authorizations import acceptance_report_hash
+            from workflow_lib.review_evidence import resolve_review_receipt
+            from workflow_lib.reviews import normalize_report_for_storage
+            recorded = previous['payload']['review']
+            report_hash = acceptance_report_hash if recorded.get('role') == 'acceptance' else semantic_report_hash
+            committed_report = normalize_report_for_storage(run, recorded.get('role'), recorded,
+                                                           committed=recorded)
+            requested_report = normalize_report_for_storage(run, recorded.get('role'), report,
+                                                           committed=recorded)
+            committed_receipt = (recorded.get('model_invocation_id')
+                                 or resolve_review_receipt(run, recorded).get('invocation_id'))
+            requested_receipt = reviewer['model_invocation_id'] or report.get('model_invocation_id') or committed_receipt
+            if ((report_hash(committed_report), recorded.get('actor_id'), recorded.get('invocation_ref'), committed_receipt)
+                    != (report_hash(requested_report), parsed.actor_id, parsed.invocation_ref, requested_receipt)):
+                raise WorkflowError('OPERATION_CONFLICT','Review retry belongs to different report or reviewer inputs.')
             return {**previous["payload"]["review"], "state_version": state["version"], "replayed": True}
+        verify_review_evidence(root, run, {**report, 'model_invocation_id': reviewer['model_invocation_id'] or report.get('model_invocation_id'), 'invocation_ref': reviewer['invocation_ref']})
         if reviewer['role'] == 'pr':
             from workflow_lib.host_completion import package_current
             package = run['review_packages'][parsed.package_hash]
@@ -240,9 +272,9 @@ def dispatch(parsed: argparse.Namespace) -> dict:
             snapshot = read_pr_snapshot(GithubClient(), run['pending_pr'],
                                         _hash(state['data'].get('governing_input_receipt', {})))
             validate_pr_snapshot(package, snapshot)
-            review = record_pr_review(run, parsed.package_hash, reviewer, report)
+            review = record_pr_review(run, parsed.package_hash, reviewer, report, control_root=root)
         else:
-            review = record_review(run, parsed.package_hash, reviewer, report)
+            review = record_review(run, parsed.package_hash, reviewer, report, control_root=root)
         response = transact(root, state["version"], operation_id,
             {"kind": "review.recorded", "payload": {"run_id": parsed.run_id, "review": review}})
         recovery = {}
@@ -258,7 +290,7 @@ def dispatch(parsed: argparse.Namespace) -> dict:
                                     _hash(state['data'].get('governing_input_receipt', {})))
         validate_pr_snapshot(package, snapshot)
         decision = record_pr_human_decision(run, parsed.package_hash, parsed.actor_id,
-                                            parsed.finding_id, parsed.choice, parsed.rationale)
+                                            parsed.finding_id, parsed.choice, parsed.rationale, control_root=root)
         response = transact(root, state['version'], parsed.operation_id,
             {'kind': 'domain.pr.human-decision', 'payload': {'request': {
                 'run_id': parsed.run_id, 'decision': decision}}})

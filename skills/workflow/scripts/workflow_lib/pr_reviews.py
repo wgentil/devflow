@@ -214,7 +214,14 @@ def read_pr_snapshot(client, pending: dict, governing_digest: str) -> dict:
             'governing_digest': governing_digest}
 
 
-def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict) -> dict:
+def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict, *, control_root=None) -> dict:
+    # Reducers call this pure validator without a root. Live commands also guard
+    # recording and operation responses before reaching the locked append guard.
+    if control_root is not None:
+        from .review_evidence import verify_review_evidence
+        verify_review_evidence(control_root, run, {**report,
+            'model_invocation_id': reviewer.get('model_invocation_id') or report.get('model_invocation_id'),
+            'invocation_ref': reviewer.get('invocation_ref') or report.get('invocation_ref')})
     package = run.get('review_packages', {}).get(package_hash)
     from .stored_records import require_package
     package = require_package(package)
@@ -294,16 +301,20 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict)
             raise ValueError('PR mergeability is unknown or blocked')
         if any(row.get('severity') in {'critical', 'important'} for row in findings):
             raise ValueError('pass cannot contain unresolved blocking findings')
+    from .reviews import normalize_report_for_storage
     body = {'schema_version': 1, 'package_hash': package_hash, 'role': 'pr',
             'actor_id': actor, 'invocation_ref': reviewer['invocation_ref'],
             'verdict': report['verdict'], 'findings': findings, 'blockers': blockers,
-            'reviewed_files': sorted(report['reviewed_files'])}
+            'reviewed_files': normalize_report_for_storage(run, 'pr', report)['reviewed_files']}
     from .review_policy import review_version
     if review_version(run) is not None:
         body['adversarial_bindings']=package.get('adversarial_bindings')
         for key in ('perspective','test_quality','test_oracles','risk_confirmation','closure_dispositions','protected_dispositions','diagnostic','reviewed_inputs','review_input_ref','finding_equivalences','finding_partitions','finding_dispositions'):
             if key in report:body[key]=report[key]
         body['model_invocation_id']=reviewer.get('model_invocation_id') or report.get('model_invocation_id')
+    identifier = reviewer.get('model_invocation_id') or report.get('model_invocation_id')
+    if identifier is not None:
+        body['model_invocation_id'] = identifier
     body['review_id'] = _hash(body)
     if review_version(run) is not None:
         from .adversarial_reviews import validate_adversarial_review
@@ -314,7 +325,7 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict)
 
 
 def record_pr_human_decision(run: dict, package_hash: str, actor_id: str,
-                             finding_id: str, choice: str, rationale: str) -> dict:
+                             finding_id: str, choice: str, rationale: str, *, control_root=None) -> dict:
     package = run.get('review_packages', {}).get(package_hash)
     from .stored_records import require_package
     package = require_package(package)
@@ -342,6 +353,9 @@ def record_pr_human_decision(run: dict, package_hash: str, actor_id: str,
     if any(row.get('package_hash') == package_hash and row.get('finding_id') == finding_id
            for row in run.get('pr_human_decisions', [])):
         raise ValueError('human decision for this finding already recorded')
+    if control_root is not None:
+        from .review_evidence import verify_review_evidence
+        verify_review_evidence(control_root, run, review)
     body = {'schema_version': 1, 'package_hash': package_hash, 'review_id': review['review_id'],
             'pr_id': package['pr_id'], 'head_sha': package['head_sha'],
             'finding_id': finding_id, 'actor_id': actor_id, 'choice': choice,

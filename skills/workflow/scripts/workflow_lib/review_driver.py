@@ -47,6 +47,14 @@ class Subject:
         from .store import transact
         state,_=self.read();return transact(self.location,state['version'],operation,{'kind':kind,'payload':payload})
     def live(self,subject):
+        from .review_evidence import verify_review_evidence,session_artifacts
+        from .review_policy import review_version
+        if review_version(subject) is not None:
+            from .adversarial_reviews import review_coverage
+            scopes={(row.get('role'),row.get('item_id')) for rows in subject.get('reviews',{}).values() for row in rows if row.get('role') in {'item','branch','pr','session'}}
+            for role,item in scopes:
+                for report in review_coverage(subject,role,item)['effective'].values():
+                    verify_review_evidence(session_artifacts(self.location) if self.session else self.location,subject,report)
         from .enforcement_live import assert_source_current,assert_protection_current
         from .standalone_reviews import assert_selection_current
         assert_selection_current(subject);assert_source_current(subject);assert_protection_current(subject)
@@ -167,7 +175,9 @@ def _execute(adapter,request,action,operation):
         from .finding_index import guard_live_finding
         ids=[]
         for closure in action.get('closures',[]):
-            _,current=adapter.read();guard_live_finding(current,'close-finding',closure)
+            from .review_evidence import session_artifacts
+            _,current=adapter.read();guard_live_finding(current,'close-finding',closure,
+                control_root=session_artifacts(adapter.location) if adapter.session else adapter.location)
             adapter.event('close-finding',closure,operation+':'+closure['finding_id']);ids.append(closure['finding_id'])
         return digest(sorted(ids)),False
     if kind=='complete-attempt':
@@ -215,7 +225,7 @@ def _workflow_review(adapter,subject,scope,perspective,settings,operation):
     report=json.loads(target.read_bytes());report.update(package_hash=package['package_hash'],perspective=perspective)
     if scope.get('item_id'):report['item_id']=scope['item_id']
     _,current=adapter.read();review=record_review(current,package['package_hash'],{'role':scope['role'],'actor_id':binding['actor_id'],
-        'invocation_ref':result['invocation_ref'],'tool_available':True,'model_invocation_id':result['invocation_id']},report)
+        'invocation_ref':result['invocation_ref'],'tool_available':True,'model_invocation_id':result['invocation_id']},report,control_root=adapter.location)
     adapter.root_event('review.recorded',{'run_id':adapter.run_id,'review':review},operation+':report')
     return review['review_id']
 

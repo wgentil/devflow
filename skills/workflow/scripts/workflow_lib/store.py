@@ -895,11 +895,12 @@ def _transact_once(root: Path, expected_version: int, operation_id: str, event: 
         if operation_reserved(root,operation_id):raise WorkflowError('OPERATION_CONFLICT','Operation ID belongs to physical maintenance.')
         previous = state["operations"].get(operation_id)
         if previous is not None:
+            from .operation_integrity import verify_review_replay
+            verify_review_replay(previous, event, operation_id)
             return {"state": state, "event": previous, "replayed": True}
         if expected_version != state["version"]:
             raise WorkflowError("STALE_STATE", f"expected state version {expected_version}, current version is {state['version']}")
-        if event['kind'].startswith('domain.repair.orchestration-'):_guard_enforcement_transaction(state,event,root)
-        else:_guard_enforcement_transaction(state,event)
+        _guard_enforcement_transaction(state,event,root)
         if precommit is not None:precommit(state)
         _guard_spec_approval(state, event)
         committed = {
@@ -968,7 +969,7 @@ def _guard_enforcement_transaction(state: dict, event: dict, root=None) -> None:
             guard_extension(run,record)
         if kind.startswith('domain.enforcement.'):
             from .finding_index import guard_live_finding
-            guard_live_finding(run,kind.removeprefix('domain.enforcement.'),record)
+            guard_live_finding(run,kind.removeprefix('domain.enforcement.'),record,control_root=root)
         if kind=='domain.enforcement.tool-reconcile':
             from .process_liveness import process_alive
             owner=run.get('active_executions',{}).get(record.get('item_id'),{})

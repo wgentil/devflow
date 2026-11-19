@@ -21,7 +21,8 @@ bytes. Required preparation stops on errors; advisory diagnostics preserve verif
 outcomes. See [hook limits and behavior](context-efficiency.md#portable-lifecycle-hooks).
 
 Context hooks return `work_items` as ID/body-hash rows with `work_item_count`;
-contract rows carry scope IDs/recorded hashes and `count`. Inspect the full
+contract rows carry scope IDs/recorded hashes and `count`. Nonempty body collections
+carry whole-collection hashes, counts and finite aggregates; decisions, evidence_refs and instructions stay inline. Inspect the full
 `full_result_artifact_id`, or the Claude brief's `artifact_ref.artifact_id`, before
 using those bodies. Native/internal callers hydrate automatically after validation.
 [Reference format and example](examples/hook-body-references.md) retains every

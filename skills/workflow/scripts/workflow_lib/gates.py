@@ -83,8 +83,13 @@ def hardening_ready(run: dict, live: bool = True) -> bool:
     return True
 
 
-def _review_snapshot_current(run: dict, review: dict, live: bool) -> bool:
+def _review_snapshot_current(run: dict, review: dict, live: bool, control_root=None) -> bool:
     if review.get('fresh') is False:return False
+    if live:
+        from .review_evidence import verify_review_evidence
+        from .store import WorkflowError
+        try:verify_review_evidence(control_root,run,review)
+        except WorkflowError:return False
     if enforcement_version(run) is None:return True
     try:
         from .stored_records import require_package
@@ -99,23 +104,29 @@ def _review_snapshot_current(run: dict, review: dict, live: bool) -> bool:
         return False
 
 
-def _review_current(run: dict, review: dict, live: bool) -> bool:
-    if review.get('verdict')!='pass' or not _review_snapshot_current(run,review,live):return False
-    if enforcement_version(run) is None:return True
+def _review_current(run: dict, review: dict, live: bool, control_root=None) -> bool:
+    if review.get('verdict')!='pass' or not _review_snapshot_current(run,review,live,control_root):return False
+    enforced=enforcement_version(run) is not None
+    if not enforced:
+        from .review_evidence import has_phase_evidence
+        phased=any(has_phase_evidence(run,r) for r in run.get('reviews',{}).get(review.get('role'),[]))
+        if not live or not phased:return True
     # The latest current assessment for each perspective is effective. A block
     # from any effective perspective cannot be hidden by an earlier passing one.
     effective={}
     for candidate in run.get('reviews',{}).get(review.get('role'),[]):
-        if candidate.get('item_id')==review.get('item_id') and _review_snapshot_current(run,candidate,live):
+        if candidate.get('item_id')==review.get('item_id') and _review_snapshot_current(run,candidate,False):
             effective[candidate.get('perspective')]=candidate
     if (not any(r.get('review_id')==review.get('review_id') for r in effective.values())
-            or any(r.get('verdict')!='pass' for r in effective.values())):return False
+            or any(r.get('verdict')!='pass' or not _review_snapshot_current(run,r,live,control_root)
+                   for r in effective.values())):return False
+    if not enforced:return True
     from .review_policy import review_version
     if review_version(run) is not None:
         from .adversarial_reviews import review_coverage,adversarial_bindings,logical_scope
         if review.get('role') in {'item','branch','pr'}:
-            coverage=review_coverage(run,review['role'],review.get('item_id'))
-            if not coverage['complete'] or not all(_review_snapshot_current(run,r,live) for r in coverage['effective'].values()):return False
+            coverage=review_coverage(run,review['role'],review.get('item_id'),control_root=control_root,live=live)
+            if not coverage['complete'] or not all(_review_snapshot_current(run,r,live,control_root) for r in coverage['effective'].values()):return False
         else:
             from .stored_records import require_package
             package=require_package(run.get('review_packages',{}).get(review.get('package_hash')))
@@ -137,34 +148,34 @@ def _review_current(run: dict, review: dict, live: bool) -> bool:
 
 
 
-def _coverage_current(run,role,item_id,live):
+def _coverage_current(run,role,item_id,live,control_root=None):
     from .adversarial_reviews import review_coverage
-    coverage=review_coverage(run,role,item_id)
+    coverage=review_coverage(run,role,item_id,control_root=control_root,live=live)
     if not coverage['complete']:return False
     seen=set()
     for report in coverage['effective'].values():
         if report.get('package_hash') in seen:continue
         seen.add(report.get('package_hash'))
-        if not _review_snapshot_current(run,report,live):return False
+        if not _review_snapshot_current(run,report,live,control_root):return False
     return True
 
 
-def gate_status(run: dict, live: bool = True) -> dict:
-    result = _gate_status(run, live)
+def gate_status(run: dict, live: bool = True, *, control_root=None) -> dict:
+    result = _gate_status(run, live, control_root)
     from .review_authorizations import authorized_review_provenance
     provenance = authorized_review_provenance(run)
     if provenance: result['reviewer_models'] = provenance
     return result
 
 
-def _gate_status(run: dict, live: bool = True) -> dict:
+def _gate_status(run: dict, live: bool = True, control_root=None) -> dict:
     if run.get("status") in {"delivered", "discarded"}:
         return {"stage": run["status"], "can_advance": False, "blocking_findings": [],
                 "unverified_items": [], "terminal": True}
     if run.get('pending_pr'):
         if run.get('pr_rework'):
             underlying = gate_status({key: value for key, value in run.items()
-                                      if key not in {'pending_pr', 'pr_open', 'pr_rework'}}, live)
+                                      if key not in {'pending_pr', 'pr_open', 'pr_rework'}}, live, control_root=control_root)
             return {'stage': 'pr-rework', 'can_advance': False,
                     'underlying_stage': underlying['stage'],
                     'blocking_findings': underlying['blocking_findings'],
@@ -174,6 +185,7 @@ def _gate_status(run: dict, live: bool = True) -> dict:
     if run.get('pr_open', {}).get('status') in {'pending', 'uncertain'}:
         return {'stage': 'pr-opening', 'can_advance': False, 'blocking_findings': [],
                 'unverified_items': []}
+    from .review_evidence import has_phase_evidence
     items = run.get("plan", {}).get("work_items", [])
     unverified = [item["id"] for item in items
                   if run.get("items", {}).get(item["id"], {}).get("status") != "complete"
@@ -183,17 +195,18 @@ def _gate_status(run: dict, live: bool = True) -> dict:
     else:
         from .review_policy import review_version
         current_policy=review_version(run) is not None
-        reviewed = ({item['id'] for item in items if _coverage_current(run,'item',item['id'],live)} if current_policy else
-                    {review.get("item_id") for review in run.get("reviews", {}).get("item", []) if _review_current(run, review, live)})
+        reviewed = ({item['id'] for item in items if _coverage_current(run,'item',item['id'],live,control_root)} if current_policy else
+                    {review.get("item_id") for review in run.get("reviews", {}).get("item", []) if _review_current(run, review, live,control_root)})
         unreviewed = [item["id"] for item in items if item["id"] not in reviewed]
         stage = "item-review" if unreviewed else "branch-review"
-        branch_ready=(_coverage_current(run,'branch',None,live) if current_policy else
-                      any(_review_current(run,review,live) for review in run.get('reviews',{}).get('branch',[]))) if not unreviewed else False
+        branch_ready=(_coverage_current(run,'branch',None,live,control_root) if current_policy else
+                      any(_review_current(run,review,live,control_root) for review in run.get('reviews',{}).get('branch',[]))) if not unreviewed else False
         if not unreviewed and branch_ready:
             stage = "acceptance"
             accepted = run.get("acceptances", [])
-            if accepted and accepted[-1].get("complete") is True and accepted[-1].get("fresh", True) and (enforcement_version(run) is None or any(
-                    review.get("package_hash") == accepted[-1].get("package_hash") and _review_current(run, review, live)
+            if accepted and accepted[-1].get("complete") is True and accepted[-1].get("fresh", True) and ((enforcement_version(run) is None and not any(
+                    has_phase_evidence(run,row) for row in run.get('reviews',{}).get('acceptance',[]))) or any(
+                    review.get("package_hash") == accepted[-1].get("package_hash") and _review_current(run, review, live,control_root)
                     for review in run.get("reviews", {}).get("acceptance", []))):
                 stage = "delivery" if hardening_ready(run, live) else "hardening"
     actions = [{'item_id':item['id'],'command':'run reverify',
@@ -327,7 +340,9 @@ def acceptance_identity(acceptance: dict) -> str:
     return hashlib.sha256(_canonical(body).encode()).hexdigest()
 
 
-def accept_requirements(run: dict, report: dict, repository_snapshots: dict) -> dict:
+def accept_requirements(run: dict, report: dict, repository_snapshots: dict, *, control_root=None) -> dict:
+    from .review_evidence import verify_current_evidence
+    verify_current_evidence(control_root,run,{'acceptance'})
     from .review_authorizations import controlled_acceptance, validate_acceptance_payload
     if controlled_acceptance(run): validate_acceptance_payload(run, report)
     protection_receipts = None
@@ -337,7 +352,7 @@ def accept_requirements(run: dict, report: dict, repository_snapshots: dict) -> 
         require_action(subject_decision(run, 'completion', {}))
         assert_source_current(run)
         protection_receipts = assert_protection_current(run)
-        gates = gate_status(run)
+        gates = gate_status(run, control_root=control_root)
         if (gates.get('underlying_stage', gates.get('stage')) not in {'acceptance', 'hardening', 'delivery'}
                 or gates.get('blocking_findings') or gates.get('unverified_items')):
             raise ValueError('Acceptance requires current proofs, independent reviews and resolved mandatory findings.')
@@ -347,6 +362,9 @@ def accept_requirements(run: dict, report: dict, repository_snapshots: dict) -> 
                                    review.get("verdict") == "pass" and review.get("fresh", True)
                                    for review in acceptance_reviews):
         raise ValueError("requirement acceptance must bind a fresh independent acceptance review")
+    from .review_evidence import verify_review_evidence
+    selected = next(review for review in reversed(acceptance_reviews) if review.get('package_hash') == package_hash and review.get('verdict') == 'pass' and review.get('fresh',True))
+    verify_review_evidence(control_root,run,selected)
     package = run.get("review_packages", {}).get(package_hash)
     from .stored_records import require_package
     package = require_package(package)

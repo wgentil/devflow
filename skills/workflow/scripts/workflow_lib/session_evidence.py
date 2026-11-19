@@ -335,8 +335,11 @@ def prepare(path,operation_id):
 
 
 def record_review(path,report,operation_id):
+    from .review_evidence import verify_review_evidence,session_artifacts
+    from .review_sessions import read_session
     prior=_retry(path,operation_id,'review',report)
     if prior:return prior
+    verify_review_evidence(session_artifacts(path),read_session(path)['subject'],report)
     state=_read(path);observations=_live(state['subject'],diagnostic=True)
     package=state['subject'].get('review_packages',{}).get(report.get('package_hash'),{})
     need(package.get('protection_observations')==observations,'Protection observation changed since review preparation.')
@@ -357,8 +360,12 @@ def record_review(path,report,operation_id):
 
 
 def complete(path,operation_id):
+    from .review_evidence import session_artifacts,verify_current_evidence
+    from .review_sessions import read_session
     prior=_retry(path,operation_id,'complete',{})
     if prior:return prior
+    subject=read_session(path)['subject']
+    verify_current_evidence(session_artifacts(path),subject,{'session'})
     state=_read(path);_live(state['subject'],diagnostic=not bool(state['subject'].get('repair_authorization')))
     _commit(path,state,operation_id,'session-complete',{},client={},kind='complete')
     from .review_sessions import read_session

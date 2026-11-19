@@ -69,7 +69,7 @@ Local source-package testing is described in the optional [developer guide](deve
 Run/host briefs include complete bounded task context. Required missing/oversized
 inputs stop the operation; optional omissions are named. Session start, compaction
 and handoff rebuild full context. Hook item/contract rows are IDs, hashes and
-counts; the agent loads verified full artifacts for their bodies before model work. Focused feedback and failure digests preserve full verification gates. See
+counts; growing body collections carry counts, whole-collection hashes and finite aggregates; decisions, evidence_refs and instructions stay inline; the agent loads verified full artifacts for their bodies before model work. Focused feedback and failure digests preserve full verification gates. See
 [context behavior and measurement limits](context-efficiency.md).
 
 ## Initialize a project
@@ -733,9 +733,12 @@ unadmitted. See [native report phases](native-models.md#native-report-phases).
 `UNENCODABLE_FINAL_ANSWER` means the selected final text cannot encode as UTF-8.
 DevFlow records a terminal refusal and keeps the original messages for audit;
 it does not repair the text or parse progress as a substitute. Missing, corrupt
-or substituted phase evidence blocks cached public review replay. Preserve the
+or substituted phase evidence blocks native dispatch receipt replay. Preserve the
 reported evidence and use its recovery guidance; old outputs are not resealed.
 
 ### Platform gate timeouts
 
 Ask the agent to inspect raw failures and disclosed serial fallbacks under the [platform contract](reference/platform-suite.md); partial success grants no retry permission.
+
+## Unavailable native review evidence
+

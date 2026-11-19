@@ -6,7 +6,7 @@ from .host_locators import read_locator, locator_path, read_task_index
 from .hosts import binding_for_session
 from .host_completion import check_completion, host_brief
 from .store import WorkflowError, _atomic_json
-from .hook_envelopes import project_control, HOST_OMITTED, HOST_MESSAGE
+from .hook_envelopes import project_control, HOST_OMITTED, HOST_MESSAGE, has_body_collections
 
 
 def evaluate(project_dir, session_id, event, task_id=None):
@@ -72,7 +72,7 @@ def evaluate(project_dir, session_id, event, task_id=None):
     fingerprint=brief['fingerprint']
     checkpoint_id=brief['checkpoint']['id']
     encoded=json.dumps(brief,separators=(',',':'))
-    if ('work_items' in brief or 'implementation_contracts' in brief
+    if ('work_items' in brief or 'implementation_contracts' in brief or has_body_collections(brief)
             or len(encoded.encode()) > 8192):
         from .context_artifacts import store_context_artifact
         ref=store_context_artifact(root,brief,{'binding_id':binding['binding_id'],'revision':binding['revision']})

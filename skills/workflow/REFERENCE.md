@@ -161,6 +161,6 @@ For stale completed code, use [reverification](../build-work/REFERENCE.md#reveri
 
 Hook rows use ID/hash refs; verify full artifacts before body use. [Wire contract](../../docs/context-efficiency.md#hook-body-references).
 
-[UTF8/replay](../../docs/native-models.md#native-report-phases).
+[Checks](../../docs/native-models.md#live-phase-evidence).
 
 Gates: docs/reference/platform-suite.md.

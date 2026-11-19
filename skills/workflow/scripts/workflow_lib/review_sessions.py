@@ -114,6 +114,7 @@ def transact_session(path: Path, expected_version: int, operation_id: str, event
             if previous[0] != request_hash: raise WorkflowError('OPERATION_CONFLICT', 'Operation belongs to another request.')
             return {**json.loads(previous[1]), 'replayed': True}
         state = _read(conn)
+        from .review_evidence import verify_action_evidence,session_artifacts
         if state['version'] != expected_version:
             raise WorkflowError('STATE_VERSION_CONFLICT', 'Re-read the session before issuing a new operation.')
         from .session_evidence import guard_execution_event
@@ -129,7 +130,7 @@ def transact_session(path: Path, expected_version: int, operation_id: str, event
             from .test_extensions import guard_extension
             guard_extension(state['subject'],event['record'])
         from .finding_index import guard_live_finding
-        guard_live_finding(state['subject'],event['action'],event['record'])
+        guard_live_finding(state['subject'],event['action'],event['record'],control_root=session_artifacts(path))
         subject = apply_enforcement(state['subject'], event['action'], event['record'])
         updated = {**state, 'version': expected_version+1, 'subject': subject}
         receipt = {'version': updated['version'], 'operation_id': operation_id, 'subject_hash': digest(subject), 'replayed': False}

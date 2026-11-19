@@ -5,7 +5,7 @@ description: Prepare content-bound review packages and record independent Devflo
 
 # review-work
 
-Review item/branch/acceptance independently. Hydrate verified item/contract bodies. Check full input bytes before/after dispatch; return exact `review_input_ref` and `reviewed_inputs`. Cover changes, requirements and cited obligations; never self-approve. Keep seals and raw evidence.
+Review item/branch/acceptance independently. Load verified bodies; check input before/after dispatch. Return exact `review_input_ref`/`reviewed_inputs`; cover changes, requirements and obligations, never self-approve. Check live review dependencies; retain seals/raw data.
 
 Current-policy test review needs independent oracle authority, behavior-to-assertion mapping and relevant discrimination; see [test quality](../../docs/reference/adversarial-review.md#test-quality-assessment).
 
@@ -20,9 +20,9 @@ flowchart LR
     Scope[Workflow package or canonical standalone Git root] --> Checks[Live checks and shared invariants]
     Checks --> Inputs[Complete inputs and verified full bodies]
     Inputs --> Eligibility[Released mapping or exact run-scoped consent]
-    Eligibility --> Model[Observed settings, input, UTF8 final and replay]
+    Eligibility --> Model[Settings, input and live phase evidence]
     Model --> Quality[Oracle, discrimination and intact seal]
-    Quality --> Coverage[Latest current independent perspectives]
+    Quality --> Coverage[Latest independent seats; live checks]
     Coverage --> Work[Stage responsibility]
     Work --> Result{Worker outcome}
     Result -->|Complete scoped report| Evidence[Current evidence and next gate]
@@ -63,4 +63,4 @@ See [canonical guidance](../../docs/reference/governing-inputs.md#governing-inpu
 
 [Review/outcomes](../../docs/reference/adversarial-review.md#bounded-live-execution).
 
-[Workflow-only consent](GUIDE.md#run-scoped-observed-reviewer-choice): exact human approval, observed high effort, unvalidated suitability; recheck at launch/admission/coverage. No repair/standalone inheritance.
+[Workflow-only consent](GUIDE.md#run-scoped-observed-reviewer-choice): exact human approval, observed high effort, unvalidated suitability; use the shared live guard. No repair/standalone inheritance.

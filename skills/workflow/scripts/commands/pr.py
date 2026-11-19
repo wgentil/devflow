@@ -197,7 +197,7 @@ def _refresh(parsed: argparse.Namespace, client: GithubClient) -> dict:
         if receipt.get('manifest_hash') != manifest.get('manifest_hash'):
             raise WorkflowError('OPERATION_CONFLICT', 'PR refresh operation belongs to another manifest')
         return {**receipt, 'replayed': True}
-    receipt = refresh_pr_delivery(run, manifest, client)
+    receipt = refresh_pr_delivery(run, manifest, client,control_root=root)
     response = transact(root, state['version'], parsed.operation_id,
         {'kind': 'domain.pr.refresh', 'payload': {'request': {
             'run_id': parsed.run_id, 'receipt': receipt}}})
@@ -225,6 +225,9 @@ def _review_delivery(parsed: argparse.Namespace, client: GithubClient) -> dict:
                    if row.get('review_id') == parsed.review_id), None)
     if not review:
         raise WorkflowError('PR_REVIEW_REQUIRED', 'recorded PR review is required')
+    from workflow_lib.review_evidence import verify_reuse_evidence,verify_current_evidence
+    verify_reuse_evidence(root, run, parsed.review_id)
+    verify_current_evidence(root, run, {'pr'})
     package = run.get('review_packages', {}).get(review['package_hash'])
     if not package or not package_current(run, package) or not current_pr_inputs(state['data'], run, package):
         raise WorkflowError('PR_REVIEW_STALE', 'PR package or local head changed')
@@ -253,7 +256,7 @@ def _review_delivery(parsed: argparse.Namespace, client: GithubClient) -> dict:
     if (not latest or latest.get('state') != 'success' or latest.get('url') != receipt['status_url']
             or latest.get('description') != f'DevFlow pass; package {package["package_hash"][:12]}'):
         raise WorkflowError('PR_STATUS_STALE', 'GitHub required status is not the confirmed current success')
-    delivery = complete_pr_delivery(run, package, review, receipt)
+    delivery = complete_pr_delivery(run, package, review, receipt, control_root=root)
     response = transact(root, state['version'], parsed.operation_id,
         {'kind': 'domain.pr.delivered', 'payload': {'request': {
             'run_id': parsed.run_id, 'delivery': delivery}}})
@@ -294,9 +297,9 @@ def _open(parsed: argparse.Namespace, request: dict, client: GithubClient) -> di
         run = state['data']['runs'][parsed.run_id]
     try:
         if prior:
-            result = reconcile_pr_delivery(run, manifest, provider_request, client, ensure_pending=True)
+            result = reconcile_pr_delivery(run, manifest, provider_request, client, ensure_pending=True,control_root=root)
         else:
-            result = open_pr_delivery(run, manifest, provider_request, client)
+            result = open_pr_delivery(run, manifest, provider_request, client,control_root=root)
     except (WorkflowError, ValueError) as exc:
         code = exc.code if isinstance(exc, WorkflowError) else 'PR_OPEN_INVALID'
         status = ('uncertain' if code in {'GITHUB_WRITE_UNCERTAIN', 'GITHUB_UNAVAILABLE',

@@ -227,8 +227,10 @@ def record_disposition(subject,record):
     return index_findings(updated,[])
 
 
-def guard_live_finding(subject,action,record):
+def guard_live_finding(subject,action,record,*,control_root=None):
     """Producer-only observations; pure replay uses the reducers above."""
+    from .review_evidence import verify_finding_evidence
+    verify_finding_evidence(control_root,subject,action,record)
     from .review_policy import review_version
     if review_version(subject) is None or action not in {'close-finding','close-canonical','consolidate-findings','split-findings','finding-disposition'}:return
     from .enforcement_live import assert_source_current,assert_protection_current

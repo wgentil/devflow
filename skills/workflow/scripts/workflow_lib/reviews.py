@@ -15,6 +15,25 @@ from .git_paths import git_paths, resolve_repo_path
 ROLES = {"item", "branch", "acceptance"}
 
 
+def normalize_report_for_storage(run, role, report, *, committed=None):
+    """Mirror storage semantics without changing raw reports, seals or IDs.
+
+    A committed acceptance row records whether requirements were retained.
+    Retries use that historical fact rather than a later policy selection.
+    """
+    result = deepcopy(report)
+    if role == 'pr' and isinstance(result.get('reviewed_files'), list) and all(
+            isinstance(path, str) for path in result['reviewed_files']):
+        result['reviewed_files'] = sorted(result['reviewed_files'])
+    if role == 'acceptance':
+        from .review_authorizations import controlled_acceptance
+        retained = ('requirements' in committed if committed is not None
+                    else controlled_acceptance(run))
+        if not retained:
+            result.pop('requirements', None)
+    return result
+
+
 def _canonical(value: dict) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
@@ -155,7 +174,11 @@ def prepare_review(run: dict, role: str, repo_heads: dict,
     return body
 
 
-def record_review(run: dict, package_hash: str, reviewer: dict, report: dict) -> dict:
+def record_review(run: dict, package_hash: str, reviewer: dict, report: dict, *, control_root=None) -> dict:
+    from .review_evidence import verify_review_evidence
+    verify_review_evidence(control_root, run, {**report,
+        'model_invocation_id': reviewer.get('model_invocation_id') or report.get('model_invocation_id'),
+            'invocation_ref': reviewer.get('invocation_ref') or report.get('invocation_ref')})
     role = reviewer.get("role") if isinstance(reviewer, dict) else None
     actor = reviewer.get("actor_id") if isinstance(reviewer, dict) else None
     invocation = reviewer.get("invocation_ref") if isinstance(reviewer, dict) else None
@@ -225,6 +248,7 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict) ->
         finding_ids.add(finding["id"])
     if report["verdict"] == "request-changes" and not finding_ids:
         raise ValueError("request-changes requires at least one finding")
+    storage_report = normalize_report_for_storage(run, role, report)
     review = {"schema_version": 1, "package_hash": package_hash, "role": role,
               "actor_id": actor, "invocation_ref": invocation, "verdict": report["verdict"],
               "findings": report["findings"], "review_id": hashlib.sha256(
@@ -273,7 +297,7 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict) ->
             from .adversarial_reviews import validate_acceptance_review
             from .review_authorizations import controlled_acceptance
             if controlled_acceptance(run):
-                review['requirements'] = deepcopy(report.get('requirements'))
+                review['requirements'] = deepcopy(storage_report.get('requirements'))
             validate_acceptance_review(run,package,review)
     if enforcement_version(run) == 1:
         from .oracle_acceptance import validate_oracle_acceptance

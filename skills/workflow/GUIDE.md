@@ -527,7 +527,7 @@ flowchart LR
     Close --> Progress{Verified progress and remaining limits?}
     Progress -->|Rework| Clarify
     Progress -->|None or exhausted| Stop[Actual blocker and next action]
-    Progress -->|All evidence current| Final[Distinct final gates]
+    Progress -->|Live evidence current| Final[Distinct final gates]
 ```
 
 
@@ -595,3 +595,6 @@ The agent supplies an explicit bounded context for authorized reviewers and veri
 ## Gate failure evidence
 
 [Raw failures/recovery](../../docs/reference/platform-suite.md#failed-command-fields): errors grant no retry/reconciliation.
+
+## Retained review evidence
+

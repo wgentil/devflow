@@ -11,7 +11,7 @@ def need(ok,message):
 def number(value):return type(value) in (int,float) and math.isfinite(value) and value>=0
 
 
-def review_reuse(subject:dict,package:dict,receipt:dict)->dict:
+def review_reuse(subject:dict,package:dict,receipt:dict,*,control_root=None,live=True)->dict:
     """No dispatch and no cross-package inheritance; live callers still check source."""
     try:
         from .review_policy import require_review_policy
@@ -19,6 +19,9 @@ def review_reuse(subject:dict,package:dict,receipt:dict)->dict:
         from .adversarial_reviews import adversarial_bindings
         from .stored_records import require_package
         require_review_policy(subject)
+        if live:
+            from .review_evidence import verify_review_evidence
+            verify_review_evidence(control_root, subject, receipt)
         original,bound=_recorded_review(subject,receipt.get('review_id'),diagnostic_allowed=False)
         need(original==receipt and require_package(package)==bound,'Only the exact original recorded assessment/package can be reused.')
         scope={'role':bound.get('role'),**({'item_id':bound['item_id']} if bound.get('item_id') else {})}
@@ -51,7 +54,7 @@ def record_reuse(subject,record):
     rows=[r for reviews in subject.get('reviews',{}).values() for r in reviews if r.get('review_id')==record.get('review_id')]
     need(len(rows)==1,'Exactly one original review required.')
     package=subject.get('review_packages',{}).get(rows[0].get('package_hash'))
-    result=review_reuse(subject,package,rows[0]);need(result['reusable'],'Original review requires renewal.')
+    result=review_reuse(subject,package,rows[0],live=False);need(result['reusable'],'Original review requires renewal.')
     entry={**deepcopy(record),**result}
     previous=subject.get('review_reuse_records',{}).get(record['id'])
     need(previous is None or previous==entry,'Reuse identity belongs to another original assessment.')

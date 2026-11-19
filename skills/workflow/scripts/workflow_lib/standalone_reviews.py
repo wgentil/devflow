@@ -155,7 +155,7 @@ def standalone_status(path:Path)->dict:
         from .enforcement_live import source_observation
         try:current=current and source_observation(subject)['source_identity']==subject.get('source_identity')
         except (OSError,WorkflowError):current=False
-    coverage=review_coverage(subject,'session') if subject.get('review_policy') else {'complete':False,'reason_codes':['LEGACY_SESSION']}
+    coverage=review_coverage(subject,'session',control_root=Path(path).with_name(Path(path).name+'.artifacts'),live=True) if subject.get('review_policy') else {'complete':False,'reason_codes':['LEGACY_SESSION']}
     effective=coverage.pop('effective',{})
     blocked_ids={q['id'] for q in clarification_blockers(subject,{})}
     questions=[q for q in current_questions(subject,{}) if q['id'] in blocked_ids]

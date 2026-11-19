@@ -24,13 +24,18 @@ def read_current(root, *, run_id=None, run_ids=(), operations=(), namespaces=(),
         active_runs=active_runs,queries=tuple(queries)))
 
 
-def operation_lookup(root, operation_id, state=None):
+def operation_lookup(root, operation_id, state=None, *, expected_run_id=None, expected_kind=None):
     if not operation_id: return None
     if detect_layout(Path(root))['layout'] == 'v2':
         from .sqlite_store import lookup_operation
-        return lookup_operation(root,operation_id)
-    if state is None: state = read_current(root)
-    return state['operations'].get(operation_id)
+        event = lookup_operation(root,operation_id)
+    else:
+        if state is None: state = read_current(root)
+        event = state['operations'].get(operation_id)
+    if event and (expected_run_id is not None or expected_kind is not None):
+        from .operation_integrity import verify_operation
+        verify_operation(event, run_id=expected_run_id, kind=expected_kind, operation_id=operation_id)
+    return event
 
 
 def _run_references(value):
@@ -56,8 +61,13 @@ def read_command(root, parsed, *, family=None, request=None):
     if family == 'stats': namespaces.extend(DOMAIN_NAMESPACES['stats'])
     if family == 'pr': namespaces.append('pr_setup')
     if family == 'issues': namespaces.append('outbox')
-    return read_current(root,run_ids=tuple(ids),operations=(op,op+':start' if op else None),
-                        namespaces=namespaces,binding_id=getattr(parsed,'mutation_binding_id',None))
+    state = read_current(root,run_ids=tuple(ids),operations=(op,op+':start' if op else None),
+                         namespaces=namespaces,binding_id=getattr(parsed,'mutation_binding_id',None))
+    from .operation_integrity import verify_operation, review_operation
+    for key in (op, op+':start' if op else None):
+        event = state['operations'].get(key)
+        if review_operation(event):verify_operation(event, run_id=run_id, operation_id=key)
+    return state
 
 
 def read_operation_context(root, operation_id):

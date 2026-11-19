@@ -483,6 +483,8 @@ def _transact_locked(root, expected_version, operation_id, event, *, precommit=N
         if operation_reserved(root,operation_id):raise WorkflowError('OPERATION_CONFLICT','Operation ID belongs to physical maintenance.')
         previous=minimal['operations'].get(operation_id)
         if previous is not None:
+            from .operation_integrity import verify_review_replay
+            verify_review_replay(previous, event, operation_id)
             if previous['kind'].startswith('domain.'):
                 return {'state':minimal,'event':previous,'replayed':True}
             original_scope, replacements = scope_for_event(previous,operation_id,binding_id=guard.get('binding_id') if guard else None)
@@ -544,8 +546,7 @@ def _transact_locked(root, expected_version, operation_id, event, *, precommit=N
             if link is not None:
                 existing = _lookup_entity(conn,root,'runs',link['run_id'])
                 if existing is not None:state['data'].setdefault('runs',{})[link['run_id']] = existing
-        if event['kind'].startswith('domain.repair.orchestration-'):store._guard_enforcement_transaction(state,event,root)
-        else:store._guard_enforcement_transaction(state,event)
+        store._guard_enforcement_transaction(state,event,root)
         if precommit is not None:precommit(state)
         store._guard_spec_approval(state,event)
         committed={'schema_version':1,'sequence':state['version']+1,'operation_id':operation_id,

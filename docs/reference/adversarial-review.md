@@ -432,7 +432,8 @@ never a new execution or additional coverage. The pure `review_reuse` validator
 requires the same current package, original independent invocation, eligible
 observed model/effort, policy/risk, approved requirements/contract, dependency
 inputs, question answers and applicable proofs. Live command callers also check
-source/protections. Changed/unknown inputs require renewal. PR reuse is declined;
+source/protections and the exact named original review's retained phase evidence,
+even if a newer assessment holds that seat. Changed/unknown inputs require renewal. PR reuse is declined;
 its separate fresh exact-head/status checks remain required. No cross-package or
 cross-head inheritance is added. Existing exact invocation retries return their
 original receipt without relaunch; a returned historical receipt alone is not a
@@ -497,3 +498,14 @@ Acceptance keeps its ordinary role and stage. If acceptance is included in a run
 For opted-in acceptance, an actual native receipt is mandatory for either the explicitly selected authorized route or a subsequently selected released-validated route. A versioned acceptance-output seal binds every requirement verdict/citation; overall pass cannot include NOT MET or CANNOT VERIFY. The acceptance payload must equal the retained independent requirements. Ordinary historical hashes and subjects without this opt-in remain unchanged.
 
 Human consent excludes known attached agents, detached reviewer identities and recorded implementers/reviewers. Reviewer actor history is retained; a consent actor cannot later attach as a reviewer. Authorized native calls need an explicit positive context-byte budget before any reservation or launch. Readiness output and prepared delivery manifests include conditional `reviewer_models` provenance for unvalidated reviews, so the delivery decision exposes suitability and unknown revision metadata.
+
+## Live native phase provenance
+
+Current admission, reuse, coverage and completion require the retained phase
+artifact in addition to the sealed report and current model/input facts. The
+[native contract](../native-models.md#live-phase-evidence) defines trusted-root
+selection, legacy compatibility, historical replay and failure recovery.
+
+PR record validation stays pure during journal replay. Live PR completion and finding lineage/disposition transitions check the actual receipt at use and append; idempotent responses cannot substitute incoming receipt metadata. Latest acceptance selection precedes live eligibility. See the native contract above.
+
+Cached review use follows the [shared live guard](../native-models.md#shared-live-evidence-guard); terminal host delivery rechecks its reviews.

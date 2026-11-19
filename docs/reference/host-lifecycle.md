@@ -72,9 +72,19 @@ Known attached and prior reviewer-agent actors cannot act as the human consent a
 
 ## Hook brief body loading
 
-Claude hook briefs always expose item/contract IDs, hashes and counts rather than
-full bodies. Agents load the verified full artifact before work. The shared parent
+Claude hook briefs expose item/contract IDs, hashes and counts. Findings expose
+collection counts, hashes and fixed severity/status aggregates. Individual records
+remain in the verified artifact. Agents load the verified full artifact before work. The shared parent
 hydrates complete context for internal/native consumers; summary rows grant no
 execution or completion authority. Attempt, stage, package, clarification and
 blocking decisions stay inline. [Wire fields and recovery](../context-efficiency.md#hook-body-references)
 retain the 8,192-byte cap, artifact checks and ordinary gates.
+
+## Review phase evidence at completion
+
+A review task with a phase-bearing native receipt is checked against the actual
+control root before completion allows. Invalid evidence blocks with
+`NATIVE_MESSAGE_EVIDENCE_INVALID`; the artifact never chooses the root.
+[Native contract](../native-models.md#live-phase-evidence).
+
+Cached review use follows the [shared live guard](../native-models.md#shared-live-evidence-guard); terminal host delivery rechecks its reviews.

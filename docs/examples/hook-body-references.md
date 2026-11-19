@@ -9,6 +9,7 @@ A lifecycle result contains fields of this form alongside unchanged decisions:
 ```json
 {
   "control_projection_version": 1,
+  "collection_projection_version": 1,
   "work_items": [{"id": "W1", "binding_hash": "ACTUAL_ITEM_BODY_HASH"}],
   "work_item_count": 1,
   "implementation_contracts": {
@@ -16,6 +17,14 @@ A lifecycle result contains fields of this form alongside unchanged decisions:
     "binding": "ACTUAL_CONTRACT_BINDING",
     "records": [{"id": "item:W1", "contract_hash": "ACTUAL_CONTRACT_HASH"}],
     "count": 1
+  },
+  "unresolved_findings": {
+    "name": "unresolved_findings", "record_count": 1,
+    "binding_hash": "ACTUAL_COMPLETE_ORDERED_COLLECTION_HASH",
+    "severity_counts": {"critical": 0, "important": 1, "minor": 0, "info": 0, "other": 0},
+    "status_counts": {"open": 1, "resolved": 0, "waived": 0, "rejected": 0,
+      "deferred": 0, "active": 0, "issued": 0, "verified": 0, "result_recorded": 0,
+      "abandoned": 0, "expired": 0, "answered": 0, "superseded": 0, "other": 0}
   },
   "full_result_artifact_id": "ACTUAL_FULL_RESULT_ID"
 }
@@ -30,7 +39,7 @@ df context-artifact inspect --root "$CONTROL" --id ACTUAL_FULL_RESULT_ID
 
 For Claude, select `artifact_ref.artifact_id` from the hook brief instead. The
 inspector verifies the content address before returning complete bodies. Check
-ordered IDs, counts and body/contract hashes against those bodies before use;
+complete ordered collections, finite aggregates, inline decisions, counts and hashes against those bodies before use;
 the shared Python `hook_envelopes.load_control` boundary performs that check and
 returns the full object. Internal consumers keep their existing full-view APIs.
 A missing, corrupt or mismatched reference is a refusal, not permission to work.

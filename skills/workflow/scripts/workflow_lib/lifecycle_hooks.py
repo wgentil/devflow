@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from .context_artifacts import store_context_artifact
 from .document_units import canonical, digest
-from .hook_envelopes import project_control, load_control
+from .hook_envelopes import project_control, load_control, HOST_MESSAGE, has_body_collections
 from .process_transport import JsonLineProcess
 from .store import WorkflowError
 
@@ -112,13 +112,15 @@ def execute_hook(name: str, request: dict, *, max_bytes: int, deadline_seconds: 
         result = check_context_regressions(Path(request['fixture_root']))
     body = {'status': 'allow', 'reason_code': 'HOOK_COMPLETE', 'result': result,
             'source_hashes': source_hashes, 'configuration_hash': config_hash, 'artifact_refs': []}
-    if ('work_items' in result or 'implementation_contracts' in result
+    if ('work_items' in result or 'implementation_contracts' in result or has_body_collections(result)
             or len(canonical(body)) > max_bytes - 768):
         ref = store_context_artifact(root, result, {'hook': name, 'request_hash': digest(request)})
         # Keep current control-state decisions visible beside the complete artifact.
         envelope = project_control(result)
         body['result'] = {**envelope, 'full_result_artifact_id': ref['artifact_id']}
         body['artifact_refs'] = [ref]
+        if has_body_collections(result):
+            body['message'] = HOST_MESSAGE
         if len(canonical(body)) > max_bytes - 768:
             raise WorkflowError('HOOK_OUTPUT_OVERFLOW', 'mandatory hook control envelope exceeds output budget', {'artifact_refs': [ref]})
     return body

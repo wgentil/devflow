@@ -41,7 +41,7 @@ def _json_file(path: str | None) -> dict:
 def _commit(root: Path, version: int, operation_id: str, event: dict) -> dict:
     response = transact(root, version, operation_id, event)
     if response["replayed"]:
-        raise _OperationReplay(_replay_result(response["state"], response["event"]))
+        raise _OperationReplay(_replay_result(response["state"], response["event"], root))
     return {"state_version": response["state"]["version"], "event_sequence": response["event"]["sequence"],
             "operation_id": operation_id, "replayed": response["replayed"]}
 
@@ -55,12 +55,13 @@ class _OperationReplay(Exception):
         self.result = result
 
 
-def _replay_result(state: dict, event: dict) -> dict:
+def _replay_result(state: dict, event: dict, control_root=None) -> dict:
+    from workflow_lib.runs import replay_summary
     payload = event["payload"]
     started_run = payload.get("run")
     run_id = payload.get("run_id") or (started_run.get("id") if isinstance(started_run, dict) else None)
     run = state["data"].get("runs", {}).get(run_id)
-    return {**(run_summary(run) if run else {}), "replayed": True,
+    return {**(replay_summary(run) if run else {}), "replayed": True,
             "operation_id": event["operation_id"], "event_kind": event["kind"],
             "event_sequence": event["sequence"], "journal_version": state["version"],
             "state_version": run["state_version"] if run else state["version"]}
@@ -366,14 +367,26 @@ def main(argv: list[str] | None = None) -> int:
             initial_state = read_operation_context(Path(parsed.root), parsed.operation_id)
             previous = initial_state["operations"].get(parsed.operation_id)
             if previous is not None:
+                from workflow_lib.operation_integrity import verify_operation, review_operation
+                requested_review = parsed.command == 'review' and getattr(parsed,'review_command',None) in {'record','package'}
+                if review_operation(previous) or requested_review:
+                    expected_kind = ({'record':'review.recorded','package':'review.package.prepared'}.get(
+                        getattr(parsed,'review_command',None)) if parsed.command == 'review' else None)
+                    if expected_kind != previous.get('kind'):
+                        raise WorkflowError('OPERATION_CONFLICT','Review operation belongs to another command/action.')
+                    verify_operation(previous,run_id=getattr(parsed,'run_id',None),kind=expected_kind,
+                        package_hash=getattr(parsed,'package_hash',None),operation_id=parsed.operation_id)
+                    if requested_review:
+                        from commands.review import dispatch as check_review_replay
+                        check_review_replay(parsed)
                 if run_command == 'reverify' and (previous.get('kind') != 'run.reverification.started'
                         or previous['payload'].get('run_id') != parsed.run_id
                         or previous['payload'].get('attempt',{}).get('item_id') != parsed.item):
                     raise WorkflowError('OPERATION_CONFLICT','Reverification operation belongs to different run/item input.')
-                raise _OperationReplay(_replay_result(initial_state, previous))
+                raise _OperationReplay(_replay_result(initial_state, previous, Path(parsed.root)))
             initial_state = read_command(Path(parsed.root), parsed)
         # One live preflight for all approval-consuming command transitions.
-        # Replay above deliberately returns historical receipts without filesystem reads.
+        # Committed operation responses above are journal facts; fresh appends recheck evidence.
         phase = None
         if getattr(parsed, 'plan_command', None) == 'validate': phase = 'plan-validation'
         if getattr(parsed, 'plan_command', None) == 'ready': phase = 'plan-ready'
@@ -558,14 +571,14 @@ def main(argv: list[str] | None = None) -> int:
             data = state["data"]
             existing = data.get("runs", {}).get(parsed.run_id)
             if existing:
-                result = run_summary(existing)
+                result = run_summary(existing,control_root=Path(parsed.root))
             else:
                 run_state = start_run(data, parsed.run_id, data.get("plan", {}))
                 if parsed.actor_id:
                     run_state["actors"] = {"implementer": parsed.actor_id}
                 receipt = _commit(root, state["version"], _operation_id(parsed, f"run-start:{parsed.run_id}"),
                                   {"kind": "run.started", "payload": {"run": run_state}})
-                result = {**receipt, **run_summary(run_state)}
+                result = {**receipt, **run_summary(run_state,control_root=Path(parsed.root))}
         elif parsed.command == "run" and parsed.run_command in {"next", "retry"}:
             root = Path(parsed.root).expanduser().resolve()
             from workflow_lib.context_preparation import read_context_state,prepare_context,commit_prepared_attempt
@@ -587,7 +600,7 @@ def main(argv: list[str] | None = None) -> int:
                         and run["active_attempt"].get("token") == prior_attempt.get("token")):
                     result = _run_brief(run, [run["active_attempt"]["item_id"]], parsed.max_bytes, root=root,state=state)
                 else:
-                    result = {**run_summary(run), "replayed": True,
+                    result = {**run_summary(run,control_root=Path(parsed.root)), "replayed": True,
                               "operation_id": operation_id, "event_sequence": previous["sequence"],
                               "attempt_issued": False}
             else:
@@ -636,7 +649,7 @@ def main(argv: list[str] | None = None) -> int:
                             result = _run_brief(committed_run, [committed_run["active_attempt"]["item_id"]],
                                                 parsed.max_bytes, root=root,state=response['state'])
                         else:
-                            result = {**run_summary(committed_run), "replayed": True,
+                            result = {**run_summary(committed_run,control_root=Path(parsed.root)), "replayed": True,
                                       "operation_id": operation_id, "event_sequence": response["event"]["sequence"],
                                       "attempt_issued": False}
         elif parsed.command == 'run' and parsed.run_command == 'reverify':
@@ -654,7 +667,7 @@ def main(argv: list[str] | None = None) -> int:
             response=commit_prepared_attempt(root,prepared,parsed.operation_id,{'kind':'run.reverification.started',
                 'payload':{'run_id':parsed.run_id,'attempt':updated['active_attempt'],
                     'prior_token':run['items'][parsed.item]['attempts'][-1]['token']}})
-            if response['replayed']:raise _OperationReplay(_replay_result(response['state'],response['event']))
+            if response['replayed']:raise _OperationReplay(_replay_result(response['state'],response['event'],Path(parsed.root)))
             result={**view,'state_version':response['state']['version'],'event_sequence':response['event']['sequence'],
                 'operation_id':parsed.operation_id,'replayed':False}
         elif parsed.command == "run" and parsed.run_command in {"status", "summary"}:
@@ -663,7 +676,7 @@ def main(argv: list[str] | None = None) -> int:
             run = state["data"].get("runs", {}).get(parsed.run_id)
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
-            result = run_summary(run)
+            result = run_summary(run,control_root=Path(parsed.root))
         elif parsed.command == "run" and parsed.run_command == "brief":
             root = Path(parsed.root).expanduser().resolve()
             from workflow_lib.context_preparation import read_context_state
@@ -705,7 +718,7 @@ def main(argv: list[str] | None = None) -> int:
             _commit(root, state["version"], _operation_id(parsed, f"run-abandon:{parsed.run_id}:{parsed.attempt_id}"),
                     {"kind": "run.attempt.abandoned", "payload": {"run_id": parsed.run_id,
                                                                       "token": parsed.attempt_id}})
-            result = run_summary(updated)
+            result = run_summary(updated,control_root=Path(parsed.root))
         elif parsed.command == "run" and parsed.run_command == "result":
             root = Path(parsed.root).expanduser().resolve()
             state = initial_state if initial_state is not None else read_command(root, parsed)
@@ -721,13 +734,13 @@ def main(argv: list[str] | None = None) -> int:
                         "token": parsed.attempt_id, "result": submission,
                         "verified": updated["items"][item_id]["status"] == "complete",
                         "verifier_proof_id": submission.get("verifier_proof_id")}})
-            result = run_summary(updated)
+            result = run_summary(updated,control_root=Path(parsed.root))
         elif parsed.command == "run" and parsed.run_command == "gate-status":
             state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
             run = state["data"].get("runs", {}).get(parsed.run_id)
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
-            result = gate_status(run)
+            result = gate_status(run,control_root=Path(parsed.root))
         elif parsed.command == "run" and parsed.run_command == "amend-item":
             state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
             run = state["data"].get("runs", {}).get(parsed.run_id)
@@ -747,13 +760,13 @@ def main(argv: list[str] | None = None) -> int:
             receipt = transact(Path(parsed.root), state["version"], parsed.operation_id,
                 {"kind": "run.discarded", "payload": {"run_id": parsed.run_id,
                     "reason": discarded["discard_reason"], "actor_id": parsed.actor_id}})
-            result = {**run_summary(discarded), "state_version": receipt["state"]["version"]}
+            result = {**run_summary(discarded,control_root=Path(parsed.root)), "state_version": receipt["state"]["version"]}
         elif parsed.command == "run" and parsed.run_command == "accept":
             state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
             run = state["data"].get("runs", {}).get(parsed.run_id)
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
-            acceptance = accept_requirements(run, json.loads(parsed.report_json), json.loads(parsed.repositories_json))
+            acceptance = accept_requirements(run, json.loads(parsed.report_json), json.loads(parsed.repositories_json), control_root=Path(parsed.root))
             receipt = transact(Path(parsed.root), state["version"], parsed.operation_id,
                 {"kind": "acceptance.recorded", "payload": {"run_id": parsed.run_id, "acceptance": acceptance}})
             result = {**acceptance, "state_version": receipt["state"]["version"]}

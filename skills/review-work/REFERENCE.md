@@ -134,7 +134,7 @@ control-only overflow still blocks. See [the wire contract](../../docs/context-e
 ```mermaid
 flowchart LR
     Inline[Inline decisions and body references] --> Verify[Verify artifact and bindings]
-    Verify --> Full[Complete item and contract bodies]
+    Verify --> Full[Complete verified bodies]
     Full --> Stage[Independent review consumer]
 ```
 
@@ -165,4 +165,4 @@ selector. Commit an exact reviewed tree only after the required acceptance.
 and lock. Truly read-only reviewer sandboxes may report this limitation. A GC-safe read-only inspector is a Phase 2 candidate, outside this repair;
 never claim that helper verified an input when its lock acquisition failed.
 
-[UTF8/replay](../../docs/native-models.md#native-report-phases).
+[Checks](../../docs/native-models.md#live-phase-evidence).

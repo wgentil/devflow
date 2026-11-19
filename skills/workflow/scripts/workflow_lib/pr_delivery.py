@@ -22,7 +22,7 @@ def _hash(value: dict) -> str:
                                      separators=(',', ':')).encode()).hexdigest()
 
 
-def _preflight(run: dict, manifest: dict, request: dict) -> tuple[str, str, str]:
+def _preflight(run: dict, manifest: dict, request: dict, control_root=None) -> tuple[str, str, str]:
     if manifest.get('outcome') != 'pull-request':
         raise ValueError('PR opening requires a pull-request delivery manifest')
     manifest_hash = manifest.get('manifest_hash')
@@ -33,9 +33,9 @@ def _preflight(run: dict, manifest: dict, request: dict) -> tuple[str, str, str]
             or verification.get('manifest_hash') != manifest_hash
             or run.get('id') != manifest.get('run_id') or run.get('status') != 'active'
             or _hash(run.get('plan', {})) != manifest.get('plan_hash')
-            or gate_status(gate_run).get('stage') != 'delivery'):
+            or gate_status(gate_run,control_root=control_root).get('stage') != 'delivery'):
         raise ValueError('PR delivery requires a fresh verified exact-head manifest')
-    if verify_delivery(gate_run, manifest, manifest_hash, manifest.get('repositories', {})) != manifest:
+    if verify_delivery(gate_run, manifest, manifest_hash, manifest.get('repositories', {}),control_root=control_root) != manifest:
         raise ValueError('PR delivery verification changed before provider write')
     authorization = request.get('authorization', {})
     if (not isinstance(authorization, dict) or authorization.get('approved') is not True
@@ -131,8 +131,8 @@ def _pending_status(client, owner: str, repo: str, head_sha: str, *, write: bool
     return True
 
 
-def open_pr_delivery(run: dict, verified_manifest: dict, request: dict, client) -> dict:
-    owner, repo, head_sha = _preflight(run, verified_manifest, request)
+def open_pr_delivery(run: dict, verified_manifest: dict, request: dict, client, *, control_root=None) -> dict:
+    owner, repo, head_sha = _preflight(run, verified_manifest, request, control_root)
     pr = _current_pr(client, owner, repo, request)
     if pr is None:
         created = client.api('POST', f'/repos/{owner}/{repo}/pulls',
@@ -150,8 +150,8 @@ def open_pr_delivery(run: dict, verified_manifest: dict, request: dict, client) 
 
 
 def reconcile_pr_delivery(run: dict, verified_manifest: dict, request: dict, client,
-                          *, ensure_pending: bool = False) -> dict:
-    owner, repo, head_sha = _preflight(run, verified_manifest, request)
+                          *, ensure_pending: bool = False, control_root=None) -> dict:
+    owner, repo, head_sha = _preflight(run, verified_manifest, request, control_root)
     pr = _current_pr(client, owner, repo, request)
     if pr is None:
         raise WorkflowError('PR_OUTCOME_UNCERTAIN', 'no matching GitHub PR was found')
@@ -162,7 +162,7 @@ def reconcile_pr_delivery(run: dict, verified_manifest: dict, request: dict, cli
     return result
 
 
-def refresh_pr_delivery(run: dict, verified_manifest: dict, client) -> dict:
+def refresh_pr_delivery(run: dict, verified_manifest: dict, client, *, control_root=None) -> dict:
     """Bind a repaired, reverified branch to the already-authorized PR."""
     pending = run.get('pending_pr', {})
     if not pending or not run.get('pr_rework') or run.get('status') != 'active' or run.get('pr_rejected'):
@@ -176,9 +176,9 @@ def refresh_pr_delivery(run: dict, verified_manifest: dict, client) -> dict:
             or manifest.get('verification', {}).get('passed') is not True
             or manifest['verification'].get('manifest_hash') != manifest_hash
             or manifest.get('run_id') != run.get('id')
-            or gate_status(gate_run).get('stage') != 'delivery'
+            or gate_status(gate_run,control_root=control_root).get('stage') != 'delivery'
             or verify_delivery(gate_run, manifest, manifest_hash,
-                               manifest.get('repositories', {})) != manifest):
+                               manifest.get('repositories', {}),control_root=control_root) != manifest):
         raise ValueError('PR refresh requires a fresh verified delivery manifest')
     repositories = manifest.get('repositories', {})
     if len(repositories) != 1:

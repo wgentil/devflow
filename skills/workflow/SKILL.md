@@ -9,7 +9,7 @@ Resolve the bundled helper; require Python 3.11+, capture `version`, and run `ho
 
 Inspect read-only; verify worker input bytes. Follow journal gates, eligible attempts and the active token. Require independent item/branch/acceptance reviews, hardening and exact-head delivery. After recording delivery, ask once whether to update the [DevFlow Codex site](https://devflow-field-guide.waygent.chatgpt.site/); update it only if accepted.
 
-Verify full hook artifacts before using item/contract reference bodies.
+Verify bodies and live phase evidence at each review gate.
 
 For [maintenance](GUIDE.md#control-state-maintenance), inspect read-only; apply an authorized exact plan and preserve history.
 
@@ -19,7 +19,7 @@ Read [invariants](../../docs/reference/workflow-invariants.md), stage sections a
 flowchart LR
     Scope[Initialized root and current task] --> Mode{Inspect or change?}
     Mode -->|Inspect| Inspect[Read-only state and input checks]
-    Mode -->|Change| Checks[Inputs, settings, UTF8 final, replay]
+    Mode -->|Change| Checks[Inputs, settings; live review evidence]
     Checks --> Prep{Required context ready?}
     Prep -->|Blocked| Context[Explain phase and resolve preparation]
     Prep -->|Ready| ReviewRoute[Verify bodies and reviewer mapping or scoped consent]
@@ -77,6 +77,6 @@ See [governing guidance](../../docs/reference/governing-inputs.md).
 
 [Review/repair](../../docs/reference/adversarial-review.md#bounded-live-execution).
 
-For blocked reviewer routing, follow [scoped consent](../review-work/GUIDE.md#run-scoped-observed-reviewer-choice): exact human approval, observed high effort, unvalidated suitability and unchanged gates/budgets. Never invent mappings or revisions.
+For blocked reviewer routing, follow [scoped consent](../review-work/GUIDE.md#run-scoped-observed-reviewer-choice): exact human approval, observed high effort, unvalidated suitability and unchanged gates/budgets. Use the shared live guard.
 
 Malformed delegation: `NATIVE_INPUT_REQUIRED`. Denials expose `blocker_ids`/`recovery`.

@@ -131,7 +131,12 @@ def publish_pr_review(client, package: dict, verdict: dict, decisions: list[dict
             'status_url': latest.get('url'), 'summary_url': summary.get('html_url')}
 
 
-def complete_pr_delivery(run: dict, package: dict, verdict: dict, receipt: dict) -> dict:
+def complete_pr_delivery(run: dict, package: dict, verdict: dict, receipt: dict, *, control_root=None) -> dict:
+    # The reducer omits the root for deterministic historical validation.
+    if control_root is not None:
+        from .review_evidence import verify_reuse_evidence,verify_current_evidence
+        verify_reuse_evidence(control_root,run,verdict.get('review_id'))
+        verify_current_evidence(control_root,run,{'pr'})
     pending = run.get('pending_pr', {})
     if run.get('status') != 'active' or not pending or run.get('pr_rejected'):
         raise ValueError('active pending PR delivery is required')
@@ -149,7 +154,7 @@ def complete_pr_delivery(run: dict, package: dict, verdict: dict, receipt: dict)
     from .review_policy import review_version
     if review_version(run) is not None:
         from .adversarial_reviews import review_coverage
-        if not review_coverage(run,'pr')['complete']:
+        if not review_coverage(run,'pr',control_root=control_root,live=control_root is not None)['complete']:
             raise ValueError('Current exact-head specialist coverage is incomplete or blocked.')
     return {'outcome': 'pull-request', 'manifest_hash': pending['manifest_hash'],
             'pr_id': package['pr_id'], 'pr_number': package['pr_number'],

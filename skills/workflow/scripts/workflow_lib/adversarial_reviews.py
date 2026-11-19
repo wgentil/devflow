@@ -1,4 +1,4 @@
-"""Pure content-bound specialist validation and effective coverage at every gate."""
+"""Content-bound specialist validation and optional root-verified live coverage."""
 from copy import deepcopy
 from pathlib import Path
 from .document_units import digest
@@ -96,7 +96,7 @@ def validate_adversarial_review(subject:dict,package:dict,review:dict)->dict:
         'prerequisites':prerequisites,'findings':findings,'bindings_hash':digest(current)}
 
 
-def review_coverage(subject:dict,role:str,item_id:str|None=None)->dict:
+def review_coverage(subject:dict,role:str,item_id:str|None=None,*,control_root=None,live=False)->dict:
     scope=logical_scope(role,item_id)
     try:current=adversarial_bindings(subject,scope);requirements=assessment(subject,scope)
     except (WorkflowError,ValueError,TypeError,KeyError) as exc:
@@ -131,13 +131,16 @@ def review_coverage(subject:dict,role:str,item_id:str|None=None)->dict:
             extra=confirmation.get('required_perspectives')
             if not isinstance(extra,list) or not extra or not set(extra).issubset(PERSPECTIVES):reasons.append('RISK_CONFIRMATION_INVALID')
             else:required.update(extra)
-    accepted={};invalid={}
+    accepted={};invalid={};evidence_invalid=set()
     for perspective,report in effective.items():
         latest=latest_calls.get(perspective)
         if latest and latest.get('invocation_id')!=report.get('model_invocation_id'):
             invalid[perspective]='Newer review output is pending a valid recorded assessment.'
             continue
         try:
+            if live:
+                from .review_evidence import verify_review_evidence
+                verify_review_evidence(control_root, subject, report)
             result=validate_adversarial_review(subject,require_package(packages[report['package_hash']]),report)
             if result['passing']:
                 if perspective=='test':
@@ -151,7 +154,11 @@ def review_coverage(subject:dict,role:str,item_id:str|None=None)->dict:
                     need(all(subject.get('verifier_proofs',{}).get(p,{}).get('semantic_status')=='reviewed' for p in proof_ids), 'Registered independent semantic proof acceptance required.')
                 accepted[perspective]=report
             else:invalid[perspective]=report['verdict']
-        except (WorkflowError,ValueError,TypeError,KeyError) as exc:invalid[perspective]=str(exc)
+        except (WorkflowError,ValueError,TypeError,KeyError) as exc:
+            invalid[perspective]=str(exc)
+            if isinstance(exc,WorkflowError) and exc.code=='NATIVE_MESSAGE_EVIDENCE_INVALID':
+                evidence_invalid.add(perspective)
+                if exc.code not in reasons:reasons.append(exc.code)
         for finding in report.get('findings',[]):
             if finding.get('unresolved_disagreements'):disagreements.append(finding['id'])
     if invalid:reasons.append('EFFECTIVE_REVIEW_NOT_PASSING')
@@ -166,7 +173,7 @@ def review_coverage(subject:dict,role:str,item_id:str|None=None)->dict:
     prerequisites=review_prerequisites(subject,scope)
     if prerequisites['status']!='allow':reasons.append('REVIEW_PREREQUISITES_REQUIRED')
     return {'complete':not reasons,'required_perspectives':sorted(required),'missing_perspectives':missing,
-        'effective':deepcopy(effective),'invalid':invalid,'reason_codes':reasons,'blocking_findings':blockers,
+        'effective':deepcopy({p:r for p,r in effective.items() if p not in evidence_invalid}),'invalid':invalid,'reason_codes':reasons,'blocking_findings':blockers,
         'disagreements':disagreements,'prerequisites':prerequisites,'assessment_hash':requirements['assessment_hash']}
 
 
