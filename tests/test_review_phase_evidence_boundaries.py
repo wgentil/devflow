@@ -133,6 +133,41 @@ class PhaseBoundaryTests(unittest.TestCase):
                     if command=='publish':self.assertTrue(call()['replayed'])
                     else:self.refused(call)
 
+    def test_final_append_guards_all_permission_events(self):
+        # Exercise the shared locked-append guard, not a command preflight. Pure
+        # reducers validate the remaining event schema independently.
+        kinds = ('acceptance.recorded', 'delivery.recorded', 'domain.pr.delivered',
+                 'domain.pr.review-published', 'review.recorded', 'domain.pr.refresh',
+                 'domain.pr.open-start', 'domain.pr.open-finish', 'run.result.recorded',
+                 *("domain.enforcement." + a for a in ('close-finding', 'close-canonical',
+                    'consolidate-findings', 'split-findings', 'finding-disposition',
+                    'session-review', 'session-complete', 'record-review-reuse')))
+        for initialize in (live.legacy_root, sqlite_store.initialize_store):
+            helper, fixture = self.fixture(initialize)
+            self.assertEqual(helper.admit(fixture)[0], 0)
+            state = store.read_state(fixture[0])
+            helper.damage(fixture, 'missing')
+            review = state['data']['runs']['run']['reviews']['branch'][-1]
+            for kind in kinds:
+                with self.subTest(storage=initialize.__name__, event=kind):
+                    data = copy.deepcopy(state['data'])
+                    run = data['runs']['run']
+                    # Isolate phase provenance from independently tested source,
+                    # protection and event-schema checks at the append boundary.
+                    run.pop('enforcement_version', None)
+                    run.pop('enforcement', None)
+                    run['reviews'] = {role: [{**review, 'role': role, 'review_id': role + '-owned'}]
+                                      for role in ('item', 'branch', 'acceptance', 'pr', 'session')}
+                    payload = {'run_id': 'run', 'review': {**review, 'role': 'pr', 'review_id': 'pr-owned'},
+                               'review_id': 'pr-owned', 'package_hash': review['package_hash'],
+                               'acceptance': {'package_hash': review['package_hash']},
+                               'delivery': {'review_id': 'pr-owned'},
+                               'receipt': {'review_id': 'pr-owned'},
+                               'record': {'review': {**review, 'role': 'pr', 'review_id': 'pr-owned'},
+                                          'review_id': 'pr-owned', 'review_ids': ['pr-owned'],
+                                          'member_closures': [{'review_id': 'pr-owned'}]}}
+                    event = {'kind': kind, 'payload': {'request': payload} if kind.startswith('domain.') else payload}
+                    self.refused(lambda: store._guard_enforcement_transaction({'data': data}, event, fixture[0]))
 
     def test_latest_acceptance_cannot_fall_back(self):
         helper, fixture = self.fixture()
@@ -189,6 +224,33 @@ class PhaseBoundaryTests(unittest.TestCase):
         self.assertEqual(code,0,response)
         self.assertTrue(response['replayed'])
 
+    def test_acceptance_fresh_append_checks_evidence_and_replay_returns_facts(self):
+        for initialize in (live.legacy_root, sqlite_store.initialize_store):
+            for replay in (False, True):
+                with self.subTest(storage=initialize.__name__, replay=replay):
+                    helper, phase = self.fixture(initialize)
+                    root, package, report, receipt = phase
+                    run = {'id': 'run', 'status': 'active', 'actors': {'implementer': 'author'},
+                           'plan': {'work_items': []}, 'review_ids': ['acceptance'],
+                           'model_receipts': {receipt['invocation_id']: receipt},
+                           'reviews': {'acceptance': [{**report, 'role': 'acceptance',
+                               'review_id': 'acceptance', 'fresh': True,
+                               'model_invocation_id': receipt['invocation_id']}]}}
+                    state = store.read_state(root)
+                    store.transact(root, state['version'], 'owned-acceptance-subject',
+                                   {'kind': 'fixture', 'payload': {'runs': {'run': run}}})
+                    acceptance = {'run_id': 'run', 'package_hash': package['package_hash'],
+                                  'requirements': [], 'complete': True}
+                    acceptance['acceptance_hash'] = gates.acceptance_identity(acceptance)
+                    event = {'kind': 'acceptance.recorded', 'payload': {'run_id': 'run', 'acceptance': acceptance}}
+                    if replay:
+                        store.transact(root, store.read_state(root)['version'], 'owned-acceptance', event)
+                    helper.damage(phase, 'missing')
+                    # Pure replay must remain possible after the file disappears.
+                    state = store.read_state(root)
+                    call=lambda: store.transact(root, state['version'], 'owned-acceptance', event)
+                    if replay:self.assertTrue(call()['replayed'])
+                    else:self.refused(call)
 
     def test_finding_transactions_and_replay_in_workflow_and_session(self):
         for layout in ('legacy', 'sqlite', 'session'):

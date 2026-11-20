@@ -114,9 +114,10 @@ def transact_session(path: Path, expected_version: int, operation_id: str, event
             if previous[0] != request_hash: raise WorkflowError('OPERATION_CONFLICT', 'Operation belongs to another request.')
             return {**json.loads(previous[1]), 'replayed': True}
         state = _read(conn)
-        from .review_evidence import verify_action_evidence,session_artifacts
         if state['version'] != expected_version:
             raise WorkflowError('STATE_VERSION_CONFLICT', 'Re-read the session before issuing a new operation.')
+        from .review_evidence import verify_action_evidence,session_artifacts
+        verify_action_evidence(session_artifacts(path),state['subject'],event['action'],event['record'])
         from .session_evidence import guard_execution_event
         guard_execution_event(path,state['subject'],event['action'],event['record'])
         from .session_models import guard

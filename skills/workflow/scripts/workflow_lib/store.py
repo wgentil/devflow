@@ -929,6 +929,16 @@ def _transact_once(root: Path, expected_version: int, operation_id: str, event: 
 
 
 def _guard_enforcement_transaction(state: dict, event: dict, root=None) -> None:
+    if (not isinstance(event, dict) or not isinstance(event.get('kind'), str)
+            or not event['kind'].strip() or not isinstance(event.get('payload'), dict)):
+        raise WorkflowError('INVALID_EVENT', 'Event kind and object payload are required.')
+    if event['kind'].startswith('domain.'):
+        if set(event['payload']) != {'request'}:
+            raise WorkflowError('INVALID_EVENT', 'domain event requires a request')
+        if not isinstance(event['payload']['request'], dict):
+            raise WorkflowError('INVALID_EVENT', 'request must be an object')
+    from .review_evidence import event_request, verify_event_evidence
+    verify_event_evidence(root,state['data'],event)
     if event['kind']=='domain.issues.start' and event['payload'].get('request',{}).get('intent')=='build':
         from .issue_run_contracts import validate_run_contract
         validate_run_contract(event['payload']['request'].get('run_contract'))
@@ -938,8 +948,7 @@ def _guard_enforcement_transaction(state: dict, event: dict, root=None) -> None:
         from .action_policy import enforcement_version
         if enforcement_version(event['payload'].get('run',{})) != 1:
             raise WorkflowError('REVIEW_POLICY_BLOCKED','New review policy requires shared enforcement.')
-    request=event['payload'].get('request',event['payload'])
-    if not isinstance(request,dict):request={}
+    request=event_request(event)
     from .action_policy import enforcement_version
     run=state['data'].get('runs',{}).get(request.get('run_id'),{})
     if event['kind']=='domain.host.native-abort':
@@ -1010,7 +1019,8 @@ def _guard_transaction(state: dict, event: dict) -> None:
         if guard.get('release'):
             from .releases import release_descriptor, check_release
             require(check_release(binding['release'],release_descriptor(),1)['status']=='allow', 'Installed helper differs from attached release; reload and refresh.', 'RELEASE_MISMATCH')
-        request = event['payload'].get('request',event['payload'])
+        from .review_evidence import event_request
+        request = event_request(event)
         if binding['role'] != 'implementer':
             require(event['kind'] in {'review.package.prepared','review.recorded','domain.host.detach','domain.host.task-bind','domain.host.model-receipt','domain.host.model-interrupt','domain.host.native-start','domain.host.native-finish','domain.host.native-reconcile','domain.host.native-abort','domain.enforcement.claim','domain.enforcement.probe-transition'}, 'Reviewer binding cannot mutate implementation.')
             if event['kind'] == 'domain.enforcement.claim':

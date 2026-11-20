@@ -742,3 +742,13 @@ Ask the agent to inspect raw failures and disclosed serial fallbacks under the [
 
 ## Unavailable native review evidence
 
+A recorded review stops supplying new coverage when its retained phase evidence
+is missing or changed. Fresh admission, PR publication/completion, acceptance,
+gates and final appends verify the actual root. Restore the exact trusted bytes
+or authorize a new review; invalid latest evidence cannot expose an older pass.
+An exact committed operation retry returns stored facts without a phase-file
+check. Review retries reject conflicting run/action/package/operation inputs;
+generic storage retries retain their existing contracts. Those
+facts grant no fresh permission. Control-root write access is the trust boundary.
+See [the shared live guard](native-models.md#shared-live-evidence-guard) and
+[the recovery example](examples/review-phase-evidence-liveness.md).

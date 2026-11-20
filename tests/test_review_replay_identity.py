@@ -145,3 +145,23 @@ class ReviewReplayIdentityTests(unittest.TestCase):
                 with self.subTest(storage=initialize.__name__, endpoint=endpoint, exact=True):
                     self.reply(helper, fixture, endpoint, arguments)
 
+    def test_stale_only_append_does_not_consume_unrelated_reviews(self):
+        for initialize in replay.ReviewReplayConflictTests.layouts:
+            helper, fixture = self.branch_fixture(initialize)
+            state = store.read_state(fixture[0])
+            run = state['data']['runs']['run']
+            run.pop('enforcement_version', None)
+            run.pop('enforcement', None)
+            review = run['reviews']['branch'][-1]
+            review['fresh'] = False
+            for event in ('run.result.recorded', 'domain.pr.refresh', 'domain.pr.open-start',
+                          'domain.pr.open-finish', 'acceptance.recorded', 'delivery.recorded'):
+                with self.subTest(storage=initialize.__name__, event=event):
+                    payload = {'run_id': 'run'}
+                    event_value = {'kind': event, 'payload': {'request': payload} if event.startswith('domain.') else payload}
+                    try:
+                        store._guard_enforcement_transaction(state, event_value, fixture[0])
+                        allowed, error = True, None
+                    except store.WorkflowError as exc:
+                        allowed, error = False, exc.code
+                    self.assertTrue(allowed, 'An event must not consume a stale unrelated review: ' + repr(error))

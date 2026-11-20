@@ -356,6 +356,13 @@ authorization for a new review; never migrate, relabel or reseal an old report.
 
 ### Shared live-evidence guard
 
+`review_evidence.guard_live_evidence` protects fresh admission, gate evaluation
+and final fresh append in both stores. PR human decisions and review-driven
+rework, finding/reuse transitions and session completion also enter it before
+new review-dependent permission. External-update synchronization consumes no
+review verdict. Host completion is a new live gate and cannot inherit a prior
+completion's evidence availability.
+
 
 
 An already-committed operation or cached return reproduces stored facts without
@@ -386,3 +393,17 @@ controlled records still compare all retained requirement content. Neither
 historical hashes nor exact retries require phase-file reads. Fresh reuse verifies
 the exact named original receipt's evidence, even when a newer review owns its seat.
 
+
+Fresh workflow gate appends inspect current required item, branch and acceptance
+seats, selected before live verification. They do not consume unrelated stale
+reviews. Result recording depends on its attempt/proof unless the event cites a
+review explicitly; cited reviews still require verification. This selection
+does not grant permission, bypass legacy/reference-only evidence or expose an
+older pass when the latest current assessment has invalid evidence.
+
+Fresh append checks preserve structured malformed-event errors. Standalone
+sessions return committed retries and reject stale versions before inspecting
+phase evidence; well-formed, current-version appends still verify before mutation.
+Core event evidence uses the top-level run identity, matching its reducer; domain
+events use the request envelope. A conflicting nested core run identity refuses
+as `INVALID_EVENT`; nonconflicting extra core metadata retains its prior shape.

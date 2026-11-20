@@ -114,11 +114,31 @@ def verify_action_evidence(control_root, subject, action, record):
         verify_finding_evidence(control_root, subject, action, record)
 
 
+
+def event_request(event):
+    """Use the reducer envelope, never an extra core request as authority."""
+    if (not isinstance(event, dict) or not isinstance(event.get('kind'), str)
+            or not event['kind'].strip() or not isinstance(event.get('payload'), dict)):
+        raise WorkflowError('INVALID_EVENT', 'Event kind and object payload are required.')
+    payload = event['payload']
+    if event['kind'].startswith('domain.'):
+        if set(payload) != {'request'}:
+            raise WorkflowError('INVALID_EVENT', 'domain event requires a request')
+        if not isinstance(payload['request'], dict):
+            raise WorkflowError('INVALID_EVENT', 'request must be an object')
+        return payload['request']
+    nested = payload.get('request')
+    if (isinstance(nested, dict) and 'run_id' in nested
+            and nested['run_id'] != payload.get('run_id')):
+        raise WorkflowError('INVALID_EVENT', 'Ambiguous core event run identity.')
+    return payload
+
+
 def _event(control_root, data, event):
     """Guard fresh workflow appends, never historical reduction or cached facts."""
     kind = event.get('kind', '')
     payload = event.get('payload', {})
-    request = payload.get('request', payload)
+    request = event_request(event)
     if not isinstance(request, dict):
         return  # Existing event-schema validation rejects malformed requests.
     subject = data.get('runs', {}).get(request.get('run_id'), {})
@@ -167,7 +187,7 @@ def guard_live_evidence(control_root, *, subject=None, review=None, data=None,
         if not dependent:
             return
         payload = event.get('payload', {})
-        request = payload.get('request', payload)
+        request = event_request(event)
         run_id = request.get('run_id')
         if data is None:
             from .storage_access import read_current

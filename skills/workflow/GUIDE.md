@@ -598,3 +598,6 @@ The agent supplies an explicit bounded context for authorized reviewers and veri
 
 ## Retained review evidence
 
+One guard protects fresh review use and appends. Cached facts retain integrity
+checks; a new gate still verifies phase files. Follow
+[review recovery](../../docs/native-models.md#live-phase-evidence).

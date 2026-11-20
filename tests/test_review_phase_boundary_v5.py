@@ -108,6 +108,31 @@ class NarrowBoundaryTests(unittest.TestCase):
                 with mock.patch.object(live.native_runtime,'inspect_agent_messages',side_effect=AssertionError('Replay must not read phase artifacts.')):
                     result=store.transact(root,s['version'],'owned-admission',{'kind':event['kind'],'payload':event['payload']})
                 self.assertTrue(result['replayed']);self.assertEqual(result['event'],event);self.assertEqual(store.read_state(root),before)
+    def test_pr_decision_and_rework_producers_and_final_append(self):
+        for init in self.layouts:
+            for action in ('human','rework'):
+                for endpoint in ('producer','append'):
+                    with self.subTest(layout=init.__name__,action=action,endpoint=endpoint):
+                        c,p,r,a,evidence=self.pr_source(init)
+                        f={'id':'finding','severity':'important','path':'a.txt','line':1,'reason':'Owned defect.','acceptance_condition':'Owned correction.'}
+                        r.update(verdict='changes-requested',findings=[f])
+                        if action=='human':r['verdict']='human-decision-required';f.update(question='Owned choice?',impact='Owned impact',recommendation='change',owner='human',
+                            options=[{'choice':'change','effect':'request-changes','consequence':'Correct'},{'choice':'accept','effect':'accept','consequence':'Retain'}])
+                        saved=self.record_pr(c,p,r,a)
+                        if action=='human':
+                            run=store.read_state(c.root)['data']['runs']['run'];decision=pr_reviews.record_pr_human_decision(run,p['package_hash'],'human','finding','change','Owned choice.')
+                            event={'kind':'domain.pr.human-decision','payload':{'request':{'run_id':'run','decision':decision}}}
+                            args=argparse.Namespace(root=str(c.root),run_id='run',review_command='pr-human-decision',package_hash=p['package_hash'],actor_id='human',
+                                finding_id='finding',choice='change',rationale='Owned choice.',operation_id='owned-human')
+                        else:
+                            with mock.patch.object(pr,'GithubClient',return_value=c):pr.dispatch(argparse.Namespace(root=str(c.root),run_id='run',pr_command='publish',review_id=saved['review_id'],operation_id='owned-publish'))
+                            event={'kind':'domain.pr.rework','payload':{'request':{'run_id':'run','review_id':saved['review_id'],'direction':None}}}
+                            args=argparse.Namespace(root=str(c.root),run_id='run',pr_command='rework',review_id=saved['review_id'],direction_file=None,operation_id='owned-rework')
+                        evidence.unlink();before=store.read_state(c.root);writes=copy.deepcopy((c.comments,c.statuses))
+                        with mock.patch.object(review,'GithubClient',return_value=c),mock.patch.object(pr,'GithubClient',return_value=c):
+                            call=(lambda:store.transact(c.root,before['version'],'owned-fresh',event)) if endpoint=='append' else (lambda:review.dispatch(args) if action=='human' else pr.dispatch(args))
+                            self.refuse(call)
+                        self.assertEqual(store.read_state(c.root),before);self.assertEqual((c.comments,c.statuses),writes)
 
     def test_live_host_delivery_rechecks_reviews(self):
             for initialize in self.layouts:
