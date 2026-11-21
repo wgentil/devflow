@@ -44,3 +44,11 @@ the shared Python `hook_envelopes.load_control` boundary performs that check and
 returns the full object. Internal consumers keep their existing full-view APIs.
 A missing, corrupt or mismatched reference is a refusal, not permission to work.
 See [the complete wire contract](../context-efficiency.md#hook-body-references).
+
+For a prepared lifecycle reply, artifact correspondence is followed by independent
+parent checks of context, preparation identities and extracted document units.
+Only validated timing/telemetry fields vary; named optional omissions must remain
+necessary and ordered. `HOOK_REFERENCE_INVALID` includes `details.field` for a
+prepared-authority mismatch. Rebuild from current inputs after a refusal.
+Public artifact hydration alone does not establish current locator or retained
+parent-input authority; those checks are separate from this prepared-path boundary.

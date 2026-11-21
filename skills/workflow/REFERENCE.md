@@ -159,8 +159,4 @@ For stale completed code, use [reverification](../build-work/REFERENCE.md#reveri
 
 ## Hook body references
 
-Hook rows use ID/hash refs; verify full artifacts before body use. [Wire contract](../../docs/context-efficiency.md#hook-body-references).
-
-[Checks](../../docs/native-models.md#live-phase-evidence).
-
-Gates: docs/reference/platform-suite.md.
+See [checks](GUIDE.md#hook-body-references).

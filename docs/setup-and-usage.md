@@ -72,6 +72,11 @@ and handoff rebuild full context. Hook item/contract rows are IDs, hashes and
 counts; growing body collections carry counts, whole-collection hashes and finite aggregates; decisions, evidence_refs and instructions stay inline; the agent loads verified full artifacts for their bodies before model work. Focused feedback and failure digests preserve full verification gates. See
 [context behavior and measurement limits](context-efficiency.md).
 
+Prepared worker replies must match the parent’s context and document authority.
+If a mismatch names a field, rebuild from current inputs; a matching artifact hash
+alone does not clear it. Size decisions reserve valid telemetry widths, so a
+borderline frame can require rescoping even when its measured bytes are smaller.
+
 ## Initialize a project
 
 Ask “Start DevFlow in this repository.” Workflow resolves the helper relative to

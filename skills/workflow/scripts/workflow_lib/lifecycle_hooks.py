@@ -9,6 +9,7 @@ import time
 from uuid import uuid4
 
 from .context_artifacts import store_context_artifact
+from .context_budget import wire_decision_bytes
 from .document_units import canonical, digest
 from .hook_envelopes import project_control, load_control, HOST_MESSAGE, has_body_collections
 from .process_transport import JsonLineProcess
@@ -48,6 +49,10 @@ def _dispatch_worker(name: str, request: dict, *, deadline_seconds: float = 5,
              and type(max_bytes) is int and 1024 <= max_bytes <= 1024 * 1024)
     if valid:
         try:
+            regression_policy=None
+            if name=='check-context-regressions':
+                from .hook_regressions import read_policy
+                regression_policy=read_policy(request)
             # The transport is bounded independently of the smaller inline result budget.
             with JsonLineProcess([sys.executable, '-B', str(WORKER_PATH)], WORKER_PATH.parent,
                                  max(262144, max_bytes + 64)) as worker:
@@ -56,8 +61,19 @@ def _dispatch_worker(name: str, request: dict, *, deadline_seconds: float = 5,
                 body = worker.next(max(0.001, deadline_seconds - (time.monotonic() - started)))
             if not isinstance(body, dict) or body.get('status') not in {'allow', 'block', 'advisory-error'} or not isinstance(body.get('reason_code'), str):
                 raise ValueError('invalid hook response')
+            if body['status']=='allow':
+                from .prepared_authority import require, exact
+                required_keys={'status','reason_code','result','source_hashes','configuration_hash','artifact_refs'}
+                require(required_keys<=set(body) and not set(body)-required_keys-{'message'},'response')
+                exact(body['reason_code'],'HOOK_COMPLETE','reason_code')
+                if 'message' in body:exact(body['message'],HOST_MESSAGE,'message')
+                if name=='check-context-regressions':
+                    from .hook_regressions import validate_reply
+                    validate_reply(request,body,regression_policy)
             if len(canonical(body)) > max_bytes:
                 body = {'status': 'block', 'reason_code': 'HOOK_OUTPUT_OVERFLOW'}
+        except WorkflowError as exc:
+            body = {'status':'block','reason_code':exc.code,'details':exc.details}
         except TimeoutError:
             body = {'status': 'block', 'reason_code': 'HOOK_DEADLINE_EXCEEDED', 'details': {'phase': 'worker', 'action': 'Retry from current inputs; retain diagnostics if bounded composition still times out.'}}
         except (ValueError, EOFError, OSError, RuntimeError, TypeError):
@@ -121,7 +137,7 @@ def execute_hook(name: str, request: dict, *, max_bytes: int, deadline_seconds: 
         body['artifact_refs'] = [ref]
         if has_body_collections(result):
             body['message'] = HOST_MESSAGE
-        if len(canonical(body)) > max_bytes - 768:
+        if wire_decision_bytes(body, result) > max_bytes - 768:
             raise WorkflowError('HOOK_OUTPUT_OVERFLOW', 'mandatory hook control envelope exceeds output budget', {'artifact_refs': [ref]})
     return body
 
@@ -136,6 +152,17 @@ def _prepared_response(root,prepared,*,deadline_seconds=5,max_bytes=8192,require
             'preparation_ref':reference,'binding_hash':prepared.binding_hash},deadline_seconds=deadline_seconds,max_bytes=max_bytes,required=required)
         if response['status']=='allow':
             result=load_control(root,response['result'],expected=prepared.payload['envelope'])
+            from .prepared_authority import validate_prepared_result, exact
+            validate_prepared_result(prepared,result)
+            exact(response.get('source_hashes'),result['task_view'].get('source_hashes',{}),'source_hashes')
+            exact(response.get('configuration_hash'),digest(prepared.payload['policy']),'configuration_hash')
+            original_id=response['result'].get('full_result_artifact_id')
+            if original_id:
+                exact(response.get('artifact_refs'),[{'artifact_id':original_id,
+                    'artifact_ref':str(Path(root).resolve()/'context-artifacts'/(original_id+'.json')),
+                    'content_bytes':len(canonical(result))}],'artifact_refs')
+            else:
+                exact(response.get('artifact_refs'),[],'artifact_refs')
             assert_preparation_current(root,prepared,prepared._state)
             result=finish_prepared(prepared,result,response.get('elapsed_ms',0))
             if response['result'].get('full_result_artifact_id'):
@@ -147,7 +174,7 @@ def _prepared_response(root,prepared,*,deadline_seconds=5,max_bytes=8192,require
                 size=len(canonical(response))
                 if size==response['output_bytes']:break
                 response['output_bytes']=size
-            if len(canonical(response))>max_bytes:
+            if wire_decision_bytes(response,result)>max_bytes:
                 raise WorkflowError('HOOK_OUTPUT_OVERFLOW','Prepared hook control envelope exceeds its output bound.')
         return response
     finally:remove_preparation(root,reference)
@@ -187,7 +214,9 @@ def prepared_context(root: Path, run: dict, envelope: dict, item_ids: list[str],
     try:
         response=_prepared_response(root,prepared)
         if response['status']!='allow':raise WorkflowError(response['reason_code'],'Required context preparation failed.',{'phase':'composition','hook':response,**response.get('details',{})})
-        result=load_control(root,response['result'],expected=prepared.payload['envelope'])
+        authority={**prepared.payload['envelope'],'preparation':{**prepared.payload['envelope']['preparation'],
+            'journal_version':prepared.journal_version,'binding_hash':prepared.binding_hash}}
+        result=load_control(root,response['result'],expected=authority)
         from .context_preparation import assert_preparation_current
         assert_preparation_current(root,prepared,prepared._state)
         if on_prepared is not None:

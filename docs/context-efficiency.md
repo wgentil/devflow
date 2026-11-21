@@ -89,6 +89,23 @@ input/config/source identities and complete artifact references. Large prepared
 views use verified body references; internal callers hydrate the complete result.
 The fixed wrapper reserve is 768 bytes within the 8,192-byte default wire cap.
 
+Prepared results are validated against the original parent snapshot before timing
+metadata is finalized. Nested context, preparation identities, source hashes,
+selectors, dependency closure, unit order and other controls must match. Existing
+optional omissions remain an ordered prefix; additional omissions must follow the
+eligible order and be necessary at the byte limit. Refusals identify the field.
+The parent uses the document extractor to check units; it does not run task
+composition again. Offline regression replies use parent-read fixture policy and
+recomputed pass/problems values, with a finite observed-measurement schema.
+
+Task telemetry permits `cache_outcome` values `hit`, `miss` and `disabled`, and
+integer, non-boolean `retrieval_calls` from zero through three times the number of
+distinct registered source paths. `telemetry_max_calls` records that parent-derived
+bound. Context, omission, checkpoint, wire and native/delegation size decisions
+reserve `disabled` and the maximum count width. Actual emitted byte accounting,
+telemetry values and prompts remain unchanged by this reservation. A borderline
+request can therefore refuse even when its particular measured frame is smaller.
+
 Required context failure blocks the dependent operation. Advisory formatting or
 telemetry failure exposes a diagnostic and preserves the original verifier verdict,
 exit code and evidence. Hooks grant no approvals and cannot advance gates.

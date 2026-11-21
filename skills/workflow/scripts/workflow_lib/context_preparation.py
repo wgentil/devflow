@@ -296,7 +296,8 @@ def finish_prepared(prepared,result,worker_ms=0):
     result['preparation']={'preflight_ms':prepared.preflight_ms,'worker_ms':worker_ms,'total_ms':prepared.preflight_ms+worker_ms,
         'journal_version':prepared.journal_version,'binding_hash':prepared.binding_hash}
     result=_measure_view({k:v for k,v in result.items() if k!='task_view'},result['task_view'],prepared.scope['context_max_bytes'],result.get('budget',{}).get('optional_omitted',[]),optional_slices=prepared.payload['selection'].get('optional_slices',[]))
-    _require(result['budget']['serialized_bytes']<=prepared.scope['context_max_bytes'],'Prepared context exceeds its byte budget.','CONTEXT_BUDGET_EXCEEDED')
+    from .context_budget import decision_bytes
+    _require(decision_bytes(result)<=prepared.scope['context_max_bytes'],'Prepared context exceeds its byte budget.','CONTEXT_BUDGET_EXCEEDED')
     return result
 
 

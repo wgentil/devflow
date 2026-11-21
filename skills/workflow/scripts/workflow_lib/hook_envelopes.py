@@ -174,9 +174,6 @@ def load_control(root, envelope, *, expected=None):
     # as checking every ID, order, hash, binding and remaining decision field.
     _require(canonical(envelope) == canonical(expected))
     if authority is not None:
-        # The parent owns these original control/body facts. Optional context
-        # slices, measured budgets and elapsed preparation fields may vary.
-        for key, value in authority.items():
-            if key not in OMITTED | {'context', 'preparation'}:
-                _require(key in full and canonical(full[key]) == canonical(value))
+        from .prepared_authority import parent_controls
+        parent_controls(full, authority)
     return envelope if host_ref and not host and not lifecycle else full

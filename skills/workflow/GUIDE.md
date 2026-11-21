@@ -7,6 +7,11 @@ response carries item/contract IDs, hashes and counts. The agent loads its verif
 artifact for full bodies before work; native workers receive hydrated context
 once after required preparation succeeds. See [body references](../../docs/context-efficiency.md#hook-body-references).
 
+Prepared replies are checked against parent context, preparation identities and
+source-derived units before use. Preserve named refusal fields and ordered,
+necessary optional omissions. Telemetry widths are reserved for size decisions;
+actual measured bytes remain visible. See [prepared authority](../../docs/context-efficiency.md#portable-lifecycle-hooks).
+
 Start with the [complete setup and initialization guide](../../docs/setup-and-usage.md). For native Windows, distinguish core/runtime, installed-package and signed-in gates in the [platform matrix](../../docs/windows-validation.md). Live Windows event/worker/handoff acceptance remains unverified; WSL2 is a separate target.
 
 Read the [shared setup and conventions](../../docs/skills.md#shared-setup) first.
@@ -22,6 +27,22 @@ plan. New control roots initialize storage format 2 with Python 3.11+ and SQLite
 Existing legacy roots remain format 1 across initialization and upgrades until explicit maintenance conversion;
 SQLite absence does not block legacy reads. Preparation is covered by the context,
 specification and planning guides.
+
+### Checks
+
+Verify bodies and live phase evidence at each review gate. Prepared replies must pass parent context/unit checks; retain the named field on refusal. See [context authority](../../docs/context-efficiency.md#portable-lifecycle-hooks).
+
+### Hook body references
+
+Hook rows use ID/hash refs; verify full artifacts before body use. [Wire contract](../../docs/context-efficiency.md#hook-body-references).
+
+Prepared-path admission also checks parent context/identities, document extraction
+and necessary ordered omissions. Keep `HOOK_REFERENCE_INVALID` field diagnostics;
+rebuild current context after refusal. See [authority and telemetry admission](../../docs/context-efficiency.md#portable-lifecycle-hooks).
+
+[Checks](../../docs/native-models.md#live-phase-evidence).
+
+Gates: docs/reference/platform-suite.md.
 
 ## First-use ground interview
 

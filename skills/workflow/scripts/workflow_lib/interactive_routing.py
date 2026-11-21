@@ -114,7 +114,12 @@ def prepare_delegation(root: Path, request: dict, host_context: dict | None = No
         worker_input['prompt'], request.get('preloaded_units', []))
     if request.get('preloaded_units'):
         raise WorkflowError('CONTEXT_PRELOAD_REJECTED', 'The full task view already owns required skills; additional preloads are unavailable.')
-    if known_payload['known_payload_bytes'] > request.get('context_max_bytes',20000):
+    from .context_budget import reserved_context
+    reserved_input = invocation_context(binding, stage, reserved_context(full_view),
+        worker_task_prompt(prompt, facts, scope), request.get('context_max_bytes', 20000))
+    admission = measure_delegation_payload({'configuration_text':worker_input['configuration_text'],'launch':launch},
+        reserved_input['prompt'], request.get('preloaded_units', []))
+    if admission['known_payload_bytes'] > request.get('context_max_bytes',20000):
         raise WorkflowError('CONTEXT_BUDGET_EXCEEDED', 'Known delegation payload exceeds its budget; rescope the task.',
             {'known_payload':known_payload,'artifact_id':full_view.get('task_view',{}).get('artifact_id')})
     decision['routing']['known_payload'] = known_payload

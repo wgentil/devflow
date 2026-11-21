@@ -68,7 +68,8 @@ def checkpoint_read(root: Path, view: dict, scope: dict, *, since: str | None = 
         from .briefs import _size_and_estimate
         limit = view['budget']['max_bytes']
         _size_and_estimate(result, limit, view['budget'].get('optional_omitted', []))
-        if result['budget']['serialized_bytes'] > limit:
+        from .context_budget import decision_bytes
+        if decision_bytes(result) > limit:
             raise WorkflowError('CONTEXT_BUDGET_EXCEEDED', 'checkpoint envelope exceeds context budget', {
                 'required_bytes': result['budget']['serialized_bytes'], 'max_bytes': limit,
                 'action': 'Rescope or explicitly increase max-bytes.',

@@ -107,7 +107,10 @@ def invocation_context(binding, stage, brief, task, max_bytes):
     configuration = actor + ' Follow the scoped authoritative brief in the turn input.' if binding['host'] == 'codex' else ''
     prompt = actor + '\nScoped authoritative brief:\n' + json.dumps(brief, ensure_ascii=False, separators=(',', ':')) + '\nTask:\n' + task
     size = len(configuration.encode('utf-8')) + len(prompt.encode('utf-8'))
-    if size > max_bytes or len(prompt.encode('utf-8')) > 262144:
+    from .context_budget import reserved_context
+    reserved_prompt = actor + '\nScoped authoritative brief:\n' + json.dumps(reserved_context(brief), ensure_ascii=False, separators=(',', ':')) + '\nTask:\n' + task
+    admission_size = len(configuration.encode('utf-8')) + len(reserved_prompt.encode('utf-8'))
+    if admission_size > max_bytes or len(reserved_prompt.encode('utf-8')) > 262144:
         raise WorkflowError('NATIVE_CONTEXT_OVERFLOW', 'known configuration/turn text exceeds budget; rescope or explicitly increase context_max_bytes',
             {'known_text_bytes': size, 'max_bytes': max_bytes, 'artifact_refs': brief.get('evidence_refs', [])})
     return {'configuration_text': configuration, 'prompt': prompt, 'known_text_bytes': size,
@@ -435,7 +438,11 @@ def invoke(root,request,operation_id):
                     native_input['prompt'],request.get('preloaded_units',[]))
                 if request.get('preloaded_units'):
                     raise WorkflowError('CONTEXT_PRELOAD_REJECTED','Full task view already owns required skill content.')
-                if measured['known_payload_bytes']>context_limit:
+                from .context_budget import reserved_context
+                reserved_input=invocation_context(binding,stage,reserved_context(full_view),prompt,context_limit)
+                admission=measure_delegation_payload({'configuration_text':native_input['configuration_text'],'launch':rendered},
+                    reserved_input['prompt'],request.get('preloaded_units',[]))
+                if admission['known_payload_bytes']>context_limit:
                     raise WorkflowError('CONTEXT_BUDGET_EXCEEDED','Known native payload exceeds budget; rescope task.',{'known_payload':measured})
                 decision['routing']['known_payload']=measured
             prompt = native_input['prompt']

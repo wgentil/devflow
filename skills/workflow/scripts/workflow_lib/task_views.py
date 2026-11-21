@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 
 from .briefs import _size_and_estimate
+from .context_budget import decision_bytes, retrieval_limit
 from .context_artifacts import resolve_cached_units, store_context_artifact
 from .document_units import canonical, digest, document_path, select_document_units
 from .documentation import load_documentation_policy
@@ -165,7 +166,8 @@ def build_task_view(run: dict, envelope: dict, selection: dict, sources: dict, p
             'source_provenance': selected['source_provenance'], 'governing': governing,
             'coverage': {'supplied_ids': required_ids, 'missing_ids': [], 'semantic_omissions': 'unknown'},
             'measurement_coverage': 'Emitted context only; hidden host instructions, unrelated reads and history are unknown.',
-            'cache_outcome': selected['cache_outcome'], 'retrieval_calls': selected['retrieval_calls']}
+            'cache_outcome': selected['cache_outcome'], 'retrieval_calls': selected['retrieval_calls'],
+            'telemetry_max_calls': retrieval_limit(sources)}
     envelope=deepcopy(envelope)
     optional_slices=selection.get('optional_slices',[])
     omitted = list(envelope.get('budget', {}).get('optional_omitted', []))
@@ -179,13 +181,15 @@ def build_task_view(run: dict, envelope: dict, selection: dict, sources: dict, p
         return preview
     # Envelope slices must fit alongside mandatory units, not just by themselves.
     for key in optional_slices:
+        if key in omitted:continue
         projected=_measure_view(envelope,preview_task(task),max_bytes,omitted,optional_slices=optional_slices)
-        if projected['budget']['serialized_bytes']<=max_bytes:break
+        if decision_bytes(projected)<=max_bytes:break
         context=envelope.get('context',{})
         if key in context.get('values',{}):
             context['values'].pop(key);context.get('provenance',{}).pop(key,None)
             if key not in omitted:omitted.append(key)
     for document in optional:
+        if document['source_id'] in omitted:continue
         try:
             extra = resolve([document])
             candidate = deepcopy(task)
@@ -194,7 +198,7 @@ def build_task_view(run: dict, envelope: dict, selection: dict, sources: dict, p
             candidate['dependencies'].update(extra['dependencies'])
             candidate['source_hashes'].update(extra['source_hashes'])
             projected = _measure_view(envelope,preview_task(candidate),max_bytes,omitted,optional_slices=optional_slices)
-            if projected['budget']['serialized_bytes'] > max_bytes:
+            if decision_bytes(projected) > max_bytes:
                 raise WorkflowError('CONTEXT_OPTIONAL_OVERFLOW', 'optional document exceeds load budget')
             task = candidate
         except WorkflowError:
@@ -208,7 +212,7 @@ def build_task_view(run: dict, envelope: dict, selection: dict, sources: dict, p
         task = {key: task[key] for key in ('schema_version', 'artifact_id', 'artifact_ref', 'required_ids', 'coverage', 'representation')}
         task['inspection'] = 'context-artifact inspect --root CONTROL --id ' + refs['artifact_id']
     result = _measure_view(envelope,task,max_bytes,omitted,optional_slices=optional_slices)
-    if result['budget']['serialized_bytes'] > max_bytes:
+    if decision_bytes(result) > max_bytes:
         raise WorkflowError('CONTEXT_BUDGET_EXCEEDED', 'mandatory task context exceeds max_bytes', {
             'required_bytes': result['budget']['serialized_bytes'], 'max_bytes': max_bytes,
             'phase':'composition','component_bytes':result['budget']['component_bytes'],
