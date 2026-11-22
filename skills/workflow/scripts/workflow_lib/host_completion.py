@@ -1,4 +1,6 @@
 """Read-only task completion and compact resume policy shared by both hosts."""
+from .context_budget import DEFAULT_HOST_CONTEXT_MAX_BYTES
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
@@ -146,8 +148,8 @@ def check_completion(state: dict, binding: dict, task_id: str, live: bool = True
 
 
 def host_brief(state: dict, binding: dict, *, control_root: Path | None = None,
-               max_bytes: int = 20000, representation: str = 'markdown', output_mode: str = 'full',
-               stage_override: str | None = None,authoritative_state:dict|None=None,preparation_consumer=None) -> dict:
+               max_bytes: int = DEFAULT_HOST_CONTEXT_MAX_BYTES, representation: str = 'markdown', output_mode: str = 'full',
+               stage_override: str | None = None,authoritative_state:dict|None=None,preparation_consumer=None,checkpoint_operation=None) -> dict:
     run=state.get('runs',{}).get(binding['run_id'],{})
     tasks=[t for t in state.get('host_tasks',{}).values() if t['binding_id']==binding['binding_id']]
     selected={t.get('item_id') for t in tasks if t.get('revision')==binding['revision']}
@@ -167,12 +169,14 @@ def host_brief(state: dict, binding: dict, *, control_root: Path | None = None,
               'stage':gate_status(run,live=False),'tasks':tasks,'model_policy':run.get('model_overrides',[]),
               'budget':run.get('context',{}).get('budgets',{}),'proofs':run.get('verification_proofs',{}),
               'reviews':run.get('reviews',{}),'acceptances':run.get('acceptances',[]),'delivery':run.get('delivery')}
+    if run.get('unresolved_findings'):relevant['unresolved_findings']=run['unresolved_findings']
     digest=hashlib.sha256(json.dumps(relevant,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     envelope = {'fingerprint':digest,'binding_id':binding['binding_id'],'revision':binding['revision'],
             'run_id':binding['run_id'],'role':binding['role'],'stage':relevant['stage']['stage'],
             'active_attempt':run.get('active_attempt'),'mapped_tasks':[t['task_id'] for t in tasks],
             'unmapped_tasks':'unaffected','blockers':relevant['stage']['blocking_findings'],
             'budget':relevant['budget'],'work_items':work_items,'context':context,'package_hash':binding.get('package_hash'),'evidence_refs':['journal:'+binding['run_id']]}
+    if run.get('unresolved_findings'):envelope['unresolved_findings']=deepcopy(run['unresolved_findings'])
     if run.get('review_orchestration'):
         from .review_orchestration import orchestration_next
         import time
@@ -183,7 +187,7 @@ def host_brief(state: dict, binding: dict, *, control_root: Path | None = None,
     from .document_units import digest as content_digest
     view = prepared_context(control_root, run, envelope, [item['id'] for item in work_items],
                              stage=stage_override or envelope['stage'], max_bytes=max_bytes,
-                             representation=representation, output_mode=output_mode,state=authoritative_state,on_prepared=preparation_consumer)
+                             representation=representation, output_mode=output_mode,state=authoritative_state,on_prepared=preparation_consumer,checkpoint_operation=checkpoint_operation)
     task_view = view['task_view']
     view['fingerprint'] = content_digest({'envelope': digest, 'context': {
         key: task_view.get(key) for key in ('units', 'dependencies', 'source_hashes', 'source_provenance', 'required_ids', 'governing')}})

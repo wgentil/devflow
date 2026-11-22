@@ -9,6 +9,7 @@ import sys
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'skills/workflow/scripts'))
 from workflow_lib.utf8_io import write_utf8, warn_utf8
+from workflow_lib.hook_envelopes import HookReferenceError
 
 LIMIT=65536
 
@@ -36,12 +37,46 @@ def main():
         decision=json.loads(result.stdout)
         if result.returncode or decision.get('status') == 'block':
             reason=decision.get('reason_code') or decision.get('error') or 'HOST_CHECK_FAILED'
-            write_utf8('DevFlow: '+reason+'. '+decision.get('message','Inspect host status and rework the mapped task.')+'\n',stream=sys.stderr)
+            detail=''
+            if reason=='CONTEXT_BUDGET_EXCEEDED':
+                detail=' '+json.dumps({k:decision[k] for k in ('required_bytes','max_bytes','component_bytes') if k in decision},sort_keys=True,separators=(',',':'))
+            write_utf8('DevFlow: '+reason+'. '+decision.get('message','Inspect host status and rework the mapped task.')+detail+'\n',stream=sys.stderr)
             return 2 if event in {'TaskCompleted', 'UserPromptSubmit'} else 0
         if decision.get('brief'):
+            from workflow_lib.bootstrap import discover_project
+            from workflow_lib.host_locators import read_locator
+            from workflow_lib.hook_envelopes import load_control,project_control,HOST_OMITTED,HOST_MESSAGE
+            from workflow_lib.document_units import canonical
+            project=discover_project(Path(payload['cwd']))
+            locator=read_locator(project,'claude',payload['session_id'])
+            if not locator:raise HookReferenceError(('locator',))
+            root=Path(locator['control_root'])
+            from workflow_lib.host_projection import read_host
+            from workflow_lib.hosts import validate_binding
+            state=read_host(root,binding_id=locator['binding_id'])
+            binding=state['data'].get('host_bindings',{}).get(locator['binding_id'])
+            if not binding or binding.get('host')!='claude' or binding.get('session_id')!=payload['session_id'] or Path(binding.get('project_dir','')).resolve()!=project:
+                raise HookReferenceError(('scope','binding_id'))
+            validate_binding(state['data'],binding['binding_id'],binding['revision'])
+            scope={k:binding[k] for k in ('binding_id','revision','run_id','role','session_id','project_dir')}
+            full=load_control(root,decision['brief'],required_scope=scope)
+            if isinstance(decision['brief'].get('artifact_ref'),dict):
+                decision['brief']={**project_control(full,omitted=HOST_OMITTED),
+                    'artifact_ref':decision['brief']['artifact_ref'],'reason_code':'FULL_CONTEXT_REFERENCE',
+                    'context_complete':False,'message':HOST_MESSAGE}
+            wire=json.dumps({'hookSpecificOutput':{'hookEventName':event,
+                'additionalContext':'DevFlow resume: '+json.dumps(decision['brief'],separators=(',',':'))}},separators=(',',':'))+'\n'
+            from workflow_lib.context_budget import reserved_wire_bytes
+            reserved_size=len(wire.encode('utf-8'))+reserved_wire_bytes(decision['brief'],full['budget']['max_bytes'])-len(canonical(decision['brief']))
+            if reserved_size>8192:
+                from workflow_lib.store import WorkflowError
+                raise WorkflowError('HOOK_OUTPUT_OVERFLOW','Claude hook wire exceeds its unchanged bound.')
             write_utf8(json.dumps({'hookSpecificOutput':{'hookEventName':event,'additionalContext':'DevFlow resume: '+json.dumps(decision['brief'],separators=(',',':'))}},separators=(',',':'))+'\n')
         elif decision.get('message'):write_utf8('DevFlow: '+decision['message']+'\n',stream=sys.stderr)
         return 0
+    except HookReferenceError as exc:
+        write_utf8('DevFlow: '+exc.code+': '+exc.details.get('field','')+'\n',stream=sys.stderr)
+        return 2
     except subprocess.TimeoutExpired:
         if event == 'UserPromptSubmit':
             warn_utf8('DevFlow context refresh timed out; your prompt can continue. Check attachment and required context before starting workflow work.')

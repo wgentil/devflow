@@ -44,6 +44,8 @@ rebuild current context after refusal. See [authority and telemetry admission](.
 
 Gates: docs/reference/platform-suite.md.
 
+For public/Claude hydration and the shared host default, see [retained authority](../../docs/context-efficiency.md#retained-workflow-authority). Sparse deltas must match the exact verified change; they and returned full checkpoints must fit the parent byte limit; matching artifacts do not authorize extra units.
+
 ## First-use ground interview
 
 After guided setup, inspect existing code, repository documents and inherited

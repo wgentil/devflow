@@ -50,5 +50,12 @@ parent checks of context, preparation identities and extracted document units.
 Only validated timing/telemetry fields vary; named optional omissions must remain
 necessary and ordered. `HOOK_REFERENCE_INVALID` includes `details.field` for a
 prepared-authority mismatch. Rebuild from current inputs after a refusal.
-Public artifact hydration alone does not establish current locator or retained
-parent-input authority; those checks are separate from this prepared-path boundary.
+Public workflow hydration requires current retained parent inputs. Claude checks
+the requesting locator against current journal scope before forwarding any body.
+A full `expected` round trip alone establishes transport correspondence only.
+Matching artifacts do not authorize redundant sparse delta units. A refusal names
+`task_view.changed_units` for extra changes, `task_view.units` for a full-units
+key inside a sparse delta, or `budget.serialized_bytes` for an
+oversized returned delta or full checkpoint. Rebuild the exact delta or request
+full context; rebuild an oversized full checkpoint from current inputs.
+See [retained authority](../context-efficiency.md#retained-workflow-authority).

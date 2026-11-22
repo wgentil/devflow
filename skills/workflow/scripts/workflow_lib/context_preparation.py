@@ -115,13 +115,16 @@ def prepare_context(root,run,envelope,item_ids,**options):
     from dataclasses import replace
     from .storage_pins import reserve
     pin=reserve(root,'prepared-context')
-    try:return replace(_prepare_context(root,run,envelope,item_ids,**options),_pin=pin)
+    try:
+        prepared=replace(_prepare_context(root,run,envelope,item_ids,**options),_pin=pin)
+        from .context_parent_inputs import retain
+        return retain(root,prepared)
     except BaseException:
         pin.close();raise
 
 
 def _prepare_context(root:Path,run:dict,envelope:dict,item_ids:list[str],*,stage:str,state:dict|None=None,
-                    max_bytes:int=20000,representation:str='markdown',output_mode:str='full')->PreparedContext:
+                    max_bytes:int=20000,representation:str='markdown',output_mode:str='full',checkpoint_operation=None)->PreparedContext:
     started=time.monotonic();root=Path(root).resolve()
     borrowed_read_ms=state.get('_context_read_ms',0) if state is not None else 0
     state=read_current(root,run_id=run['id'],binding_id=envelope.get('binding_id')) if state is None else state
@@ -167,6 +170,7 @@ def _prepare_context(root:Path,run:dict,envelope:dict,item_ids:list[str],*,stage
                'documents':[{'source_id':sid} for sid in policy['stage_reads'][stage]]}
     scope={'run_id':run['id'],'item_ids':list(item_ids),'stage':stage,'attempt_id':(run.get('active_attempt') or {}).get('token'),
         'attempt':deepcopy(run.get('active_attempt')),'binding_id':binding_id,'revision':envelope.get('revision'),'representation':representation,'output_mode':output_mode,'context_max_bytes':max_bytes}
+    if checkpoint_operation is not None:scope['checkpoint_operation']=deepcopy(checkpoint_operation)
     files={**validated_files,**grounding_files}
     for record in data.get('governing_input_receipt',{}).get('files',{}).values():
         rid=record['repo_id'];locations[rid]=str(Path(data['repositories'][rid]['location']).resolve())

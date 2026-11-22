@@ -7,6 +7,9 @@ from .document_units import canonical
 from .store import WorkflowError
 
 
+DEFAULT_HOST_CONTEXT_MAX_BYTES = 65536
+
+
 def retrieval_limit(sources):
     return 3 * len(
         {
@@ -91,4 +94,13 @@ def wire_decision_bytes(body, full=None):
                 and reference.get("content_bytes") == actual_bytes
             ):
                 reference["content_bytes"] = reserved_bytes
+    return len(canonical(value))
+
+
+def reserved_wire_bytes(envelope,maximum):
+    """Reserve only finite telemetry-related byte-count widths on host refs."""
+    value=deepcopy(envelope)
+    ref=value.get('artifact_ref')
+    if isinstance(ref,dict) and type(ref.get('content_bytes')) is int:
+        ref['content_bytes']=max(ref['content_bytes'],maximum)
     return len(canonical(value))

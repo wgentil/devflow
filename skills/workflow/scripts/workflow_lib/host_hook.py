@@ -1,4 +1,4 @@
-"""Read-only host event evaluation and brief cache (never authoritative)."""
+"""Host event policy and advisory cache; parent-input facts grant no permission."""
 import json
 from pathlib import Path
 from .bootstrap import discover_project
@@ -52,13 +52,32 @@ def evaluate(project_dir, session_id, event, task_id=None):
             return {'status':'block','reason_code':issue,'message':'Repair locator by retrying explicit attachment.'}
         return decision
     if issue:return {'status':'inactive','reason_code':issue,'message':'Repair locator by retrying explicit attachment.'}
-    try:
-        brief=host_brief(state,binding,control_root=root,authoritative_state=authoritative)
-    except WorkflowError as exc:
-        return {'status':'block','reason_code':exc.code,'message':str(exc),'evidence_refs':['journal:'+binding['run_id']]}
     path=locator_path(project,'claude',session_id).with_suffix('.brief.json')
     try:prior=json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
     except (OSError,ValueError):prior={}
+    # Capture only parent-owned operation identity before worker dispatch.
+    raw=host_brief(state,binding)
+    scope={'consumer_id':session_id,'run_id':binding['run_id'],'binding_id':binding['binding_id'],
+        'session_id':session_id,'revision':binding['revision'],'stage':raw['stage'],'role':binding['role'],
+        'task_ids':sorted(item['id'] for item in raw['work_items'])}
+    operation={'scope':scope,'base_id':None,'reason_code':'session-start' if event=='SessionStart' else 'CHECKPOINT_UNAVAILABLE'}
+    if event!='SessionStart' and isinstance(prior.get('checkpoint_id'),str):
+        from .hook_envelopes import _read_checkpoint
+        from .document_units import digest
+        try:
+            previous=_read_checkpoint(root,prior['checkpoint_id'],'base_id')
+            if digest(previous)!=prior['checkpoint_id']:raise ValueError('checkpoint identity')
+            if previous['scope']==scope and isinstance(previous['view']['task_view']['units'],list):
+                operation.update(base_id=prior['checkpoint_id'],reason_code='SAME_SCOPE_DELTA',
+                    base_document_hash=digest(previous['view']['task_view']))
+            else:operation['reason_code']='SCOPE_CHANGED'
+        except (WorkflowError,OSError,ValueError,KeyError,TypeError):pass
+    try:
+        brief=host_brief(state,binding,control_root=root,authoritative_state=authoritative,checkpoint_operation=operation)
+    except WorkflowError as exc:
+        return {'status':'block','reason_code':exc.code,'message':str(exc),'evidence_refs':['journal:'+binding['run_id']],
+            **({k:exc.details[k] for k in ('required_bytes','max_bytes','component_bytes') if k in exc.details}
+               if exc.code=='CONTEXT_BUDGET_EXCEEDED' else {})}
     if event != 'SessionStart' and prior.get('fingerprint') == brief['fingerprint']:return {'status':'inactive','reason_code':'BRIEF_UNCHANGED'}
     from .context_checkpoints import checkpoint_read
     try:
@@ -68,7 +87,10 @@ def evaluate(project_dir, session_id, event, task_id=None):
             since=prior.get('checkpoint_id') if event != 'SessionStart' else None,
             recovery_reason='session-start' if event == 'SessionStart' else None)
     except WorkflowError as exc:
-        return {'status':'block','reason_code':exc.code,'message':str(exc)}
+        return {'status':'block','reason_code':exc.code,'message':str(exc),
+            **({k:exc.details[k] for k in ('required_bytes','max_bytes','component_bytes') if k in exc.details}
+               if exc.code=='CONTEXT_BUDGET_EXCEEDED' else {})}
+    context_limit=brief['budget']['max_bytes']
     fingerprint=brief['fingerprint']
     checkpoint_id=brief['checkpoint']['id']
     encoded=json.dumps(brief,separators=(',',':'))
@@ -79,7 +101,8 @@ def evaluate(project_dir, session_id, event, task_id=None):
         brief=project_control(brief,omitted=HOST_OMITTED)
         brief.update(reason_code='FULL_CONTEXT_REFERENCE',context_complete=False,artifact_ref=ref,
             message=HOST_MESSAGE)
-        if len(json.dumps(brief,separators=(',',':')).encode('utf-8')) > 8192:
+        from .context_budget import reserved_wire_bytes
+        if reserved_wire_bytes(brief,context_limit) > 8192:
             return {'status':'block','reason_code':'HOOK_OUTPUT_OVERFLOW','message':'Mandatory control state exceeds inline budget; inspect host brief.'}
     path.parent.mkdir(parents=True,exist_ok=True)
     _atomic_json(path,{'fingerprint':fingerprint,'checkpoint_id':checkpoint_id})

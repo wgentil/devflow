@@ -48,7 +48,8 @@ view includes task requirements and criteria, every applicable governing rule,
 stage documentation and supported dependency closure. Live spec-pair and governing
 checks run before cache reuse. Missing required sources or stale plans fail.
 
-Full views default to 20,000 exact UTF-8 bytes including envelope overhead;
+Run/lifecycle/task views default to 20,000 exact UTF-8 bytes including envelope overhead.
+Attached host briefs and their CLI, native and delegation mirrors share a 65,536-byte default;
 `--max-bytes` explicitly overrides it. Optional omissions are named; required
 overflow returns references and a rescoping action. Bytes/4 is a token estimate
 only. Hidden host instructions, unrelated reads and history are outside coverage.
@@ -66,12 +67,65 @@ requests an exact-base delta; unattached CLI consumers also need `--consumer-id`
 Reference output cannot request a delta. Each delta supplies changed units,
 removed IDs and the complete current control envelope; applying it to its exact
 base reconstructs the current document view.
+Returned sparse fields must match the exact ordered changes, sorted removals and
+current unit order derived from the verified snapshots. Redundant or duplicate
+units refuse with `HOOK_REFERENCE_INVALID` and the sparse field path. A supplied
+`task_view.units` key also refuses at that exact path. Both the
+returned sparse delta and reconstructed full view must fit the parent context
+limit with reserved telemetry widths. A returned full checkpoint must also fit
+that limit as returned, even when its prepared view fits; an oversized one
+refuses at `budget.serialized_bytes`.
 
 Unknown/corrupt checkpoints or consumer/run/session/binding revision/stage/role/task
 scope changes return full context with a reason. Session start, compaction,
 handoff and new native workers require full context. Checkpoints live under
 `context-checkpoints/` in the selected control root; they are advisory and never
 advance gates or transfer ownership.
+
+## Retained workflow authority
+
+Before worker dispatch, the parent atomically publishes immutable input-only
+records in `context-verification-inputs/`, grouped by current journal run or
+binding/revision and journal epoch. Each record binds the original envelope,
+selection, source inputs/policy/hashes and preparation identity; returned task,
+budget, fingerprint and checkpoint bytes never become parent authority. There is
+no mutable index or extra journal write. Readers independently select the current
+scope, verify every retained name/content identity and live source binding, then
+require exactly one valid match. Missing, corrupt, foreign, stale, superseded or
+ambiguous inputs refuse with `HOOK_REFERENCE_INVALID` and a field path. An
+existing record is never repaired during preparation. Control-root write access
+remains the trust boundary, as for journal and artifact storage.
+
+The store allows at most 64 retained records and 32 MiB in total, including
+concurrent preparations with distinct limits. Existing preparation pins protect
+in-flight inputs. When no other pin prevents collection, expired journal epochs
+and their paired outer result artifacts are collected together; document/task and
+checkpoint artifacts remain separate. Refusal does not authorize deleting live
+records or increasing these bounds.
+
+Public workflow hydration independently validates generated preparation controls,
+parent context and source-derived units. Claude additionally discovers the actual
+requesting locator and checks journal run, binding, current revision, role, host,
+session and project before forwarding; a valid sibling binding is insufficient.
+Checkpoint operation/base identity is captured before dispatch. A delta must
+reconstruct its exact verified base and match the current checkpoint, derived
+fingerprint and budget without rerunning task composition. Full caller-held
+`expected` values support transport-only round trips; they grant no independent
+workflow authority. In this explicit transport route, a markerless host reference
+with a nonempty validated historical collection body keeps its verified wrapper
+return shape. Other full bodies hydrate; workflow-scoped loading returns the
+complete view. This classification grants no authority and follows artifact and
+shape validation. Producers pass their prepared authority and the adapter passes
+its independently discovered scope.
+
+```mermaid
+flowchart LR
+    Journal[Current journal scope] --> Inputs[Immutable parent inputs]
+    Worker[Worker result] --> Check[Artifact and parent validation]
+    Inputs --> Check
+    Locator[Requesting Claude locator] --> Check
+    Check --> Context[Complete verified context]
+```
 
 ## Portable lifecycle hooks
 
@@ -159,7 +213,7 @@ changing the operation. See [measurement limits](usage.md#context-measurements).
 
 Routed workers receive task facts and the required output alongside the existing
 complete task view. Known configuration, agent description and turn JSON/text
-bytes count toward the same default 20,000-byte budget. Required skill bodies
+bytes count toward the shared host default 65,536-byte budget. Required skill bodies
 already belong to that view, so additional caller preloads are rejected; optional
 skills are not preloaded automatically. Host-internal instructions remain unknown.
 

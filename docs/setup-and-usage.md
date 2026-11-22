@@ -74,7 +74,10 @@ counts; growing body collections carry counts, whole-collection hashes and finit
 
 Prepared worker replies must match the parent’s context and document authority.
 If a mismatch names a field, rebuild from current inputs; a matching artifact hash
-alone does not clear it. Size decisions reserve valid telemetry widths, so a
+alone does not clear it. Public workflow bodies also require current retained parent inputs;
+Claude verifies the requesting locator before forwarding. Deltas must contain the
+exact change between verified snapshots and fit the context limit. See
+[retained authority](context-efficiency.md#retained-workflow-authority). Size decisions reserve valid telemetry widths, so a
 borderline frame can require rescoping even when its measured bytes are smaller.
 
 ## Initialize a project

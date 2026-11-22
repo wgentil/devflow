@@ -146,12 +146,14 @@ def _prepared_response(root,prepared,*,deadline_seconds=5,max_bytes=8192,require
     from .context_transport import store_preparation,remove_preparation
     from .context_preparation import assert_preparation_current,finish_prepared
     assert_preparation_current(root,prepared,prepared._state,phase='preflight')
+    from .context_parent_inputs import retain
+    retain(root,prepared)
     reference=store_preparation(root,prepared)
     try:
         response=_dispatch_worker('prepare-context',{'root':str(Path(root).resolve()),'run_id':prepared.scope['run_id'],
             'preparation_ref':reference,'binding_hash':prepared.binding_hash},deadline_seconds=deadline_seconds,max_bytes=max_bytes,required=required)
         if response['status']=='allow':
-            result=load_control(root,response['result'],expected=prepared.payload['envelope'])
+            result=load_control(root,response['result'],expected=prepared.payload['envelope'],prepared=prepared)
             from .prepared_authority import validate_prepared_result, exact
             validate_prepared_result(prepared,result)
             exact(response.get('source_hashes'),result['task_view'].get('source_hashes',{}),'source_hashes')
@@ -198,11 +200,11 @@ def run_lifecycle_hook(name: str, request: dict, *, deadline_seconds: float=5,ma
 
 
 def prepared_context(root: Path, run: dict, envelope: dict, item_ids: list[str], *, stage: str,
-                      max_bytes: int=20000,representation: str='markdown',output_mode: str='full',state: dict|None=None,prepared=None,on_prepared=None)->dict:
+                      max_bytes: int=20000,representation: str='markdown',output_mode: str='full',state: dict|None=None,prepared=None,on_prepared=None,checkpoint_operation=None)->dict:
     from .context_preparation import prepare_context,_require,normalize_stage,_accept_run,PreparedContext
     _require(not (prepared is not None and state is not None),'Supply state or prepared context, not both.')
     owns_preparation=prepared is None
-    if prepared is None:prepared=prepare_context(root,run,envelope,item_ids,stage=stage,state=state,max_bytes=max_bytes,representation=representation,output_mode=output_mode)
+    if prepared is None:prepared=prepare_context(root,run,envelope,item_ids,stage=stage,state=state,max_bytes=max_bytes,representation=representation,output_mode=output_mode,checkpoint_operation=checkpoint_operation)
     else:
         _require(isinstance(prepared,PreparedContext),'An internal prepared context object is required.')
         _accept_run(prepared._state['data']['runs'][run['id']],run)
@@ -216,7 +218,7 @@ def prepared_context(root: Path, run: dict, envelope: dict, item_ids: list[str],
         if response['status']!='allow':raise WorkflowError(response['reason_code'],'Required context preparation failed.',{'phase':'composition','hook':response,**response.get('details',{})})
         authority={**prepared.payload['envelope'],'preparation':{**prepared.payload['envelope']['preparation'],
             'journal_version':prepared.journal_version,'binding_hash':prepared.binding_hash}}
-        result=load_control(root,response['result'],expected=authority)
+        result=load_control(root,response['result'],expected=authority,prepared=prepared,finished=True)
         from .context_preparation import assert_preparation_current
         assert_preparation_current(root,prepared,prepared._state)
         if on_prepared is not None:

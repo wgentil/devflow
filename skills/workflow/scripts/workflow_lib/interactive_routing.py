@@ -2,6 +2,7 @@
 
 The CLI has no bridge. JSON input cannot create one or supply trusted host facts.
 """
+from .context_budget import DEFAULT_HOST_CONTEXT_MAX_BYTES
 from copy import deepcopy
 from contextlib import ExitStack
 import hashlib
@@ -47,11 +48,11 @@ def prepare_delegation(root: Path, request: dict, host_context: dict | None = No
     path = request.get('execution_path', 'interactive-nonfork')
     if path not in {'interactive-nonfork', 'interactive-fork'}:
         raise WorkflowError('INTERACTIVE_PATH_INVALID', 'Interactive execution path required.')
-    full_view = host_brief(data, binding, control_root=root, max_bytes=request.get('context_max_bytes', 20000), stage_override=stage,preparation_consumer=preparation_consumer)
+    full_view = host_brief(data, binding, control_root=root, max_bytes=request.get('context_max_bytes', DEFAULT_HOST_CONTEXT_MAX_BYTES), stage_override=stage,preparation_consumer=preparation_consumer)
     if scope.get('perspective'):
         from .adversarial_reviews import specialist_prompt
         prompt=specialist_prompt(prompt,interactive=True)
-    worker_input = invocation_context(binding, stage, full_view, worker_task_prompt(prompt, facts, scope), request.get('context_max_bytes', 20000))
+    worker_input = invocation_context(binding, stage, full_view, worker_task_prompt(prompt, facts, scope), request.get('context_max_bytes', DEFAULT_HOST_CONTEXT_MAX_BYTES))
     context = deepcopy(host_context or {})
     pref = preferences(data, binding, stage)
     from .review_policy import review_version
@@ -116,10 +117,10 @@ def prepare_delegation(root: Path, request: dict, host_context: dict | None = No
         raise WorkflowError('CONTEXT_PRELOAD_REJECTED', 'The full task view already owns required skills; additional preloads are unavailable.')
     from .context_budget import reserved_context
     reserved_input = invocation_context(binding, stage, reserved_context(full_view),
-        worker_task_prompt(prompt, facts, scope), request.get('context_max_bytes', 20000))
+        worker_task_prompt(prompt, facts, scope), request.get('context_max_bytes', DEFAULT_HOST_CONTEXT_MAX_BYTES))
     admission = measure_delegation_payload({'configuration_text':worker_input['configuration_text'],'launch':launch},
         reserved_input['prompt'], request.get('preloaded_units', []))
-    if admission['known_payload_bytes'] > request.get('context_max_bytes',20000):
+    if admission['known_payload_bytes'] > request.get('context_max_bytes',DEFAULT_HOST_CONTEXT_MAX_BYTES):
         raise WorkflowError('CONTEXT_BUDGET_EXCEEDED', 'Known delegation payload exceeds its budget; rescope the task.',
             {'known_payload':known_payload,'artifact_id':full_view.get('task_view',{}).get('artifact_id')})
     decision['routing']['known_payload'] = known_payload

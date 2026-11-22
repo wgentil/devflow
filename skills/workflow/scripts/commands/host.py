@@ -1,4 +1,5 @@
 """Explicit host/session coordination commands."""
+from workflow_lib.context_budget import DEFAULT_HOST_CONTEXT_MAX_BYTES
 import json
 from pathlib import Path
 from .journal import add_journal_options
@@ -59,7 +60,7 @@ def register_commands(parser):
     brief.add_argument('--root', required=True)
     brief.add_argument('--binding-id', required=True)
     brief.add_argument('--revision', required=True, type=int)
-    brief.add_argument('--max-bytes', type=int, default=20000)
+    brief.add_argument('--max-bytes', type=int, default=DEFAULT_HOST_CONTEXT_MAX_BYTES)
     brief.add_argument('--representation', choices=('markdown', 'json'), default='markdown')
     brief.add_argument('--output-mode', choices=('full', 'refs'), default='full')
     brief.add_argument('--consumer-id')

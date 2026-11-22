@@ -1,4 +1,5 @@
 """Production native discovery and scoped invocation coordinator; hooks never call it."""
+from .context_budget import DEFAULT_HOST_CONTEXT_MAX_BYTES
 
 from .action_policy import enforcement_version
 from copy import deepcopy
@@ -344,7 +345,7 @@ def invoke(root,request,operation_id):
             return payload
         try:
             from .context_checkpoints import checkpoint_read
-            context_limit = request.get('context_max_bytes', 20000)
+            context_limit = request.get('context_max_bytes', DEFAULT_HOST_CONTEXT_MAX_BYTES)
             full_view = host_brief(data, binding, control_root=root, max_bytes=context_limit, stage_override=stage,authoritative_state=authoritative,preparation_consumer=retain)
             full_view = checkpoint_read(root, full_view, {'consumer_id': identifier, 'run_id': binding['run_id'],
                 'binding_id': binding['binding_id'], 'session_id': binding['session_id'], 'revision': binding['revision'],
