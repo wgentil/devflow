@@ -383,6 +383,9 @@ def main(argv: list[str] | None = None) -> int:
                         or previous['payload'].get('run_id') != parsed.run_id
                         or previous['payload'].get('attempt',{}).get('item_id') != parsed.item):
                     raise WorkflowError('OPERATION_CONFLICT','Reverification operation belongs to different run/item input.')
+                if getattr(parsed, 'build_command', None) == 'extend-tests' and previous.get('kind') == 'domain.enforcement.test-extension':
+                    from workflow_lib.review_driver import event_receipt
+                    raise _OperationReplay(event_receipt(previous, True))
                 raise _OperationReplay(_replay_result(initial_state, previous, Path(parsed.root)))
             initial_state = read_command(Path(parsed.root), parsed)
         # One live preflight for all approval-consuming command transitions.

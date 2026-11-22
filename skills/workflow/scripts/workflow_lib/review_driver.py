@@ -17,6 +17,13 @@ def need(ok,message):
 def now():return int(time.time()*1000)
 
 
+def event_receipt(event,replayed):
+    """Committed facts only. A SQLite working state holds StoredPackage handles
+    that must never be serialized or exposed as a command result."""
+    return {'operation_id':event['operation_id'],'event_kind':event['kind'],'event_sequence':event['sequence'],
+            'state_version':event['sequence'],'replayed':bool(replayed)}
+
+
 class Subject:
     def __init__(self,location,request):
         self.location=Path(location).resolve();self.run_id=request.get('run_id');self.session=request.get('session') is True
@@ -42,7 +49,7 @@ class Subject:
         if prior:need(prior['kind']==kind and prior['payload']==event['payload'],'Operation belongs to different exact inputs.')
         result=transact(self.location,state['version'],operation,event)
         need(result['event']['kind']==kind and result['event']['payload']==event['payload'],'Concurrent operation identity conflict.')
-        return result
+        return event_receipt(result['event'],result['replayed'])
     def root_event(self,kind,payload,operation):
         from .store import transact
         state,_=self.read();return transact(self.location,state['version'],operation,{'kind':kind,'payload':payload})

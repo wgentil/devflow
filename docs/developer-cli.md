@@ -913,6 +913,12 @@ see the [illustrative later report](examples/review-escaped-defect.json). The ca
 must supply real original review IDs and actual user-message provenance. These
 records do not rerun reviewers, change coverage or authorize work.
 
+On a control root, `review reuse`, `review escaped-defect` and
+`build extend-tests` print a receipt of the committed event:
+`operation_id`, `event_kind`, `event_sequence`, `state_version` and
+`replayed`. An exact retry returns the same facts with `replayed: true`
+and appends nothing. Session-scoped commands keep their session receipt.
+
 
 For gate-driven bounded code repair, configured required pre-review gates need
 explicit `item_ids` in the gate's repository. An illustrative mapping fragment is
