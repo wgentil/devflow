@@ -998,7 +998,7 @@ Observed acceptance output retains `requirements` with each planned ID, verdict,
 
 ## Undefined-name check
 
-Source CI installs development-only `pyflakes==3.4.0` and runs `python scripts/check_undefined_names.py skills scripts tests`. The checker fails on undefined names, undefined locals and syntax/read errors; other pyflakes warnings are outside this check. For local development, install that pinned tool in a development environment before running the command. The installed DevFlow runtime does not depend on pyflakes.
+Source CI installs development-only `pyflakes==3.4.0` and runs `python scripts/check_undefined_names.py skills scripts tests`. The checker fails on undefined names, undefined locals and syntax/read errors; other pyflakes warnings are outside this check. For local development, install that pinned tool in a development environment before running the command. The platform test jobs install the same pinned tool, because `tests/test_undefined_name_checker.py` runs the real checker on undefined-name, undefined-local and clean fixtures; run the platform suite locally with it installed. The installed DevFlow runtime does not depend on pyflakes.
 
 ## Action denial details
 

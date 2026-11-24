@@ -10,6 +10,9 @@ gh workflow run release-validation.yml --ref main -f profile=focused
 gh workflow run release-validation.yml --ref main -f profile=full
 ```
 
+The full suite needs the development-only test tool `pyflakes==3.4.0` installed
+(`python -m pip install pyflakes==3.4.0`).
+
 The first command collects all selected outcomes. The second retains a failed
 partial report immediately if a failure/error occurs. A partial failure never
 establishes full acceptance. Both dispatch profiles use the committed selected

@@ -82,7 +82,8 @@ non-fail-fast suite and records all failure/error IDs, counts, skips, OS/Python/
 versions and encoding settings. Optional `--pattern` selects modules;
 `--start-dir` selects an owned fixture directory for runner tests. Empty suites
 fail. The ordinary CI jobs do not force UTF-8; dedicated Windows legacy checks
-set their own validation environment.
+set their own validation environment. The full suite needs the development-only
+test tool `pyflakes==3.4.0` installed (`python -m pip install pyflakes==3.4.0`).
 
 `python scripts/verify_windows_install.py --source-root PACKAGE --codex-list CODEX.json --codex-cache CACHE --claude-list CLAUDE.json --output REPORT.json`
 checks enabled actual installations, eleven skills, exact package identity,

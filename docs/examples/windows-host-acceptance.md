@@ -42,7 +42,9 @@ profile; do not manufacture an alias or silently omit a mandatory hook.
 
 ## Automated prerequisites
 
-From the candidate checkout, run the complete suite and installed-package checks:
+From the candidate checkout, run the complete suite and installed-package checks.
+The full suite needs the development-only test tool `pyflakes==3.4.0` installed
+(`python -m pip install pyflakes==3.4.0`).
 
 ```powershell
 python scripts/run_platform_tests.py --output platform-report.json
