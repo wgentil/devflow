@@ -320,6 +320,9 @@ original IDs, item proofs and required perspectives; unresolved business questio
 need an answer before grouping. Grouping/splitting does not resolve a member or
 reset repair limits. `close-canonical` validates every member before changing any
 status. Diagnostic reports cannot authorize current-policy resolution/rejection.
+An open finding from another control root becomes live here only through the
+read-only `enforcement import-finding` action; it keeps its item scope and closes
+only through a distinct review recorded in this run.
 
 ```mermaid
 flowchart LR

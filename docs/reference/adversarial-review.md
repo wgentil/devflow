@@ -233,6 +233,33 @@ are validated before any status changes. Exact retries return recorded results.
 Live producers check actual source, protected inputs and current review packages;
 historical replay performs no filesystem or provider observations.
 
+`enforcement import-finding` makes an open finding from another control root live
+in this run. Its `record` binds `source_root`, `source_run_id`,
+`source_journal_head`, `finding_id`, the exact `finding_hash` and `severity`. The
+producer reads the quiescent store-v2 source without a lock, write handle or
+migration, and the event embeds the exact source finding and binding, so replay
+never reads the source. It refuses a changed hash, severity or journal head
+(`FINDING_IMPORT_HASH_MISMATCH`, `FINDING_IMPORT_SEVERITY_MISMATCH`,
+`FINDING_IMPORT_SOURCE_HEAD_CHANGED`), an id already in the run
+(`FINDING_IMPORT_DUPLICATE`), a resolved, waived or parked source finding
+(`FINDING_IMPORT_SOURCE_NOT_OPEN`), a missing, non-store, unreadable or busy
+source (`FINDING_IMPORT_SOURCE_UNAVAILABLE`) and a source root that is the
+destination, an alias of it or overlaps it (`FINDING_IMPORT_BLOCKED`). Both roots
+are compared after `~` expansion and resolution, and also by filesystem identity, so
+a case-only spelling on a case-insensitive filesystem counts as the same directory.
+The command takes `--source-root`, which must equal `record.source_root` exactly.
+`--root` is expanded and resolved and used in that canonical form throughout, and
+both roots are known before anything is opened: the request file passed with
+`--input` is resolved once (`~` expanded), must lie outside both, and exactly that
+path is read, once, and used as checked. These checks
+run before the global binding read, so a refused import reads, locks and measures
+neither root. An imported
+business question becomes a fresh pending `finding:<id>` clarification that blocks
+closure until answered; no source answer is imported. The imported finding is open with its
+original item scope, provenance and obligations plus `import_binding`; status,
+resolution, dispositions, waivers, reviews, proofs and counters are never imported.
+It closes only through `close-finding` with a distinct review recorded in this run.
+
 Grouping does not close obligations or clear spending, cycles or no-progress
 history. Every item needs its own current applicable proof and each required
 perspective needs a distinct independent actual invocation. Current-policy

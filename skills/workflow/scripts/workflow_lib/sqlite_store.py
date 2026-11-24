@@ -458,6 +458,40 @@ def read_working_state(root: Path, scope: ReadScope):
 def read_state(root: Path): return read_working_state(root,ReadScope(full=True))
 
 
+def read_quiescent_run(root: Path, run_id: str):
+    """Strict read of another control root: no lock file, no write handle, no
+    shared-memory or WAL file, no migration. A root with uncheckpointed writes is
+    refused rather than read stale."""
+    root = Path(root).resolve()
+    layout = detect_layout(root)
+    if layout['layout'] != 'v2':
+        raise WorkflowError('STORAGE_LAYOUT_INVALID', 'A store-v2 control root is required.')
+    database = confined_path(root, layout['database'])
+    wal = database.with_name(database.name + '-wal')
+
+    def quiescent():
+        if wal.exists() and wal.stat().st_size:
+            raise WorkflowError('CONTROL_BUSY', 'The root has uncheckpointed writes; read it when it is quiescent.')
+        info = database.stat()
+        return info.st_ino, info.st_size, info.st_mtime_ns
+    before = quiescent()
+    sqlite = _sqlite()
+    conn = None
+    try:
+        conn = sqlite.connect(database.as_uri() + '?mode=ro&immutable=1', uri=True, isolation_level=None)
+        conn.execute('PRAGMA query_only=ON')
+        conn.execute('BEGIN')
+        validate_connection(conn, layout)
+        state, _ = _read_view(conn, root, ReadScope(run_ids=(run_id,), global_keys=()))
+        if quiescent() != before:  # A lock-free read is valid only if nothing wrote meanwhile.
+            raise WorkflowError('CONTROL_BUSY', 'The root changed while it was read; read it when it is quiescent.')
+        return state['version'], state['data'].get('runs', {}).get(run_id)
+    except sqlite.Error as exc:
+        raise WorkflowError('CORRUPT_STORAGE', 'Control database is unreadable: ' + str(exc)) from exc
+    finally:
+        if conn is not None: conn.close()
+
+
 def lookup_operation(root: Path, operation_id: str):
     with connection(root) as conn:
         storage_catalog.check_operation(conn,operation_id)

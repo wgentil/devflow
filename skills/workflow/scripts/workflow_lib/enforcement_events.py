@@ -22,6 +22,9 @@ def apply_enforcement(subject: dict, action: str, record: dict) -> dict:
     if action=='session-editable-scope':
         from .session_repair import reduce_repair
         return reduce_repair(subject,record)
+    if action=='import-finding':
+        from .finding_import import import_finding
+        return import_finding(subject,record)
     if action=='test-extension':
         from .test_extensions import record_extension
         return record_extension(subject,record)

@@ -10,10 +10,12 @@ from workflow_lib.store import WorkflowError
 def register_commands(parser):
     group = parser.add_parser('enforcement')
     actions = group.add_subparsers(dest='enforcement_command', required=True)
-    for name in ('decide', 'adopt', 'question', 'answer', 'propose-fix', 'close-finding', 'close-canonical', 'consolidate-findings', 'split-findings', 'finding-disposition', 'configure-effects', 'extend-effects', 'claim', 'effect-transition', 'observe-source', 'protect-inventory', 'reconcile-tool', 'propose-protected-change', 'approve-protected-change'):
+    for name in ('decide', 'adopt', 'question', 'answer', 'propose-fix', 'close-finding', 'close-canonical', 'import-finding', 'consolidate-findings', 'split-findings', 'finding-disposition', 'configure-effects', 'extend-effects', 'claim', 'effect-transition', 'observe-source', 'protect-inventory', 'reconcile-tool', 'propose-protected-change', 'approve-protected-change'):
         command = actions.add_parser(name)
         add_journal_options(command)
         command.add_argument('--input', required=True)
+        if name == 'import-finding':
+            command.add_argument('--source-root', required=True)
     for name in ('session-verify','session-prepare','session-review','session-complete','session-protect-inventory','session-reconcile'):
         command=actions.add_parser(name)
         command.add_argument('--session',required=True)
@@ -26,6 +28,27 @@ def register_commands(parser):
         if name == 'session-event':
             command.add_argument('--operation-id', required=True)
             command.add_argument('--expected-version', required=True, type=int)
+
+
+def import_root_preflight(parsed):
+    """Refuse an overlapping import before run.py's binding read or any root access, and return the
+    request read exactly once, after its location was checked against both roots."""
+    from workflow_lib.finding_import import normalize_root, require_distinct_roots, require_input_outside
+    if not getattr(parsed, 'root', None): raise WorkflowError('CONTROL_ROOT_REQUIRED', 'mutations require --root')
+    parsed.root = str(normalize_root(parsed.root))
+    source = getattr(parsed, 'source_root', None)
+    if not isinstance(source, str) or not Path(source).is_absolute():
+        raise WorkflowError('FINDING_IMPORT_BLOCKED', 'An absolute --source-root naming the bound source is required.')
+    require_distinct_roots(parsed.root, {'source_root': source})
+    request_path = normalize_root(parsed.input)  # Resolved once (~ expanded); this exact path is checked and opened.
+    parsed.input = str(request_path)
+    require_input_outside(request_path, parsed.root, source)  # Both roots are known before the request file is opened.
+    request = json.loads(request_path.read_text(encoding='utf-8'))
+    record = request.get('record') if isinstance(request, dict) else None
+    if not isinstance(record, dict) or record.get('source_root') != source:
+        raise WorkflowError('FINDING_IMPORT_BLOCKED', 'record.source_root must equal --source-root exactly.')
+    require_distinct_roots(parsed.root, record)
+    return request
 
 
 def dispatch(parsed):
@@ -55,7 +78,10 @@ def dispatch(parsed):
         if parsed.enforcement_command == 'session-init': return initialize_session(path, request)
         return transact_session(path, parsed.expected_version, parsed.operation_id, request)
 
-    request = json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+    if parsed.enforcement_command == 'import-finding':  # The request checked by the preflight, never a second read.
+        request = getattr(parsed, 'checked_import_request', None) or import_root_preflight(parsed)
+    else:
+        request = json.loads(Path(parsed.input).read_text(encoding='utf-8'))
     if parsed.enforcement_command=='reconcile-tool':
         from workflow_lib.enforcement_recovery import reconcile_tool
         return reconcile_tool(Path(parsed.root),request['run_id'],request['record']['execution_id'],request['record']['worker_stop_confirmation'],parsed.operation_id)
@@ -92,6 +118,24 @@ def dispatch(parsed):
             package=subject.get('review_packages',{}).get(review['package_hash'])
             if not package or not package_current(subject,package):
                 raise WorkflowError('FINDING_CLOSURE_BLOCKED','Current actual review inputs required before closing the finding.')
+        parsed.expected_version = state['version']
+    if parsed.enforcement_command == 'import-finding':
+        from workflow_lib.finding_import import prepare_import
+        from workflow_lib.storage_access import operation_lookup
+        from workflow_lib.finding_import import require_distinct_roots
+        if not parsed.root: raise WorkflowError('CONTROL_ROOT_REQUIRED', 'mutations require --root')
+        require_distinct_roots(parsed.root, request.get('record'))  # Before any destination read, lock or commit.
+        prior = operation_lookup(Path(parsed.root), parsed.operation_id)
+        if prior:
+            previous = prior.get('payload', {}).get('request', {})
+            if (prior.get('kind') != 'domain.enforcement.import-finding' or previous.get('run_id') != request.get('run_id')
+                    or previous.get('record', {}).get('binding') != request.get('record')):
+                raise WorkflowError('OPERATION_CONFLICT', 'Operation belongs to a different finding import.')
+            return commit(parsed, prior['kind'], previous)  # Exact retry: no second source read.
+        state = read_current(Path(parsed.root), run_id=request['run_id'])
+        subject = state['data'].get('runs', {}).get(request['run_id'])
+        if not subject: raise WorkflowError('RUN_UNAVAILABLE', 'Known run required.')
+        request = {'run_id': request['run_id'], 'record': prepare_import(subject, request.get('record'))}
         parsed.expected_version = state['version']
     if parsed.enforcement_command == 'protect-inventory':
         from workflow_lib.protected_changes import snapshot_protected

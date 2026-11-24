@@ -334,6 +334,13 @@ def main(argv: list[str] | None = None) -> int:
         parsed = parser.parse_args(argv)
         from workflow_lib.store import HOST_CONTEXT
         HOST_CONTEXT.set(None)
+        if parsed.command == 'enforcement' and getattr(parsed, 'enforcement_command', None) == 'import-finding':
+            from commands.enforcement import import_root_preflight
+            try:
+                parsed.checked_import_request = import_root_preflight(parsed)  # Also assigns the canonical --root.
+            except WorkflowError as exc:  # Refused before the binding read: no root is read, locked or measured.
+                write_utf8(json.dumps({"error": exc.code, "message": exc.message, **exc.details}, separators=(",", ":"), ensure_ascii=False) + "\n")
+                return 2
         if parsed.mutation_binding_id or parsed.binding_revision is not None:
             if not parsed.mutation_binding_id or parsed.binding_revision is None or not getattr(parsed,'root',None):
                 raise WorkflowError('BINDING_REQUIRED','Binding ID, revision and control root must be supplied together.')
