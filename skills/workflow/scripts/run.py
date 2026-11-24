@@ -757,29 +757,29 @@ def main(argv: list[str] | None = None) -> int:
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
             updated = amend_item(run, parsed.item_id, json.loads(parsed.replacement_json), json.loads(parsed.ruling_json))
-            receipt = transact(Path(parsed.root), state["version"], parsed.operation_id,
+            receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
                 {"kind": "run.item.amended", "payload": {"run_id": parsed.run_id,
                  "plan": updated["plan"], "amendment": updated["amendments"][-1]}})
-            result = {"amendment": updated["amendments"][-1], "state_version": receipt["state"]["version"]}
+            result = {"amendment": updated["amendments"][-1], "state_version": receipt["state_version"]}
         elif parsed.command == "run" and parsed.run_command == "discard":
             state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
             run = state["data"].get("runs", {}).get(parsed.run_id)
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
             discarded = discard_run(run, parsed.reason, parsed.actor_id)
-            receipt = transact(Path(parsed.root), state["version"], parsed.operation_id,
+            receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
                 {"kind": "run.discarded", "payload": {"run_id": parsed.run_id,
                     "reason": discarded["discard_reason"], "actor_id": parsed.actor_id}})
-            result = {**run_summary(discarded,control_root=Path(parsed.root)), "state_version": receipt["state"]["version"]}
+            result = {**run_summary(discarded,control_root=Path(parsed.root)), "state_version": receipt["state_version"]}
         elif parsed.command == "run" and parsed.run_command == "accept":
             state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
             run = state["data"].get("runs", {}).get(parsed.run_id)
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
             acceptance = accept_requirements(run, json.loads(parsed.report_json), json.loads(parsed.repositories_json), control_root=Path(parsed.root))
-            receipt = transact(Path(parsed.root), state["version"], parsed.operation_id,
+            receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
                 {"kind": "acceptance.recorded", "payload": {"run_id": parsed.run_id, "acceptance": acceptance}})
-            result = {**acceptance, "state_version": receipt["state"]["version"]}
+            result = {**acceptance, "state_version": receipt["state_version"]}
         elif parsed.command == "run" and parsed.run_command == "park-finding":
             state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
             run = state["data"].get("runs", {}).get(parsed.run_id)
@@ -787,10 +787,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
             updated = park_finding(run, parsed.finding_id, json.loads(parsed.ruling_json))
             ruling = next(value["ruling"] for value in updated["unresolved_findings"] if value["id"] == parsed.finding_id)
-            receipt = transact(Path(parsed.root), state["version"], parsed.operation_id,
+            receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
                 {"kind": "finding.parked", "payload": {"run_id": parsed.run_id, "finding_id": parsed.finding_id,
                  "ruling": ruling}})
-            result = {"finding_id": parsed.finding_id, "status": "parked", "state_version": receipt["state"]["version"]}
+            result = {"finding_id": parsed.finding_id, "status": "parked", "state_version": receipt["state_version"]}
         elif parsed.command == "run" and parsed.run_command == "waive-finding":
             state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
             run = state["data"].get("runs", {}).get(parsed.run_id)
@@ -798,10 +798,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
             authorization = json.loads(parsed.authorization_json)
             waive_finding(run, parsed.finding_id, authorization)
-            receipt = transact(Path(parsed.root), state["version"], parsed.operation_id,
+            receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
                 {"kind": "finding.waived", "payload": {"run_id": parsed.run_id,
                  "finding_id": parsed.finding_id, "authorization": authorization}})
-            result = {"finding_id": parsed.finding_id, "status": "waived", "state_version": receipt["state"]["version"]}
+            result = {"finding_id": parsed.finding_id, "status": "waived", "state_version": receipt["state_version"]}
         elif parsed.command == "run" and parsed.run_command == "adjudicate":
             state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
             run = state["data"].get("runs", {}).get(parsed.run_id)
@@ -809,10 +809,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
             adjudication = record_adjudication(run, parsed.role, parsed.actor_id, parsed.decision,
                 parsed.rationale, parsed.cost_if_wrong, parsed.item_id)
-            receipt = transact(Path(parsed.root), state["version"], parsed.operation_id,
+            receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
                 {"kind": "review.adjudicated", "payload": {"run_id": parsed.run_id,
                     "adjudication": adjudication}})
-            result = {**adjudication, "state_version": receipt["state"]["version"]}
+            result = {**adjudication, "state_version": receipt["state_version"]}
         elif parsed.command == "run" and parsed.run_command == "resolve-finding":
             state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
             run = state["data"].get("runs", {}).get(parsed.run_id)
@@ -822,10 +822,10 @@ def main(argv: list[str] | None = None) -> int:
                                       json.loads(parsed.evidence_refs_json))
             resolution = next(value["resolution"] for value in updated["unresolved_findings"]
                               if value["id"] == parsed.finding_id)
-            receipt = transact(Path(parsed.root), state["version"], parsed.operation_id,
+            receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
                 {"kind": "finding.resolved", "payload": {"run_id": parsed.run_id,
                  "finding_id": parsed.finding_id, "resolution": resolution}})
-            result = {"finding_id": parsed.finding_id, "status": "resolved", "state_version": receipt["state"]["version"]}
+            result = {"finding_id": parsed.finding_id, "status": "resolved", "state_version": receipt["state_version"]}
         elif parsed.command == 'setup':
             from workflow_lib.project_setup import inspect_project_setup, initialize_project_documents
             if parsed.setup_command == 'inspect':
