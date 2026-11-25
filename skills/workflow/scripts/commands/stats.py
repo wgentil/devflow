@@ -1,5 +1,5 @@
 """Append-only usage, pricing, compatibility imports and frozen reports."""
-import json
+from workflow_lib.cli_input import cli_json, cli_json_file
 from pathlib import Path
 from workflow_lib.storage_access import read_command, read_current, operation_lookup, read_history, read_entity, find_entity_id
 from .journal import add_journal_options, commit
@@ -18,7 +18,7 @@ def register_commands(parser):
 
 
 def dispatch(parsed):
-    opts = json.loads(parsed.options)
+    opts = cli_json(parsed.options)
     if parsed.operation == 'routing':
         if not parsed.root:raise WorkflowError('CONTROL_ROOT_REQUIRED','Routing statistics require a control root.')
         from workflow_lib.routing_evaluation import routing_statistics
@@ -54,7 +54,7 @@ def dispatch(parsed):
         raise WorkflowError('INVALID_INPUT', '--input is required')
     if parsed.operation == 'legacy-import':
         return commit(parsed, 'domain.stats.legacy-import', {'record': import_legacy(Path(parsed.input), opts.get('schema_version', 1))})
-    request = json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+    request = cli_json_file(parsed.input)
     if parsed.operation == 'usage-import':
         return commit(parsed, 'domain.stats.usage-import', {'records': request,
                       'adapter_version': opts.get('adapter_version', 'v1'), 'bindings': opts.get('bindings', {})})

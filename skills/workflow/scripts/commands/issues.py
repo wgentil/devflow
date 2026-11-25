@@ -1,5 +1,5 @@
 """Journal-backed local issue workflows; connector dispatch is separate."""
-import json
+from workflow_lib.cli_input import cli_json_file
 from pathlib import Path
 from workflow_lib.storage_access import read_command, read_current, operation_lookup, read_history, read_entity
 from .journal import add_journal_options, commit
@@ -24,7 +24,7 @@ def dispatch(parsed):
             return inspect_replay_recovery(Path(parsed.root))
         if not parsed.input or not getattr(parsed, 'operation_id_explicit', False):
             raise WorkflowError('OPERATION_ID_REQUIRED', 'Recovery requires input and explicit operation ID.')
-        request = json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+        request = cli_json_file(parsed.input)
         if not isinstance(request, dict):
             raise WorkflowError('INVALID_INPUT', 'Issue request must be an object.')
         if request.get('operation_id') != parsed.operation_id:
@@ -38,7 +38,7 @@ def dispatch(parsed):
         return {k: data.get(k, {}) for k in ('issues','snapshots','groups','issue_runs','classifications','outbox')}
     if not parsed.input:
         raise WorkflowError('INVALID_INPUT', '--input is required')
-    request = json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+    request = cli_json_file(parsed.input)
     if not isinstance(request, dict):
         raise WorkflowError('INVALID_INPUT', 'Issue request must be an object.')
     if parsed.operation == 'validate-snapshot':

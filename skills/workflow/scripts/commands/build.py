@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import json
+from workflow_lib.cli_input import cli_json, cli_json_file
 from pathlib import Path
 from workflow_lib.storage_access import read_command, read_current, operation_lookup, read_history, read_entity
 
@@ -102,7 +102,7 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
 def dispatch(parsed: argparse.Namespace) -> dict:
     if parsed.build_command == 'extend-tests':
         from workflow_lib.test_extensions import admit_extension
-        request=json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+        request=cli_json_file(parsed.input)
         if not isinstance(request,dict) or set(request)-{'input_paths','target_ids','reason'}:
             raise WorkflowError('TEST_EXTENSION_BLOCKED','Declare only additive inputs, targets and their purpose.')
         if parsed.session:
@@ -125,7 +125,7 @@ def _dispatch(parsed: argparse.Namespace) -> dict:
     if parsed.build_command == 'validation-plan':
         from workflow_lib.lifecycle_hooks import run_lifecycle_hook
         return run_lifecycle_hook('plan-validation', {'root': str(Path(parsed.root).resolve()),
-            'configuration': json.loads(Path(parsed.config).read_text(encoding='utf-8')),
+            'configuration': cli_json_file(parsed.config),
             'changed_paths': parsed.changed_path, 'observed_config_hash': parsed.observed_config_hash})
     if parsed.build_command == "authorize-apply":
         root = Path(parsed.root).expanduser().resolve()
@@ -134,7 +134,7 @@ def _dispatch(parsed: argparse.Namespace) -> dict:
         active = run.get("active_attempt") if run else None
         if not active or active.get("token") != parsed.attempt_id:
             raise WorkflowError("ATTEMPT_TOKEN_INVALID", "authorization requires the active attempt")
-        apply_argv, policy_argv = json.loads(parsed.apply_argv_json), json.loads(parsed.policy_argv_json)
+        apply_argv, policy_argv = cli_json(parsed.apply_argv_json), cli_json(parsed.policy_argv_json)
         item = next(item for item in run["plan"]["work_items"] if item["id"] == active["item_id"])
         repo_id = item.get("repo_id")
         plan = run.get("verification_proofs", {}).get(parsed.plan_proof_id)
@@ -183,14 +183,14 @@ def _dispatch(parsed: argparse.Namespace) -> dict:
         if parsed.build_command == "verify-iac-plan":
             from workflow_lib.evidence import repository_fingerprint
             before = repository_fingerprint(cwd)
-            proof = verify_iac_plan(json.loads(parsed.plan_argv_json), json.loads(parsed.policy_argv_json),
+            proof = verify_iac_plan(cli_json(parsed.plan_argv_json), cli_json(parsed.policy_argv_json),
                                     cwd, parsed.timeout)
             if proof.get("passed") and repository_fingerprint(cwd) != before:
                 return {"passed": False, "failure": "REPOSITORY_CHANGED_DURING_VERIFICATION"}
             if proof.get("passed"):
                 proof.update(repository_head=before["head"], worktree_digest=before["worktree_digest"], repo_id=repo_id)
         elif parsed.build_command == "verify-iac-apply":
-            apply_argv, policy_argv = json.loads(parsed.apply_argv_json), json.loads(parsed.policy_argv_json)
+            apply_argv, policy_argv = cli_json(parsed.apply_argv_json), cli_json(parsed.policy_argv_json)
             authorization = run.get("authorizations", {}).get(parsed.authorization_id)
             if (not authorization or authorization.get("attempt_id") != parsed.attempt_id
                     or authorization.get("repo_id") != repo_id or authorization.get("cwd") != str(cwd.resolve())
@@ -207,7 +207,7 @@ def _dispatch(parsed: argparse.Namespace) -> dict:
             proof["authorization_id"] = authorization["id"]
         else:
             baseline = run.get("verification_proofs", {}).get(parsed.baseline_id) if parsed.baseline_id else None
-            proof = verify_eval_set(json.loads(parsed.eval_argv_json), cwd, parsed.phase, baseline,
+            proof = verify_eval_set(cli_json(parsed.eval_argv_json), cwd, parsed.phase, baseline,
                                     parsed.pass_rate_threshold, parsed.timeout)
         if proof.get("passed"):
             proof["cwd"]=str(cwd.resolve())
@@ -276,7 +276,7 @@ def _dispatch(parsed: argparse.Namespace) -> dict:
             {"kind": "test.change.applied", "payload": {"run_id": parsed.run_id,
                 "proposal_id": parsed.proposal_id, "after_hashes": applied["after_hashes"]}})
         return {**applied, "state_version": response["state"]["version"], "replayed": response["replayed"]}
-    command = json.loads(parsed.argv_json)
+    command = cli_json(parsed.argv_json)
     if not isinstance(command, list) or not command:
         raise ValueError("--argv-json must be a non-empty JSON array")
     return capture_evidence(Path(parsed.root), parsed.run_id, parsed.attempt_id, parsed.phase.upper(),

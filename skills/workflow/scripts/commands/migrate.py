@@ -1,5 +1,5 @@
 """Journal-backed migration plans, evidence, and delivery ordering."""
-import json
+from workflow_lib.cli_input import cli_json_file
 from pathlib import Path
 from workflow_lib.storage_access import read_command, read_current, operation_lookup, read_history, read_entity
 from .journal import add_journal_options, commit
@@ -21,7 +21,7 @@ def dispatch(parsed):
         return read_command(Path(parsed.root), parsed, family='migrate')['data'].get('migration', {})
     if not parsed.input:
         raise WorkflowError('INVALID_INPUT', '--input is required')
-    request = json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+    request = cli_json_file(parsed.input)
     if parsed.operation == 'validate':
         return validate_increments(request['increments'], request['parity'])
     if parsed.operation == 'review-spec':

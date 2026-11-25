@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from workflow_lib.cli_input import cli_json, cli_json_file
 from pathlib import Path
 from workflow_lib.storage_access import read_command, read_current, operation_lookup, read_history, read_entity
 
@@ -100,7 +101,7 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         from workflow_lib.review_authorizations import propose_authorization
         from .journal import commit
         if parsed.review_command in {'authorize-model', 'revoke-model'}:
-            record = json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+            record = cli_json_file(parsed.input)
             action = 'review-model-authorize' if parsed.review_command == 'authorize-model' else 'review-model-revoke'
             return commit(parsed, 'domain.enforcement.' + action, {'run_id': parsed.run_id, 'record': record})
         state = read_current(Path(parsed.root), run_id=parsed.run_id)
@@ -108,7 +109,7 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         if run is None:
             raise WorkflowError('RUN_NOT_FOUND', 'Select an actual workflow run.')
         if parsed.review_command == 'model-proposal':
-            return propose_authorization(run, json.loads(Path(parsed.input).read_text(encoding='utf-8')))
+            return propose_authorization(run, cli_json_file(parsed.input))
         return {'run_id': parsed.run_id, 'authorizations': run.get('review_model_authorizations', {}),
                 'revocations': run.get('review_model_revocations', {})}
     if parsed.review_command in {'summary','escaped-defect','reuse'}:
@@ -121,7 +122,7 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         location=Path(parsed.session if session else parsed.root).expanduser().resolve()
         adapter=Subject(location,request);_,subject=adapter.read()
         if parsed.review_command=='summary':return summarize_review(subject)
-        record=json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+        record=cli_json_file(parsed.input)
         if parsed.review_command=='reuse':
             if session:
                 from workflow_lib.review_sessions import lookup_operation as session_operation
@@ -136,21 +137,21 @@ def dispatch(parsed: argparse.Namespace) -> dict:
     if parsed.review_command in {'start','status','next','report','recover','repair-proposal','authorize-repair'}:
         from workflow_lib.standalone_reviews import start_standalone,standalone_status
         path=Path(parsed.session).expanduser().resolve()
-        if parsed.review_command=='start':return start_standalone(Path(parsed.repository),json.loads(Path(parsed.input).read_text(encoding='utf-8')),path)
+        if parsed.review_command=='start':return start_standalone(Path(parsed.repository),cli_json_file(parsed.input),path)
         if parsed.review_command in {'repair-proposal','authorize-repair'}:
             from workflow_lib.session_repair import prepare_repair,authorize_repair
-            request=json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+            request=cli_json_file(parsed.input)
             if parsed.review_command=='repair-proposal':return prepare_repair(path,request)
             return authorize_repair(path,request,parsed.operation_id)
         if parsed.review_command=='recover':
             from workflow_lib.enforcement_recovery import reconcile_session_model
-            request=json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+            request=cli_json_file(parsed.input)
             return reconcile_session_model(path,request['invocation_id'],request['worker_stop_confirmation'],parsed.operation_id)
         if parsed.review_command=='next':
             if parsed.execute:
                 if not parsed.operation_id or not parsed.input:raise WorkflowError('OPERATION_ID_REQUIRED','Execution needs an explicit operation ID and input request.')
                 from workflow_lib.review_sessions import read_session
-                request=json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+                request=cli_json_file(parsed.input)
                 if read_session(path)['subject'].get('review_orchestration'):
                     from workflow_lib.review_driver import advance_orchestration
                     if not isinstance(request,dict) or 'run_id' in request or request.get('session',True) is not True:
@@ -163,19 +164,19 @@ def dispatch(parsed: argparse.Namespace) -> dict:
     root = Path(parsed.root).expanduser().resolve()
     if parsed.review_command=='coverage':
         from workflow_lib.adversarial_reviews import review_coverage
-        scope=json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+        scope=cli_json_file(parsed.input)
         state=read_current(root,run_id=parsed.run_id)
         result=review_coverage(state['data']['runs'][parsed.run_id],scope['role'],scope.get('item_id'), control_root=root, live=True)
         effective=result.pop('effective',{})
         return {**result,'effective_reviews':{p:{k:r.get(k) for k in ('review_id','package_hash','verdict','actor_id','invocation_ref','model_invocation_id')} for p,r in effective.items()}}
     if parsed.review_command=='dispatch':
         from workflow_lib.review_dispatch import dispatch_workflow_review
-        request=json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+        request=cli_json_file(parsed.input)
         if request.get('run_id',parsed.run_id)!=parsed.run_id:raise WorkflowError('REVIEW_MODEL_BLOCKED','Review request run differs from CLI scope.')
         return dispatch_workflow_review(root,{**request,'run_id':parsed.run_id},parsed.operation_id)
     if parsed.review_command in {'adopt','assess-risk','contract','rationale','prerequisites'}:
         from .journal import commit
-        record=json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+        record=cli_json_file(parsed.input)
         if parsed.review_command=='prerequisites':
             from workflow_lib.implementation_contracts import review_prerequisites
             state=read_current(root,run_id=parsed.run_id)
@@ -217,9 +218,9 @@ def dispatch(parsed: argparse.Namespace) -> dict:
             {'kind': 'review.package.prepared', 'payload': {'run_id': parsed.run_id, 'package': package}})
         return {'package': package, 'state_version': response['state']['version'], 'replayed': response['replayed']}
     if parsed.review_command == "package":
-        package = prepare_review(run, parsed.role, json.loads(parsed.repositories_json),
-                                 json.loads(parsed.prior_findings_json), item_id=parsed.item,
-                                 input_paths=json.loads(parsed.input_paths_json) if parsed.input_paths_json else None)
+        package = prepare_review(run, parsed.role, cli_json(parsed.repositories_json),
+                                 cli_json(parsed.prior_findings_json), item_id=parsed.item,
+                                 input_paths=cli_json(parsed.input_paths_json) if parsed.input_paths_json else None)
         operation_id = (parsed.operation_id if getattr(parsed, "operation_id_explicit", False)
                         else f"review-package:{parsed.run_id}:{package['package_hash']}")
         previous = operation_lookup(root, operation_id, state)
@@ -236,7 +237,7 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         reviewer = {"role": run.get("review_packages", {}).get(parsed.package_hash, {}).get("role"),
                     "actor_id": parsed.actor_id, "invocation_ref": parsed.invocation_ref,
                     "tool_available": parsed.tool_available, "model_invocation_id": getattr(parsed,'model_invocation_id',None)}
-        report = json.loads(parsed.report_json)
+        report = cli_json(parsed.report_json)
         operation_id = (parsed.operation_id if getattr(parsed, "operation_id_explicit", False)
                         else "review-record:" + parsed.package_hash + ":" + parsed.actor_id + ":" +
                         hashlib.sha256(json.dumps(report, sort_keys=True,
@@ -295,4 +296,4 @@ def dispatch(parsed: argparse.Namespace) -> dict:
             {'kind': 'domain.pr.human-decision', 'payload': {'request': {
                 'run_id': parsed.run_id, 'decision': decision}}})
         return {**decision, 'state_version': response['state']['version'], 'replayed': response['replayed']}
-    return correction_impact(run, json.loads(parsed.changed_inputs_json))
+    return correction_impact(run, cli_json(parsed.changed_inputs_json))

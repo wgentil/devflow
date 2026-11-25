@@ -1,5 +1,5 @@
 """Configured gate execution with durable attempt and result records."""
-import json
+from workflow_lib.cli_input import cli_json_file
 from pathlib import Path
 from workflow_lib.storage_access import read_command, read_current, operation_lookup, read_history, read_entity
 from uuid import uuid4
@@ -27,7 +27,7 @@ def dispatch(parsed):
 
 
 def _dispatch(parsed):
-    request = json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+    request = cli_json_file(parsed.input)
     if parsed.operation == 'schedule':
         return repository_schedule(request['plan'], request['repositories'])
     if parsed.operation == 'configure':

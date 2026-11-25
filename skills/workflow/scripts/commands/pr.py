@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from workflow_lib.cli_input import CliInputError, cli_json_file
 from pathlib import Path
 from workflow_lib.storage_access import read_command, read_current, operation_lookup, read_history, read_entity
 
@@ -58,9 +59,11 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
 
 def _request(path: str) -> dict:
     try:
-        request = json.loads(Path(path).read_text(encoding='utf-8'))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise WorkflowError('PR_SETUP_REQUEST_INVALID', 'read a valid PR setup request JSON file') from exc
+        request = cli_json_file(path)
+    except CliInputError as exc:
+        if not isinstance(exc.__cause__, (OSError, json.JSONDecodeError)):
+            raise
+        raise WorkflowError('PR_SETUP_REQUEST_INVALID', 'read a valid PR setup request JSON file') from exc.__cause__
     if not isinstance(request, dict):
         raise WorkflowError('PR_REQUEST_INVALID', 'request file must contain an object')
     return request
@@ -186,9 +189,11 @@ def _refresh(parsed: argparse.Namespace, client: GithubClient) -> dict:
         raise WorkflowError('RUN_NOT_FOUND', 'PR refresh needs an active run')
     _verify_live_policy(client, state['data'], run.get('pending_pr', {}).get('setup_operation_id'))
     try:
-        manifest = json.loads(Path(parsed.manifest_file).read_text(encoding='utf-8'))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise WorkflowError('PR_MANIFEST_INVALID', 'read a verified delivery manifest JSON file') from exc
+        manifest = cli_json_file(parsed.manifest_file)
+    except CliInputError as exc:
+        if not isinstance(exc.__cause__, (OSError, json.JSONDecodeError)):
+            raise
+        raise WorkflowError('PR_MANIFEST_INVALID', 'read a verified delivery manifest JSON file') from exc.__cause__
     previous = state['operations'].get(parsed.operation_id)
     if previous:
         if previous.get('kind') != 'domain.pr.refresh':
@@ -266,9 +271,11 @@ def _review_delivery(parsed: argparse.Namespace, client: GithubClient) -> dict:
 def _open(parsed: argparse.Namespace, request: dict, client: GithubClient) -> dict:
     root = Path(parsed.root).expanduser().resolve()
     try:
-        manifest = json.loads(Path(parsed.manifest_file).read_text(encoding='utf-8'))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise WorkflowError('PR_MANIFEST_INVALID', 'read a verified delivery manifest JSON file') from exc
+        manifest = cli_json_file(parsed.manifest_file)
+    except CliInputError as exc:
+        if not isinstance(exc.__cause__, (OSError, json.JSONDecodeError)):
+            raise
+        raise WorkflowError('PR_MANIFEST_INVALID', 'read a verified delivery manifest JSON file') from exc.__cause__
     state = read_command(root, parsed, family='pr')
     run = state['data'].get('runs', {}).get(parsed.run_id)
     if not run:

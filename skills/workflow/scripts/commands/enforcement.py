@@ -1,5 +1,5 @@
 """Explicit enforcement adoption and read-only policy diagnostics."""
-import json
+from workflow_lib.cli_input import cli_json_file
 from pathlib import Path
 from .journal import add_journal_options, commit
 from workflow_lib.action_policy import subject_decision
@@ -43,7 +43,7 @@ def import_root_preflight(parsed):
     request_path = normalize_root(parsed.input)  # Resolved once (~ expanded); this exact path is checked and opened.
     parsed.input = str(request_path)
     require_input_outside(request_path, parsed.root, source)  # Both roots are known before the request file is opened.
-    request = json.loads(request_path.read_text(encoding='utf-8'))
+    request = cli_json_file(request_path)
     record = request.get('record') if isinstance(request, dict) else None
     if not isinstance(record, dict) or record.get('source_root') != source:
         raise WorkflowError('FINDING_IMPORT_BLOCKED', 'record.source_root must equal --source-root exactly.')
@@ -60,7 +60,7 @@ def dispatch(parsed):
             name=parsed.enforcement_command
             if name=='session-prepare':return prepare(path,parsed.operation_id)
             if name=='session-complete':return complete(path,parsed.operation_id)
-            request=json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+            request=cli_json_file(parsed.input)
             if name=='session-verify':return capture(path,request['phase'],parsed.operation_id,request.get('timeout_seconds',300))
             if name=='session-review':return record_review(path,request,parsed.operation_id)
             if name=='session-reconcile':
@@ -74,14 +74,14 @@ def dispatch(parsed):
             record={**request,'baseline':snapshot_protected(Path(subject['repositories'][request['repo_id']]['location']),request['inventory'])}
             return _commit(path,state,parsed.operation_id,'protect-inventory',record,client=request,kind='inventory')
         if parsed.enforcement_command == 'session-status': return read_session(path)
-        request = json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+        request = cli_json_file(parsed.input)
         if parsed.enforcement_command == 'session-init': return initialize_session(path, request)
         return transact_session(path, parsed.expected_version, parsed.operation_id, request)
 
     if parsed.enforcement_command == 'import-finding':  # The request checked by the preflight, never a second read.
         request = getattr(parsed, 'checked_import_request', None) or import_root_preflight(parsed)
     else:
-        request = json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+        request = cli_json_file(parsed.input)
     if parsed.enforcement_command=='reconcile-tool':
         from workflow_lib.enforcement_recovery import reconcile_tool
         return reconcile_tool(Path(parsed.root),request['run_id'],request['record']['execution_id'],request['record']['worker_stop_confirmation'],parsed.operation_id)

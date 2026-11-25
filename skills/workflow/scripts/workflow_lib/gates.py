@@ -16,6 +16,18 @@ def _canonical(value: dict) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
+def _validator_errors() -> tuple:
+    """Named failures a gate validator reports and treats as not current; any other exception propagates."""
+    from .store import WorkflowError
+    return (WorkflowError, KeyError, OSError, TypeError, ValueError)
+
+
+def _validator_failure(validator: str, exc: BaseException) -> None:
+    from .utf8_io import warn_utf8
+    detail = f"{exc.code}: {exc.message}" if hasattr(exc, 'code') and hasattr(exc, 'message') else str(exc)
+    warn_utf8(f"gate validator {validator}: {type(exc).__name__}: {detail}")
+
+
 def _git_text(repo: Path, *argv: str) -> str:
     result = subprocess.run(["git", *argv], cwd=repo, capture_output=True, text=True, check=False, encoding='utf-8')
     if result.returncode:
@@ -55,7 +67,8 @@ def _required_proof(run: dict, item: dict, live: bool = True) -> dict | None:
                 from .evidence import repository_fingerprint
                 repo = run.get("repositories", {}).get(evidence.get("repo_id"), {})
                 current = repository_fingerprint(Path(repo["location"])) if repo.get("location") else {}
-            except Exception:
+            except _validator_errors() as exc:
+                _validator_failure('required-proof repository fingerprint', exc)
                 current = {}
             if (current.get("head") and current.get("worktree_digest")
                     and current.get("head") == evidence.get("repository_head")
@@ -76,9 +89,8 @@ def hardening_ready(run: dict, live: bool = True) -> bool:
         try:
             if repository_fingerprint(Path(repo['location'])) != proof.get('repository_fingerprint'):
                 return False
-        except (KeyError, OSError, ValueError):
-            return False
-        except Exception:
+        except _validator_errors() as exc:
+            _validator_failure('hardening repository fingerprint', exc)
             return False
     return True
 
@@ -100,7 +112,8 @@ def _review_snapshot_current(run: dict, review: dict, live: bool, control_root=N
             from .host_completion import package_current
             if not package_current(run,package):return False
         return True
-    except Exception:
+    except _validator_errors() as exc:
+        _validator_failure('review snapshot', exc)
         return False
 
 
@@ -133,7 +146,9 @@ def _review_current(run: dict, review: dict, live: bool, control_root=None) -> b
             if not package:return False
             from .adversarial_reviews import validate_acceptance_review
             try:validate_acceptance_review(run,package,review)
-            except Exception:return False
+            except _validator_errors() as exc:
+                _validator_failure('acceptance review', exc)
+                return False
     try:
         if review.get('role') in {'item','branch'}:
             from .stored_records import require_package
@@ -143,7 +158,8 @@ def _review_current(run: dict, review: dict, live: bool, control_root=None) -> b
             if review.get('semantic_approvals')!=approvals:return False
             if any(run.get('verifier_proofs',{}).get(key,{}).get('semantic_status')!='reviewed' for key in approvals):return False
         return True
-    except Exception:
+    except _validator_errors() as exc:
+        _validator_failure('review oracle acceptance', exc)
         return False
 
 

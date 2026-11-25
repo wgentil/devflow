@@ -1,5 +1,6 @@
 """Explicit control maintenance; inspection is the default, never migration."""
 import json
+from workflow_lib.cli_input import cli_json_file
 from pathlib import Path
 from workflow_lib.store import WorkflowError
 
@@ -82,7 +83,7 @@ def dispatch(parsed):
                 'operation_id':parsed.operation_id,'actor_id':parsed.actor_id,'request_hash':audit['request_hash']}))
     from workflow_lib.storage_access import read_current,operation_lookup
     from workflow_lib.store import transact
-    policy=json.loads(Path(parsed.file).read_text(encoding='utf-8'))
+    policy=cli_json_file(parsed.file)
     event={'kind':'maintenance.policy.recorded','payload':{'maintenance_policy':policy,
         'maintenance_policy_authorization':{'actor_id':parsed.actor_id,'operation_id':parsed.operation_id}}}
     previous=operation_lookup(root,parsed.operation_id)

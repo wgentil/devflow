@@ -1,6 +1,6 @@
 """Opt-in workflow trace and reviewed case commands."""
 
-import json
+from workflow_lib.cli_input import cli_json_file
 from pathlib import Path
 from workflow_lib.storage_access import read_command, read_current, operation_lookup, read_history, read_entity
 
@@ -29,13 +29,13 @@ def dispatch(parsed):
     if not parsed.root:
         raise WorkflowError('CONTROL_ROOT_REQUIRED', 'improvement requires --root')
     if parsed.improve_command in {'feedback','case-approve'}:
-        request = json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+        request = cli_json_file(parsed.input)
         return commit(parsed,'domain.improve.'+parsed.improve_command,request)
     data = read_command(Path(parsed.root), parsed, family='improve')['data']
     if parsed.improve_command == 'inspect':
         return {'feedback': data.get('improvement_feedback', {}),
                 'approved_cases': data.get('improvement_cases', {})}
-    request = json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+    request = cli_json_file(parsed.input)
     if parsed.improve_command in {'feedback', 'case-approve'}:
         return commit(parsed, 'domain.improve.' + parsed.improve_command, request)
     if parsed.improve_command == 'run-cases':

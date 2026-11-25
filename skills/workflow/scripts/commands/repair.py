@@ -1,6 +1,6 @@
 """Explicit bounded repair commands."""
 
-import json
+from workflow_lib.cli_input import cli_json_file
 from pathlib import Path
 from workflow_lib.storage_access import read_command, read_current, operation_lookup, read_history, read_entity
 
@@ -39,7 +39,7 @@ def register_commands(parser):
 def dispatch(parsed):
     if parsed.repair_command in {'run', 'recover'}:
         from workflow_lib.review_driver import run_orchestration, recover_orchestration
-        request = json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+        request = cli_json_file(parsed.input)
         if not isinstance(request, dict):
             raise WorkflowError('REVIEW_DRIVER_BLOCKED', 'A scoped object request is required.')
         session = bool(parsed.session)
@@ -57,7 +57,7 @@ def dispatch(parsed):
         raise WorkflowError('CONTROL_ROOT_REQUIRED', 'repair requires --root')
     root = Path(parsed.root)
     if parsed.repair_command == 'configure':
-        policy = json.loads(Path(parsed.input).read_text(encoding='utf-8'))
+        policy = cli_json_file(parsed.input)
         return commit(parsed, 'domain.repair.configure', {'run_id': parsed.run_id, 'policy': policy})
     if parsed.repair_command == 'next':
         state=read_current(root,run_id=parsed.run_id)

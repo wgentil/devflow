@@ -609,7 +609,7 @@ The agent supplies an explicit bounded context for authorized reviewers and veri
 
 ## Host delegation input errors
 
-`host delegation-prepare` requires a JSON object. A non-object request returns the JSON error `NATIVE_INPUT_REQUIRED` with exit status 2. Source CI checks undefined Python names separately from runtime tests.
+`host delegation-prepare` requires a JSON object. A non-object request returns the JSON error `NATIVE_INPUT_REQUIRED` with exit status 2. Source CI checks undefined Python names separately from runtime tests. Unparseable CLI JSON input returns `INVALID_INPUT`; a command's own rejection of parsed input returns `REQUEST_REJECTED`. Gate validators report named failures on stderr instead of hiding them ([developer commands](../../docs/developer-cli.md)).
 
 ## Blocked-action diagnostics
 

@@ -1,6 +1,6 @@
 """Explicit host/session coordination commands."""
 from workflow_lib.context_budget import DEFAULT_HOST_CONTEXT_MAX_BYTES
-import json
+from workflow_lib.cli_input import cli_json_file
 from pathlib import Path
 from .journal import add_journal_options
 from workflow_lib.store import WorkflowError
@@ -79,7 +79,7 @@ def dispatch(parsed):
 def _dispatch(parsed):
     if parsed.host_command == 'delegation-prepare':
         from workflow_lib.interactive_routing import prepare_delegation
-        request = json.loads(Path(parsed.file).read_text(encoding='utf-8'))
+        request = cli_json_file(parsed.file)
         if not isinstance(request, dict):raise WorkflowError('NATIVE_INPUT_REQUIRED', 'Delegation request must be an object.')
         return prepare_delegation(Path(parsed.root), request)
     if parsed.host_command == 'hook-evaluate':
@@ -108,7 +108,7 @@ def _dispatch(parsed):
     if parsed.host_command in {'model-run','model-reconcile'}:
         if not parsed.root or not parsed.operation_id_explicit:raise WorkflowError('OPERATION_ID_REQUIRED','Native invocation needs control root and explicit operation ID.')
         from workflow_lib.native_runtime import invoke, reconcile
-        request=json.loads(Path(parsed.file).read_text(encoding='utf-8'))
+        request=cli_json_file(parsed.file)
         if not isinstance(request,dict):raise WorkflowError('NATIVE_INPUT_REQUIRED','Native request must be an object.')
         return (invoke if parsed.host_command=='model-run' else reconcile)(Path(parsed.root),request,parsed.operation_id)
     if parsed.host_command in {'model-discover','model-probe'}:
@@ -151,11 +151,11 @@ def _dispatch(parsed):
         state=read_host(Path(parsed.root),binding_id=getattr(parsed,'binding_id',None),host=getattr(parsed,'host',None),session_id=getattr(parsed,'session_id',None),operation_id=getattr(parsed,'operation_id',None),request=locals().get('request'))
         binding=validate_binding(state['data'],parsed.binding_id,parsed.revision)
         return _resolve_model(state['data'],binding,parsed.stage,parsed.root)
-    request = json.loads(Path(parsed.file).read_text(encoding='utf-8'))
+    request = cli_json_file(parsed.file)
     if not isinstance(request,dict):raise ValueError('host request must be an object')
     from workflow_lib.journal_domains import digest
     client={'kind':parsed.host_command,'request':request}
-    if getattr(parsed,'loaded_release',None):client['loaded_release']=json.loads(Path(parsed.loaded_release).read_text(encoding='utf-8'))
+    if getattr(parsed,'loaded_release',None):client['loaded_release']=cli_json_file(parsed.loaded_release)
     client_hash=digest(client)
     if getattr(parsed,'operation_id_explicit',False) and parsed.root:
         prior_state=read_host(Path(parsed.root),binding_id=getattr(parsed,'binding_id',None),host=getattr(parsed,'host',None),session_id=getattr(parsed,'session_id',None),operation_id=getattr(parsed,'operation_id',None),request=locals().get('request'))
@@ -193,7 +193,7 @@ def _dispatch(parsed):
         from workflow_lib.bootstrap import discover_project
         from workflow_lib.releases import release_descriptor, check_release
         installed = release_descriptor()
-        loaded = json.loads(Path(parsed.loaded_release).read_text(encoding='utf-8'))
+        loaded = cli_json_file(parsed.loaded_release)
         decision = check_release(loaded,installed,1)
         if decision['status'] != 'allow': raise WorkflowError('RELEASE_MISMATCH',decision['message'],decision)
         target = request if parsed.host_command in {'attach','legacy-adopt'} else request['destination']

@@ -15,6 +15,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from workflow_lib.utf8_io import write_utf8, warn_utf8
+from workflow_lib.cli_input import CliInputError, cli_json, cli_json_file  # noqa: E402
 from workflow_lib import STATE_SCHEMA_VERSION  # noqa: E402
 from workflow_lib.context import register_repo, resolve_context, resolve_repository_context, validate_context_layer  # noqa: E402
 from workflow_lib.context import resolve_context_cached, context_sources_hash  # noqa: E402
@@ -35,7 +36,7 @@ from commands import register_commands as register_command_groups  # noqa: E402
 
 
 def _json_file(path: str | None) -> dict:
-    return json.loads(Path(path).read_text(encoding="utf-8")) if path else {}
+    return cli_json_file(path) if path else {}
 
 
 def _commit(root: Path, version: int, operation_id: str, event: dict) -> dict:
@@ -571,7 +572,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise WorkflowError("PLAN_STALE", "the approved specification changed since plan validation")
             if state["data"].get("plan_validation", {}).get("spec_hash") != content_hash(specification):
                 raise WorkflowError("PLAN_STALE", "the plan no longer matches the current specification")
-            completed = json.loads(parsed.completed)
+            completed = cli_json(parsed.completed)
             if not isinstance(completed, list) or any(not isinstance(item, str) for item in completed):
                 raise WorkflowError("INVALID_COMPLETED_IDS", "completed must be a JSON array of work-item IDs")
             result = {"ready": ready_items(work_plan, set(completed))}
@@ -736,7 +737,7 @@ def main(argv: list[str] | None = None) -> int:
             run = data.get("runs", {}).get(parsed.run_id)
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
-            submission = json.loads(parsed.result)
+            submission = cli_json(parsed.result)
             item_id = (run.get("active_attempt") or {}).get("item_id")
             updated = record_result(run, parsed.attempt_id, submission)
             _commit(root, state["version"], _operation_id(parsed, f"run-result:{parsed.run_id}:{parsed.attempt_id}"),
@@ -756,7 +757,7 @@ def main(argv: list[str] | None = None) -> int:
             run = state["data"].get("runs", {}).get(parsed.run_id)
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
-            updated = amend_item(run, parsed.item_id, json.loads(parsed.replacement_json), json.loads(parsed.ruling_json))
+            updated = amend_item(run, parsed.item_id, cli_json(parsed.replacement_json), cli_json(parsed.ruling_json))
             receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
                 {"kind": "run.item.amended", "payload": {"run_id": parsed.run_id,
                  "plan": updated["plan"], "amendment": updated["amendments"][-1]}})
@@ -776,7 +777,7 @@ def main(argv: list[str] | None = None) -> int:
             run = state["data"].get("runs", {}).get(parsed.run_id)
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
-            acceptance = accept_requirements(run, json.loads(parsed.report_json), json.loads(parsed.repositories_json), control_root=Path(parsed.root))
+            acceptance = accept_requirements(run, cli_json(parsed.report_json), cli_json(parsed.repositories_json), control_root=Path(parsed.root))
             receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
                 {"kind": "acceptance.recorded", "payload": {"run_id": parsed.run_id, "acceptance": acceptance}})
             result = {**acceptance, "state_version": receipt["state_version"]}
@@ -785,7 +786,7 @@ def main(argv: list[str] | None = None) -> int:
             run = state["data"].get("runs", {}).get(parsed.run_id)
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
-            updated = park_finding(run, parsed.finding_id, json.loads(parsed.ruling_json))
+            updated = park_finding(run, parsed.finding_id, cli_json(parsed.ruling_json))
             ruling = next(value["ruling"] for value in updated["unresolved_findings"] if value["id"] == parsed.finding_id)
             receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
                 {"kind": "finding.parked", "payload": {"run_id": parsed.run_id, "finding_id": parsed.finding_id,
@@ -796,7 +797,7 @@ def main(argv: list[str] | None = None) -> int:
             run = state["data"].get("runs", {}).get(parsed.run_id)
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
-            authorization = json.loads(parsed.authorization_json)
+            authorization = cli_json(parsed.authorization_json)
             waive_finding(run, parsed.finding_id, authorization)
             receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
                 {"kind": "finding.waived", "payload": {"run_id": parsed.run_id,
@@ -819,7 +820,7 @@ def main(argv: list[str] | None = None) -> int:
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
             updated = resolve_finding(run, parsed.finding_id, parsed.actor_id, parsed.why,
-                                      json.loads(parsed.evidence_refs_json))
+                                      cli_json(parsed.evidence_refs_json))
             resolution = next(value["resolution"] for value in updated["unresolved_findings"]
                               if value["id"] == parsed.finding_id)
             receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
@@ -851,9 +852,18 @@ def main(argv: list[str] | None = None) -> int:
         emitted_bytes = write_utf8(serialized + "\n")
         _measure_cli(parsed, result, code, started, emitted_bytes, input_bytes)
         return 2
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
+    except (CliInputError, OSError, UnicodeDecodeError) as exc:
+        # CLI JSON input that could not be read, decoded or parsed (raised at the cli_input boundary).
         code = "error"
         result = {"error": "INVALID_INPUT", "message": str(exc)}
+        serialized = json.dumps(result, separators=(",", ":"), ensure_ascii=False)
+        emitted_bytes = write_utf8(serialized + "\n")
+        _measure_cli(parsed, result, code, started, emitted_bytes, input_bytes)
+        return 2
+    except ValueError as exc:
+        # Raised by command validation or runtime work (including a JSONDecodeError from stored data), not by CLI input.
+        code = "error"
+        result = {"error": "REQUEST_REJECTED", "exception": type(exc).__name__, "message": str(exc)}
         serialized = json.dumps(result, separators=(",", ":"), ensure_ascii=False)
         emitted_bytes = write_utf8(serialized + "\n")
         _measure_cli(parsed, result, code, started, emitted_bytes, input_bytes)
