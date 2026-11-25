@@ -259,17 +259,17 @@ def validate_acceptance_review(subject,package,review):
          and package.get('source_identity')==subject.get('source_identity'),'Acceptance inputs changed.')
     if review.get('verdict')=='pass':need(review_prerequisites(subject,{'role':'acceptance'})['status']=='allow','Acceptance prerequisites are missing or failed.')
     receipt = subject.get('model_receipts', {}).get(review.get('model_invocation_id'), {})
-    from .review_authorizations import controlled_acceptance
-    opted = controlled_acceptance(subject)
-    if opted or receipt.get('review_authorization_hash') or 'eligibility' in receipt:
-        from .review_authorizations import validate_acceptance_receipt, acceptance_report_hash, validate_acceptance_requirements
-        validate_acceptance_receipt(subject, receipt)
+    # Review policy v1 always binds acceptance to its recorded native invocation, authorization or not.
+    need(bool(receipt), 'A review-policy-v1 acceptance record requires its recorded native model invocation receipt.')
+    from .review_authorizations import validate_acceptance_receipt, acceptance_report_hash, validate_acceptance_requirements, controlled_acceptance
+    validate_acceptance_receipt(subject, receipt)
+    bound = receipt.get('scope', {})
+    need(bound.get('actor_id') == review.get('actor_id') and bound.get('package_hash') == package.get('package_hash')
+         and receipt.get('invocation_ref') == review.get('invocation_ref'),
+         'Acceptance must bind its actual recorded invocation, actor and package.')
+    if controlled_acceptance(subject) or receipt.get('review_authorization_hash') or 'eligibility' in receipt:
         validate_acceptance_requirements(subject, review)
-        scope = receipt.get('scope', {})
-        need(scope.get('actor_id') == review.get('actor_id')
-             and scope.get('package_hash') == package.get('package_hash')
-             and receipt.get('invocation_ref') == review.get('invocation_ref')
-             and receipt.get('review_input_validation') == {
+        need(receipt.get('review_input_validation') == {
                  'before': expected_review_input_validation(package), 'after': expected_review_input_validation(package)}
              and receipt.get('review_report_kind') == 'observed-acceptance-output/v1'
              and receipt.get('review_report_hash') == acceptance_report_hash(review),
