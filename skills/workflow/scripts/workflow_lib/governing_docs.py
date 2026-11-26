@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 from .bounded_io import read_capped
+from .git_ignore import ignored_paths
 from .store import WorkflowError
 
 CATEGORIES = {'platform', 'coding-standards', 'architecture', 'test-strategy', 'release-process', 'design-system', 'application-contracts'}
@@ -44,8 +45,11 @@ def _path(repo: Path, value: str) -> Path:
         _fail('symlink paths are not authoritative documents')
     if not target.resolve().is_relative_to(repo):
         _fail('document path escapes repository')
-    ignored = _git(repo, 'check-ignore', '--no-index', '--', value)
-    if ignored.returncode != 1:
+    try:
+        ignored = value in ignored_paths(repo, [value])
+    except WorkflowError:
+        ignored = True
+    if ignored:
         _fail('document path is ignored or repository is invalid')
     return target
 

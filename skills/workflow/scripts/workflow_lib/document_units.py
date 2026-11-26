@@ -9,6 +9,7 @@ import subprocess
 from urllib.parse import unquote, urlsplit
 
 from .bounded_io import read_capped
+from .git_ignore import ignored_paths
 from .git_paths import resolve_repo_path
 from .store import WorkflowError
 
@@ -34,12 +35,10 @@ def document_path(source: dict) -> Path:
             raise ValueError('symlink source path')
         # Package fixtures may be plain directories; registered Git sources obey ignore policy.
         if any((parent / '.git').exists() for parent in (root, *root.parents)):
-            result = subprocess.run(['git', '-C', str(root), 'check-ignore', '--no-index', '--', relative],
-                                    capture_output=True, timeout=5)
-            if result.returncode != 1:
+            if relative in ignored_paths(root, [relative]):
                 raise ValueError('ignored or unavailable source path')
         return target
-    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError, WorkflowError) as exc:
         raise WorkflowError('CONTEXT_SOURCE_INVALID', 'source must be visible within its registered repository') from exc
 
 

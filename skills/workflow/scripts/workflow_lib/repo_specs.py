@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 from .bounded_io import read_capped
+from .git_ignore import ignored_paths
 from .specs import content_hash, render_spec, render_legacy_spec, validate_spec
 from .store import WorkflowError
 
@@ -19,21 +20,30 @@ def _paths(repo: Path, relative_json: str) -> tuple[Path, Path]:
     if path.is_absolute() or '..' in path.parts or path.suffix != '.json':
         raise WorkflowError('SPEC_PATH_ESCAPE', 'specification must use a relative .json path within the repository')
     paths = (repo / path, repo / path.with_suffix('.md'))
+    checks = []
     for target in paths:
         resolved = target.resolve()
         if not resolved.is_relative_to(repo):
-            raise WorkflowError('SPEC_PATH_ESCAPE', 'specification path escapes the visible repository')
+            checks.append(None)
+            continue
         relative_paths = {target.relative_to(repo), resolved.relative_to(repo)}
         for relative_path in relative_paths:
             if any(part in {'.git', '.devflow'} for part in relative_path.parts):
-                raise WorkflowError('SPEC_PATH_ESCAPE', 'specification path escapes the visible repository')
-            relative = relative_path.as_posix()
-            checked = subprocess.run(['git', '-C', str(repo), 'check-ignore', '--no-index', '--', relative],
-                                     capture_output=True, text=True, encoding='utf-8')
-            if checked.returncode == 0:
-                raise WorkflowError('SPEC_PATH_IGNORED', f'specification path is ignored: {relative}')
-            if checked.returncode != 1:
-                raise WorkflowError('SPEC_REPO_INVALID', 'specification repository must be a Git working tree')
+                checks.append(None)
+            else:
+                checks.append(relative_path.as_posix())
+    relatives = list(dict.fromkeys(c for c in checks if c is not None))
+    try:
+        ignored = ignored_paths(repo, relatives)
+    except WorkflowError:
+        ignored = None
+    for relative in checks:
+        if relative is None:
+            raise WorkflowError('SPEC_PATH_ESCAPE', 'specification path escapes the visible repository')
+        if ignored is None:
+            raise WorkflowError('SPEC_REPO_INVALID', 'specification repository must be a Git working tree')
+        if relative in ignored:
+            raise WorkflowError('SPEC_PATH_IGNORED', f'specification path is ignored: {relative}')
     return paths
 
 
