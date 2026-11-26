@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 from .context import literal_repo_path
+from .store import WorkflowError
 import subprocess
 from pathlib import Path
 
@@ -342,7 +343,10 @@ def _citation_valid(citation: dict, snapshots: dict) -> bool:
     if (not isinstance(snapshot, dict) or not isinstance(name, str) or type(line) is not int or line < 1
             or name not in snapshot.get("changed_paths", [])):
         return False
-    repo = literal_repo_path(snapshot.get("location", ""))
+    try:
+        repo = literal_repo_path(snapshot.get("location", ""))
+    except WorkflowError:
+        return False
     path = (repo / name).resolve()
     if not path.is_relative_to(repo) or not path.is_file():
         return False

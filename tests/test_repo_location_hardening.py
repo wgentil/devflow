@@ -6,6 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/workflow/scripts"))
 from workflow_lib.context import register_repo
+from workflow_lib.hardening import verify_gate
+from workflow_lib.verifiers import verify_eval_set
 from workflow_lib.delivery import _repo_fingerprint
 from workflow_lib.store import WorkflowError
 
@@ -44,6 +46,16 @@ class RepoLocationHardeningTests(unittest.TestCase):
             with self.subTest(stored=stored), self.assertRaises(WorkflowError) as caught:
                 _repo_fingerprint("repo", {"location": stored, "base": "a", "head": "b"})
             self.assertEqual(caught.exception.code, "REPO_LOCATION_INVALID")
+
+    def test_verify_eval_set_stored_tilde_location_refused(self):
+        with self.assertRaises(WorkflowError) as caught:
+            verify_eval_set(["true"], Path("~"), "baseline", None, 0.5, 5)
+        self.assertEqual(caught.exception.code, "REPO_LOCATION_INVALID")
+
+    def test_verify_gate_stored_tilde_location_refused(self):
+        with self.assertRaises(WorkflowError) as caught:
+            verify_gate(Path("~"), "run", "gate", ["true"])
+        self.assertEqual(caught.exception.code, "REPO_LOCATION_INVALID")
 
 
 if __name__ == "__main__":

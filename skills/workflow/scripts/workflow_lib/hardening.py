@@ -4,10 +4,11 @@ from pathlib import Path
 import hashlib,subprocess
 import base64,time
 import shutil
+from .context import literal_repo_path
 from .gate_reports import parse_gate_report
 
 def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict|None=None,*,artifacts_root:Path|None=None,timeout_seconds:int|None=None)->dict:
- root=Path(root).expanduser().resolve()
+ root=literal_repo_path(root)
  if not command:return {'passed':False,'failure':'COMMAND_UNAVAILABLE'}
  if not Path(command[0]).is_absolute() and shutil.which(command[0]) is None:return {'passed':False,'failure':'COMMAND_UNAVAILABLE'}
  try:

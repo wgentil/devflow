@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import uuid
 
+from .context import literal_repo_path
 from .store import WorkflowError, transact
 from .storage_access import read_current
 
@@ -50,7 +51,7 @@ def _policy(argv: list[str], cwd: Path, timeout: int) -> dict:
 
 
 def verify_iac_plan(plan_command: list[str], policy_command: list[str], cwd: Path, timeout: int) -> dict:
-    directory = Path(cwd).expanduser().resolve()
+    directory = literal_repo_path(cwd)
     plan = _run(plan_command, directory, timeout)
     if not plan["passed"]:
         return {"passed": False, "kind": "iac-plan", "failure": plan.get("failure", "PLAN_FAILED"),
@@ -66,7 +67,7 @@ def verify_iac_plan(plan_command: list[str], policy_command: list[str], cwd: Pat
 
 def verify_iac_apply(apply_command: list[str], policy_command: list[str], cwd: Path,
                      authorization: dict | None, timeout: int) -> dict:
-    directory = Path(cwd).expanduser().resolve()
+    directory = literal_repo_path(cwd)
     expected = {"approved": True, "action": "infrastructure.apply", "cwd": str(directory),
                 "argv": [apply_command, policy_command]}
     if authorization != expected:
@@ -109,7 +110,7 @@ def verify_eval_set(command: list[str], cwd: Path, phase: str, baseline: dict | 
                     threshold: float, timeout: int) -> dict:
     if phase not in {"baseline", "post"} or isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0 <= threshold <= 1:
         return {"passed": False, "kind": "agent-evaluation", "failure": "INVALID_EVAL_REQUEST"}
-    cases, result = _cases(command, Path(cwd).expanduser().resolve(), timeout)
+    cases, result = _cases(command, literal_repo_path(cwd), timeout)
     if not result["passed"]:
         return {"passed": False, "kind": "agent-evaluation", "failure": result.get("failure", "EVAL_FAILED"),
                 "exit_code": result.get("exit_code")}

@@ -55,6 +55,8 @@ def org_slices_to_interview(org: dict) -> list[str]:
 
 def literal_repo_path(location) -> Path:
     """Return a stored repository location literally; never expand `~` or relative paths."""
+    if isinstance(location, Path):
+        location = str(location)
     if not isinstance(location, str) or not location or location.startswith("~") or not Path(location).is_absolute():
         raise WorkflowError("REPO_LOCATION_INVALID", f"repository location must be an absolute path: {location!r}")
     return Path(location).resolve()
