@@ -229,6 +229,7 @@ def ingest_report_findings(subject,review):
             if existing.get('status')=='resolved':
                 existing.setdefault('resolution_history',[]).append(deepcopy(existing.get('resolution')))
                 existing.pop('resolution',None);existing.update(status='open',reopened_by=review['review_id'])
+            existing.setdefault('provenance',{})['latest_package_hash']=review['package_hash']
             if deferred:existing.update(status='deferred',disposition_record={**deepcopy(raw['disposition']),'review_id':review['review_id'],'source_identity':subject['source_identity']})
             continue
         obligations=raw.get('obligations') or [raw['id']]

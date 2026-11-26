@@ -352,7 +352,7 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
 
 
 def record_pr_human_decision(run: dict, package_hash: str, actor_id: str,
-                             finding_id: str, choice: str, rationale: str, *, control_root=None) -> dict:
+                             finding_id: str, choice: str, rationale: str, *, control_root=None, provenance=None) -> dict:
     package = run.get('review_packages', {}).get(package_hash)
     from .stored_records import require_package
     package = require_package(package)
@@ -379,7 +379,10 @@ def record_pr_human_decision(run: dict, package_hash: str, actor_id: str,
     actors.update(row.get('actor_id') for row in run.get('reviews', {}).get('pr', []))
     if not isinstance(actor_id, str) or not actor_id.strip() or actor_id in actors:
         raise ValueError('human decision actor must be distinct from implementer and reviewer')
-    if not external_only and actor_id != finding.get('owner'):
+    if external_only:
+        from .finding_closure import validate_user_authority
+        validate_user_authority(run, {'actor_id': actor_id, 'provenance': provenance})
+    elif actor_id != finding.get('owner'):
         raise ValueError('human decision must be recorded by the named owner')
     if not isinstance(rationale, str) or not rationale.strip():
         raise ValueError('human decision requires rationale')
@@ -394,5 +397,7 @@ def record_pr_human_decision(run: dict, package_hash: str, actor_id: str,
             'finding_id': finding_id, 'actor_id': actor_id, 'choice': choice,
             'effect': option['effect'],
             'rationale': rationale.strip()}
+    if external_only:
+        body['provenance'] = provenance
     body['id'] = _hash(body)
     return body

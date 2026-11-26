@@ -89,6 +89,7 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
     human.add_argument('--finding-id', required=True)
     human.add_argument('--choice', required=True)
     human.add_argument('--rationale', required=True)
+    human.add_argument('--provenance-json')
     human.add_argument('--operation-id', required=True)
     impact = actions.add_parser("impact")
     impact.add_argument("--root", required=True)
@@ -291,7 +292,8 @@ def dispatch(parsed: argparse.Namespace) -> dict:
                                     _hash(state['data'].get('governing_input_receipt', {})))
         validate_pr_snapshot(package, snapshot)
         decision = record_pr_human_decision(run, parsed.package_hash, parsed.actor_id,
-                                            parsed.finding_id, parsed.choice, parsed.rationale, control_root=root)
+                                            parsed.finding_id, parsed.choice, parsed.rationale, control_root=root,
+                                            provenance=cli_json(parsed.provenance_json) if parsed.provenance_json else None)
         response = transact(root, state['version'], parsed.operation_id,
             {'kind': 'domain.pr.human-decision', 'payload': {'request': {
                 'run_id': parsed.run_id, 'decision': decision}}})

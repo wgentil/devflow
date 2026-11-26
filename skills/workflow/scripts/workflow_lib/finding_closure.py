@@ -17,10 +17,8 @@ def validate_waiver(subject: dict, finding: dict) -> None:
     require_action(subject_decision(subject, 'finding', {'item_id': finding['item_id']} if finding.get('item_id') else {}))
 
 
-def validate_waiver_authority(subject: dict, finding: dict, authorization: dict) -> None:
-    """Independence, user provenance and (review policy v1) severity checks shared by the
-    waive-finding command and the finding.waived reducer."""
-    from .review_policy import review_version
+def validate_user_authority(subject: dict, authorization: dict) -> None:
+    """Independence and user provenance shared by waivers and external-finding decisions."""
     actors = subject.get('actors')
     excluded = (set(subject.get('implementer_actors', [])) | set(subject.get('reviewer_actors', []))
                 | set(actors.values() if isinstance(actors, dict) else []))
@@ -32,6 +30,13 @@ def validate_waiver_authority(subject: dict, finding: dict, authorization: dict)
             or not isinstance(provenance.get('ref'), str) or not provenance['ref'].strip()):
         raise WorkflowError('WAIVER_PROVENANCE_REQUIRED',
                             "A waiver needs provenance {kind: 'user-message', ref} naming the user's message.")
+
+
+def validate_waiver_authority(subject: dict, finding: dict, authorization: dict) -> None:
+    """Independence, user provenance and (review policy v1) severity checks shared by the
+    waive-finding command and the finding.waived reducer."""
+    from .review_policy import review_version
+    validate_user_authority(subject, authorization)
     if review_version(subject) == 1 and finding.get('severity') in {'critical', 'important'}:
         raise WorkflowError('WAIVER_SEVERITY_FORBIDDEN',
                             'Under review policy v1 a critical or important finding cannot be waived; '

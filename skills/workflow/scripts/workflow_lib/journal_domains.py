@@ -213,7 +213,7 @@ def _reduce(data, kind, req, version, *, metrics_source_hash=None):
         from .pr_reviews import record_pr_human_decision
         expected = record_pr_human_decision(run, decision.get('package_hash'),
             decision.get('actor_id'), decision.get('finding_id'),
-            decision.get('choice'), decision.get('rationale'))
+            decision.get('choice'), decision.get('rationale'), provenance=decision.get('provenance'))
         require(expected == decision, 'PR human decision does not match the current finding')
         run.setdefault('pr_human_decisions', []).append(deepcopy(decision))
         if decision['effect'] == 'reject':
