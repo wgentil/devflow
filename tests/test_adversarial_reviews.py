@@ -313,6 +313,18 @@ class AdversarialReviewTests(unittest.TestCase):
             record_pr_review(copy.deepcopy(base),package['package_hash'],{'role':'pr','actor_id':code['actor_id'],
                 'invocation_ref':code['invocation_ref'],'model_invocation_id':code['model_invocation_id'],'tool_available':True},code)
 
+    def test_enveloped_sealed_pr_report_refuses_reviewer_human_decision_by_name(self):
+        from workflow_lib.pr_reviews import record_pr_review
+        subject,package,reports=self.fixture('pr',envelope=True)
+        code=next(r for r in reports if r['perspective']=='code')
+        code.update(verdict='changes-requested',findings=[{'id':'f1','severity':'minor','path':'test.py','line':1,
+            'reason':'r','acceptance_condition':'c','evidence_refs':['e'],'failure_scenario':'s','impact':'i',
+            'requested_correction':'fix','human_decision':{'effect':'accept'}}])
+        subject['model_receipts'][code['model_invocation_id']]['review_report_hash']=self.api().semantic_report_hash(code)
+        with self.assertRaisesRegex(WorkflowError,'human_decision'):
+            record_pr_review(subject,package['package_hash'],{'role':'pr','actor_id':code['actor_id'],
+                'invocation_ref':code['invocation_ref'],'model_invocation_id':code['model_invocation_id'],'tool_available':True},code)
+
     def test_pr_report_contract_retains_the_exact_pr_verdict_vocabulary(self):
         contract=self.api().report_contract('pr')
         self.assertEqual(set(contract['verdicts']),{'pass','changes-requested','human-decision-required','blocked'})

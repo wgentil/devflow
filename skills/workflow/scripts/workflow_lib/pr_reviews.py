@@ -259,6 +259,7 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
     if not isinstance(findings, list):
         raise ValueError('PR findings must be an array')
     enveloped = bool(package.get('untrusted_envelope'))
+    reviewer_decided = enveloped and any(isinstance(row, dict) and 'human_decision' in row for row in findings)
     if enveloped:
         # Reviewers cannot self-decide or assert provenance for hosted-text findings.
         findings = [{k: v for k, v in row.items() if k != 'human_decision'} if isinstance(row, dict) else row
@@ -354,6 +355,11 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
     body['review_id'] = _hash(body)
     if review_version(run) is not None:
         from .adversarial_reviews import validate_adversarial_review
+        receipt = run.get('model_receipts', {}).get(body.get('model_invocation_id'), {})
+        if reviewer_decided and receipt.get('review_report_hash'):
+            from .store import WorkflowError
+            raise WorkflowError('ADVERSARIAL_REVIEW_BLOCKED', 'Reviewer reports for enveloped PR packages may not '
+                                'include human_decision; the user records decisions with review pr-human-decision.')
         validate_adversarial_review(run,package,body)
         from .oracle_acceptance import validate_oracle_acceptance
         body['semantic_approvals']=validate_oracle_acceptance(run,package,body)

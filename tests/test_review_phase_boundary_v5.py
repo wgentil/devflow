@@ -120,10 +120,11 @@ class NarrowBoundaryTests(unittest.TestCase):
                             options=[{'choice':'change','effect':'request-changes','consequence':'Correct'},{'choice':'accept','effect':'accept','consequence':'Retain'}])
                         saved=self.record_pr(c,p,r,a)
                         if action=='human':
-                            run=store.read_state(c.root)['data']['runs']['run'];decision=pr_reviews.record_pr_human_decision(run,p['package_hash'],'human','finding','change','Owned choice.')
+                            run=store.read_state(c.root)['data']['runs']['run'];decision=pr_reviews.record_pr_human_decision(run,p['package_hash'],'human','finding','change','Owned choice.',provenance={'kind':'user-message','ref':'fixture:user-decision'})
                             event={'kind':'domain.pr.human-decision','payload':{'request':{'run_id':'run','decision':decision}}}
                             args=argparse.Namespace(root=str(c.root),run_id='run',review_command='pr-human-decision',package_hash=p['package_hash'],actor_id='human',
-                                finding_id='finding',choice='change',rationale='Owned choice.',operation_id='owned-human')
+                                finding_id='finding',choice='change',rationale='Owned choice.',operation_id='owned-human',
+                                provenance_json='{"kind":"user-message","ref":"fixture:user-decision"}')
                         else:
                             with mock.patch.object(pr,'GithubClient',return_value=c):pr.dispatch(argparse.Namespace(root=str(c.root),run_id='run',pr_command='publish',review_id=saved['review_id'],operation_id='owned-publish'))
                             event={'kind':'domain.pr.rework','payload':{'request':{'run_id':'run','review_id':saved['review_id'],'direction':None}}}
