@@ -50,23 +50,24 @@ class RelativePathBindingTests(unittest.TestCase):
         base = Path(self.temp.name).resolve()
         self.controller, self.project = base / 'controller', base / 'project'
         self.controller_copy = stub(self.controller / 'bin/claude', '1.0', 'CONTROLLER')
-        self.project_copy = stub(self.project / 'bin/claude', '9.9', 'PROJECT')
+        self.project_copy = stub(self.project / 'bin/claude', '5.5', 'PROJECT')
+        self.trusted_copy = stub(base / 'trusted/bin/claude', '9.9', 'TRUSTED')
         cwd = os.getcwd(); os.chdir(self.controller); self.addCleanup(os.chdir, cwd)
         native_models._BACKEND_CACHE.clear(); self.addCleanup(native_models._BACKEND_CACHE.clear)
 
-    def test_identity_version_and_launch_are_the_project_resolved_file(self):
-        # The relative `bin` entry is skipped (ruling R39), so neither the controller's copy nor a
-        # project copy reachable through it is used; the absolute entry supplies identity and launch.
-        with patch.dict(os.environ, {'PATH': os.pathsep.join(['bin', str(self.project_copy.parent), '/usr/bin:/bin'])}):
+    def test_relative_entry_is_skipped_and_the_absolute_one_supplies_identity_version_and_launch(self):
+        # The relative `bin` entry is skipped (ruling R39), so neither the controller's copy nor the
+        # project's copy is used; the absolute entry, outside the project (R40), supplies identity and launch.
+        with patch.dict(os.environ, {'PATH': os.pathsep.join(['bin', str(self.trusted_copy.parent), '/usr/bin:/bin'])}):
             backend = native_models.ClaudeBackend(str(self.project))
             identity = backend.executable_identity()
-            self.assertEqual(identity['path'], str(self.project_copy))
-            self.assertEqual(identity['sha256'], sha(self.project_copy))
+            self.assertEqual(identity['path'], str(self.trusted_copy))
+            self.assertEqual(identity['sha256'], sha(self.trusted_copy))
             self.assertEqual(identity['version'], '9.9')
             with patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spy:
                 output = backend.invoke(RESOLVED, 'Return a bounded review.', 'actor', 'read-only', 30)
         self.assertEqual(output['status'], 'completed')
-        argvs = launched(spy, self.project_copy)
+        argvs = launched(spy, self.trusted_copy)
         self.assertEqual([argv[0] for argv in argvs], [identity['path']])
         self.assertIn('-p', argvs[0])
 
@@ -175,8 +176,7 @@ class NpmShimIdentityTests(unittest.TestCase):
 
     def describe(self, shim):
         self.assertTrue(hasattr(native_models, 'launch_identity'), 'launch identity must cover the npm launch chain')
-        with patch('workflow_lib.native_executables.shutil.which', return_value=str(self.node)):
-            return native_models.launch_identity('claude', shim, platform_name='nt')
+        return native_models.launch_identity('claude', shim, platform_name='nt', path_value=str(self.prefix))
 
     def test_standard_cmd_and_ps1_shims_name_their_package_entry(self):
         parse = self.parser()
@@ -328,11 +328,9 @@ class WindowsNodeSearchTests(unittest.TestCase):
         launch_bin = self.prefix / 'launch-bin'; launch_bin.mkdir()
         node = launch_bin / 'node.exe'; node.write_bytes(b'launch path node')
         shim = self.shim('claude.cmd', CMD_SHIM)
-        with patch('workflow_lib.native_executables.shutil.which', return_value=str(self.node)):
-            launch = native_models.launch_identity('claude', shim, platform_name='nt', path_value=str(launch_bin))
+        launch = native_models.launch_identity('claude', shim, platform_name='nt', path_value=str(launch_bin))
         self.assertEqual(launch['argv'], [str(node), str(self.entry)])
-        with patch('workflow_lib.native_executables.shutil.which', return_value=str(self.node)), \
-                self.assertRaises(native_models.NativeError):
+        with self.assertRaises(native_models.NativeError):
             native_models.launch_identity('claude', shim, platform_name='nt', path_value='.' + os.pathsep + '')
 
     def test_escaping_shim_target_is_refused_and_missing_target_says_why(self):
@@ -387,3 +385,109 @@ class ProbeStabilityTests(unittest.TestCase):
             self.assertIsInstance(outcome, WorkflowError)
             self.assertEqual(outcome.code, 'WORKER_BACKEND_CHANGED')
             self.assertEqual(launched(spy, codex), [])
+
+
+# Round 2 (ruling R40): a host inside the project, the control root or a registered repository is the
+# project's own file, even when an absolute PATH entry reaches it.
+
+def outcome(call):
+    try:
+        return call()
+    except Exception as exc:
+        return exc
+
+
+@unittest.skipIf(os.name == 'nt', 'POSIX stub executable')
+class ProjectSuppliedHostTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name).resolve(); self.project = self.base / 'project'; self.project.mkdir()
+        native_models._BACKEND_CACHE.clear(); self.addCleanup(native_models._BACKEND_CACHE.clear)
+
+    def refused(self, path_value, copy):
+        with patch.dict(os.environ, {'PATH': path_value}), \
+                patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spy:
+            caught = outcome(lambda: native_models.ClaudeBackend(str(self.project)).executable_identity())
+        self.assertEqual(launched(spy, copy), [], 'a project-supplied host must not run')
+        self.assertIsInstance(caught, native_models.NativeError)
+        self.assertEqual(caught.code, 'NATIVE_UNAVAILABLE')
+        self.assertIn('outside the project', str(caught))
+
+    def test_absolute_entries_into_the_project_are_refused(self):
+        for relative in ('bin', 'node_modules/.bin'):
+            with self.subTest(entry=relative):
+                copy = stub(self.project / relative / 'claude', '9.9', 'PROJECT')
+                self.refused(str(copy.parent) + os.pathsep + '/usr/bin:/bin', copy)
+        # Worker tooling (a project venv, say) keeps such absolute entries on the worker PATH.
+        value = str(self.project / 'bin') + os.pathsep + '/usr/bin'
+        with patch.dict(os.environ, {'PATH': value}):
+            self.assertEqual(native_models.worker_environment()['PATH'], value)
+
+    def test_link_outside_the_project_into_it_is_refused(self):
+        copy = stub(self.project / 'tools/claude', '9.9', 'PROJECT')
+        outside = self.base / 'outside-bin'; outside.mkdir(); (outside / 'claude').symlink_to(copy)
+        self.refused(str(outside) + os.pathsep + '/usr/bin:/bin', copy)
+
+    def test_host_in_the_control_root_or_a_registered_repository_is_refused(self):
+        from workflow_lib.native_runtime import invoke
+        for place in ('control', 'repository'):
+            with self.subTest(place=place), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp).resolve(); other = self.base / ('other-' + place); other.mkdir()
+                codex = stub((root if place == 'control' else other) / 'tools/codex', '1.0.0', 'codex-cli', reads_stdin=False)
+                state = host_state(str(self.project)); apply_host_event(state, 'attach', attachment(str(self.project)))
+                apply_host_event(state, 'model-override', {'binding_id': 'b1', 'revision': 1, 'pin': 'candidate', 'allow_unvalidated': True})
+                state['repositories']['other'] = {'location': str(other)}
+                request = {'binding_id': 'b1', 'revision': 1, 'invocation_id': 'work', 'stage': 'implementation', 'prompt': 'Do bounded work.'}
+                native_models._BACKEND_CACHE.clear()
+                with patch.dict(os.environ, {'PATH': str(codex.parent) + os.pathsep + '/usr/bin:/bin'}), \
+                        patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spy:
+                    transact(root, 0, 'seed', {'kind': 'fixture', 'payload': state})
+                    result = outcome(lambda: invoke(root, request, 'first'))
+                self.assertEqual(launched(spy, codex), [], 'a host inside the %s must not run' % place)
+                self.assertEqual(result.get('reason_code') if isinstance(result, dict) else getattr(result, 'code', None), 'NATIVE_UNAVAILABLE')
+
+    def test_windows_node_inside_the_project_is_refused(self):
+        prefix = self.base / 'npm'; package = prefix / 'node_modules/@anthropic-ai/claude-code'; package.mkdir(parents=True)
+        (package / 'cli.js').write_text('x', encoding='utf-8')
+        (package / 'package.json').write_text(json.dumps({'name': '@anthropic-ai/claude-code', 'bin': {'claude': 'cli.js'}}), encoding='utf-8')
+        (prefix / 'claude.cmd').write_text(CMD_SHIM, encoding='utf-8')
+        (self.project / 'node.exe').write_bytes(b'project node')
+        environment = {'PATH': os.pathsep.join([str(prefix), str(self.project)]), 'PATHEXT': '.EXE;.CMD'}
+        caught = outcome(lambda: native_models.resolve_backend('claude', str(self.project), environment, platform_name='nt'))
+        self.assertIsInstance(caught, native_models.NativeError)
+        self.assertIn('outside the project', str(caught))
+
+
+class PinnedArgvGuardTests(unittest.TestCase):
+    def test_version_probe_and_app_server_need_an_absolute_argv0(self):
+        with patch.object(native_models, 'run_bounded') as runner:
+            self.assertIsInstance(outcome(lambda: native_models._cli_version(['claude'], '.')), (TypeError, ValueError))
+        runner.assert_not_called()
+        with patch.object(native_models.subprocess, 'Popen', side_effect=OSError('spawn')) as popen, \
+                patch.object(native_models, 'JsonLineProcess', side_effect=OSError('spawn')) as windows:
+            self.assertIsInstance(outcome(lambda: native_models.RPC('/nonexistent', ['codex', 'app-server'])), (TypeError, ValueError))
+        self.assertEqual((popen.call_count, windows.call_count), (0, 0))
+
+    def test_no_implicit_which_lookup_remains(self):
+        import inspect
+        for function, name in ((native_executables.resolve_native_argv, 'path'), (native_models.launch_identity, 'path_value')):
+            parameter = inspect.signature(function).parameters.get(name)
+            self.assertIsNotNone(parameter, function.__name__)
+            self.assertIs(parameter.default, inspect.Parameter.empty, '%s must require %s' % (function.__name__, name))
+        with tempfile.TemporaryDirectory() as temp:
+            here = Path(temp).resolve(); (here / 'claude.exe').write_bytes(b'x')
+            cwd = os.getcwd(); os.chdir(here); self.addCleanup(os.chdir, cwd)
+            self.assertIsInstance(outcome(lambda: native_executables.resolve_native_argv(['claude'], platform_name='nt', path='')), OSError)
+            found = outcome(lambda: native_executables.resolve_native_argv(['claude', '-v'], platform_name='nt', path=str(here)))
+            self.assertEqual([found[0].lower(), *found[1:]], [str(here / 'claude.exe').lower(), '-v'])
+
+
+class WindowsPathEntryTests(unittest.TestCase):
+    def test_quotes_stripped_and_only_drive_or_unc_entries_are_absolute(self):
+        import inspect, ntpath
+        from workflow_lib import subprocess_env
+        self.assertIn('path_module', inspect.signature(subprocess_env.absolute_path).parameters)
+        value = ';'.join(['"C:\\Program Files\\nodejs"', '\\tools', 'C:relative', '\\\\server\\share\\bin',
+                          '.', '', 'bin', 'D:\\', '//host/share/x'])
+        self.assertEqual(subprocess_env.absolute_path(value, path_module=ntpath),
+                         ';'.join(['C:\\Program Files\\nodejs', '\\\\server\\share\\bin', 'D:\\', '//host/share/x']))

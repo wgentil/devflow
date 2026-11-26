@@ -414,7 +414,7 @@ class InternalSubprocessEnvTests(unittest.TestCase):
             raise OSError("no codex")
         with mock.patch.object(native_models.subprocess, "Popen", fake), \
                 self.assertRaises(native_models.NativeError):
-            native_models.RPC("/nonexistent", ["codex", "app-server"])
+            native_models.RPC("/nonexistent", ["/nonexistent/codex", "app-server"])
         self.assertEqual(len(calls), 1)
         self.assertIn("env", calls[0])
         return calls[0]["env"]

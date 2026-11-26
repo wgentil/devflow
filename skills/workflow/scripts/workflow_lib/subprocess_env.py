@@ -76,9 +76,25 @@ def resolve_command(command: list[str], root: Path, env: dict[str, str]) -> list
     return [found, *command[1:]] if found else None
 
 
-def absolute_path(value: str | None) -> str:
-    """PATH with only its absolute entries: no relative or empty entry, so nothing resolves from a working directory."""
-    return os.pathsep.join(entry for entry in (value or '').split(os.pathsep) if entry and os.path.isabs(entry))
+def absolute_path(value: str | None, *, path_module=None) -> str:
+    """PATH with only its absolute entries: no relative or empty entry, so nothing resolves from a working directory.
+
+    Windows (`ntpath`) entries lose surrounding quotes, and only drive-letter (`C:\\...`) or UNC entries count:
+    a root-relative `\\tools` or drive-relative `C:tools` depends on the current drive or directory.
+    """
+    module = os.path if path_module is None else path_module
+    windows = module.__name__ == 'ntpath'
+    kept = []
+    for entry in (value or '').split(module.pathsep):
+        if windows:
+            entry = entry.strip('"')
+            drive, rest = module.splitdrive(entry)
+            if not drive or not (drive.startswith(('\\\\', '//')) or rest[:1] in ('\\', '/')):
+                continue
+        elif not entry or not module.isabs(entry):
+            continue
+        kept.append(entry)
+    return module.pathsep.join(kept)
 
 
 _DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD'

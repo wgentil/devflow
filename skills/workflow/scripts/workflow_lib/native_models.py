@@ -29,6 +29,8 @@ def _cli_version(argv, project):
     """The version the pinned argv a backend resolved reports; a bare name is not accepted."""
     if isinstance(argv, str) or not argv:
         raise TypeError('_cli_version needs the pinned host argv')
+    if not os.path.isabs(argv[0]):
+        raise ValueError('_cli_version needs an absolute, resolved argv[0]')
     argv = list(argv)
     try:
         result = run_bounded([*argv, '--version'], project, 5, env=worker_environment())
@@ -55,7 +57,7 @@ def _sha256(path):
     return _BACKEND_CACHE[key]
 
 
-def launch_identity(host,located,*,platform_name=None,path_value=None):
+def launch_identity(host,located,*,platform_name=None,path_value):
     """The argv that runs `located` and the identity of each file it executes. Starts no process.
 
     POSIX runs the resolved file itself. On Windows `path`/`sha256` stay the resolved file (an npm
@@ -82,12 +84,13 @@ def launch_identity(host,located,*,platform_name=None,path_value=None):
     return {'argv':argv,'identity':identity}
 
 
-def resolve_backend(host,project,environment=None,*,platform_name=None):
+def resolve_backend(host,project,environment=None,*,platform_name=None,protected_roots=()):
     """Resolve the host once, on the PATH its launch uses: absolute entries only (ruling R39).
 
     The backend is the trusted host judging the project, so neither a relative or empty PATH entry nor any
     working directory (not the project's, not this process's) can supply it. The launch environments drop
     those entries too, so the host and anything it finds on PATH (such as `env node`) come from the same place.
+    A host inside the project or `protected_roots` is refused even through an absolute entry (ruling R40).
     """
     source=os.environ if environment is None else environment
     env=(codex_environment if host=='codex' else worker_environment)(source)
@@ -96,7 +99,27 @@ def resolve_backend(host,project,environment=None,*,platform_name=None):
     if not found:
         raise NativeError('unavailable','Native host executable '+host+' is not on an absolute PATH entry; relative and '
                           'empty PATH entries are not searched for hosts, so add its directory as an absolute PATH entry.')
-    return launch_identity(host,found,platform_name=platform_name,path_value=search)
+    launch=launch_identity(host,found,platform_name=platform_name,path_value=search)
+    refuse_project_supplied(host,launch,[project,*protected_roots])
+    return launch
+
+
+def _launched_files(identity):
+    yield identity['path']
+    for item in identity.get('launch') or ():yield item['path']
+    target=(identity.get('shim') or {}).get('target')
+    if target:yield target['path']
+
+
+def refuse_project_supplied(host,launch,roots):
+    """Refuse a host whose real path, or any file it launches, is inside a project, control root or registered
+    repository (ruling R40): that tree is what the host judges, so it cannot supply the host."""
+    real_roots=[os.path.normcase(os.path.realpath(root)) for root in roots if root]
+    for path in _launched_files(launch['identity']):
+        real=os.path.normcase(os.path.realpath(path))
+        if any(real==root or real.startswith(root.rstrip(os.sep)+os.sep) for root in real_roots):
+            raise NativeError('unavailable','Native host executable '+host+' resolves to '+real+', inside the project, its '
+                              'control root or a registered repository; the backend must be installed outside the project.')
 
 
 def _host_version(launch,project):
@@ -115,8 +138,13 @@ class _PinnedHost:
     """Resolves its host once; every process the backend starts runs that argv."""
     host=None
     _launch=None
+    # The control root and registered repositories, set by the runtime before the host is resolved.
+    protected_roots=()
     def launch(self):
-        if self._launch is None:self._launch=resolve_backend(self.host,self.project)
+        if self._launch is None:
+            launch=resolve_backend(self.host,self.project)
+            refuse_project_supplied(self.host,launch,self.protected_roots)
+            self._launch=launch
         return self._launch
     def executable_identity(self,check=None):
         """Path and hashes go to `check` before any host process runs; then the pinned argv reports its version."""
@@ -187,7 +215,7 @@ def _stop(process):
 def run_bounded(argv, cwd, timeout=30, *, raw=False, env=None, input=None):
     """Bound bytes during capture, not after an unbounded communicate()."""
     if os.name == 'nt':
-        try: return bounded_capture(resolve_native_argv(argv), cwd, timeout, MAX_OUTPUT, raw=raw, env=env, input=input)
+        try: return bounded_capture(resolve_native_argv(argv, path=absolute_path((os.environ if env is None else env).get('PATH'))), cwd, timeout, MAX_OUTPUT, raw=raw, env=env, input=input)
         except TimeoutError as exc: raise NativeError('network', str(exc)) from exc
         except ValueError as exc: raise NativeError('context', str(exc)) from exc
         except (OSError, RuntimeError) as exc: raise NativeError('unavailable', str(exc)) from exc
@@ -227,6 +255,8 @@ class RPC:
     """JSON Lines Codex app-server transport; reject unsupported server requests."""
     def __init__(self,cwd,argv):
         """`argv` is the pinned app-server argv; there is no bare-name default."""
+        if isinstance(argv,str) or not argv or not os.path.isabs(argv[0]):
+            raise ValueError('Codex app-server needs the pinned absolute argv')
         self.transport = None
         if os.name == 'nt':
             try: self.transport = JsonLineProcess(list(argv), cwd, MAX_OUTPUT, env=codex_environment())

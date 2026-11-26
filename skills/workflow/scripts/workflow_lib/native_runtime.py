@@ -112,11 +112,24 @@ def require_stable_backend(run,host,identity):
             raise WorkflowError('WORKER_BACKEND_CHANGED','Native host executable changed within this run; start a new run to use it.')
 
 
-def pin_backend(backend,run,host):
+def protected_roots(root,data,run):
+    """The control root and every registered repository location: trees a host may not be installed in."""
+    locations=[str(root)] if root is not None else []
+    for repositories in (data.get('repositories'),run.get('repositories') if isinstance(run,dict) else None):
+        if isinstance(repositories,dict):
+            locations+=[repo['location'] for repo in repositories.values() if isinstance(repo,dict) and isinstance(repo.get('location'),str)]
+    return tuple(locations)
+
+
+def pin_backend(backend,run,host,roots=()):
     """Resolve the backend's executable and check it against the run before any host process starts.
 
-    Path and hashes are checked before the version probe runs the host; the full identity is checked after.
+    A host inside the project or `roots` is refused. Path and hashes are checked before the version probe
+    runs the host; the full identity is checked after.
     """
+    if roots:
+        try:backend.protected_roots=tuple(roots)
+        except AttributeError:pass
     pinned=getattr(backend,'executable_identity',None)
     pinned=pinned(check=lambda found:require_stable_backend(run,host,found)) if callable(pinned) else None
     if isinstance(pinned,dict):require_stable_backend(run,host,pinned)
@@ -222,7 +235,7 @@ def _probe(root,binding,stage,refresh,data,before_invoke=None):
     backend=(CodexBackend if binding['host']=='codex' else ClaudeBackend)(binding['project_dir'])
     try:
         run=data.get('runs',{}).get(binding.get('run_id'))
-        if isinstance(run,dict):pin_backend(backend,run,binding['host'])
+        if isinstance(run,dict):pin_backend(backend,run,binding['host'],protected_roots(root,data,run))
         context=discover(root,binding,refresh,backend);decision=resolve(data,binding,stage,context)
         if not decision.get('resolved'):decision=candidate_intent(data,binding,stage,context)
         if decision['status'] not in {'allow','pending-access'} or not decision.get('resolved'):return decision
@@ -397,7 +410,7 @@ def invoke(root,request,operation_id):
             native_input = invocation_context(binding, stage, full_view, prompt, context_limit)
             backend=(CodexBackend if binding['host']=='codex' else ClaudeBackend)(binding['project_dir'])
             # Resolve and check the executable before any host process (Codex app-server or --version) starts.
-            pin_backend(backend,run,binding['host'])
+            pin_backend(backend,run,binding['host'],protected_roots(root,data,run))
             context=discover(root,binding,request.get('refresh',False) or task_facts is not None,backend)
             if controlled_review:
                 from .review_dispatch import resolve_workflow_review

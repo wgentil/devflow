@@ -29,7 +29,7 @@ class NativeModelTests(unittest.TestCase):
         rpc.request.return_value = {'data': [{'model': 'alias',
                                               'supportedReasoningEfforts': [{'reasoningEffort': 'high'}]}],
                                     'nextCursor': None}
-        launch = lambda host, project, environment=None: {'argv': [host], 'identity': {'path': '/fixture/' + host, 'sha256': '0' * 64}}
+        launch = lambda host, project, environment=None: {'argv': ['/fixture/' + host], 'identity': {'path': '/fixture/' + host, 'sha256': '0' * 64}}
         with patch('workflow_lib.native_models._cli_version', return_value='1.2.3'), \
                 patch('workflow_lib.native_models.resolve_backend', launch):
             context = self.backend()(tempfile.gettempdir(), rpc=rpc).discover()
@@ -46,10 +46,10 @@ class NativeModelTests(unittest.TestCase):
         from workflow_lib.native_models import ClaudeBackend
         from unittest.mock import Mock
         result=Mock(returncode=0,stdout=json.dumps({'session_id':'actual-session','result':'done','modelUsage':{'claude-fixture':{}}}),stderr='')
-        launch=lambda host,project,environment=None:{'argv':[host],'identity':{'path':'/fixture/'+host,'sha256':'0'*64}}
+        launch=lambda host,project,environment=None:{'argv':['/fixture/'+host],'identity':{'path':'/fixture/'+host,'sha256':'0'*64}}
         with patch('workflow_lib.native_models.run_bounded',return_value=result) as runner,patch('workflow_lib.native_models.resolve_backend',launch):
             backend=ClaudeBackend(tempfile.gettempdir());output=backend.invoke({'provider':'anthropic','model':'claude-fixture','effort':'medium'},'Return a bounded review.','actor;$(echo nope)','read-only',30)
-        argv=runner.call_args.args[0];self.assertEqual(argv[0],'claude');self.assertIn('--agents',argv);self.assertIn('--agent',argv)
+        argv=runner.call_args.args[0];self.assertEqual(argv[0],'/fixture/claude');self.assertIn('--agents',argv);self.assertIn('--agent',argv)
         self.assertEqual(output['observed']['model'],'claude-fixture');self.assertIsNone(output['observed']['effort']);self.assertEqual(output['observation_source'],'declared');self.assertEqual(output['declared'],{'provider':'anthropic','model':'claude-fixture','effort':'medium'})
         self.assertFalse(runner.call_args.kwargs.get('shell',False));self.assertNotIn('Bash',argv[argv.index('--tools')+1])
     def test_native_cache_is_account_policy_release_and_time_scoped(self):

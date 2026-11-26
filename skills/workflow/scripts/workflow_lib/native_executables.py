@@ -5,15 +5,14 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 
 from .subprocess_env import find_executable
 
 PACKAGES = {'codex': '@openai/codex', 'claude': '@anthropic-ai/claude-code'}
 
 
-def resolve_native_argv(argv: list[str], *, platform_name: str | None = None, path: str | None = None) -> list[str]:
-    """`path`, when given, is the launch PATH: node.exe is then found on its absolute entries only."""
+def resolve_native_argv(argv: list[str], *, platform_name: str | None = None, path: str) -> list[str]:
+    """`path` is the launch PATH: a bare host name and node.exe are found on its absolute entries only."""
     platform_name = os.name if platform_name is None else platform_name
     if platform_name != 'nt' or not argv:
         return list(argv)
@@ -24,7 +23,7 @@ def resolve_native_argv(argv: list[str], *, platform_name: str | None = None, pa
     if requested.parent != Path('.') or requested.is_absolute():
         executable = requested
     else:
-        located = shutil.which(argv[0])
+        located = find_executable(argv[0], path, platform_name='nt')
         if not located:
             raise OSError(f'{host} executable is unavailable')
         executable = Path(located)
@@ -64,7 +63,7 @@ def resolve_native_argv(argv: list[str], *, platform_name: str | None = None, pa
         return [str(entry), *argv[1:]]
     if entry.suffix.lower() not in {'.js', '.cjs', '.mjs'}:
         raise OSError(f'{host} npm entry is not a supported executable or JavaScript file')
-    node = shutil.which('node.exe') if path is None else find_executable('node.exe', path, platform_name='nt')
+    node = find_executable('node.exe', path, platform_name='nt')
     if not node or Path(node).suffix.lower() != '.exe' or not Path(node).is_file():
         raise OSError(f'{host} npm installation requires a native Node executable')
     return [str(Path(node).resolve()), str(entry), *argv[1:]]

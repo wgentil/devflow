@@ -17,7 +17,7 @@ OK = json.dumps({'session_id': 's', 'result': 'done', 'modelUsage': {'claude-fix
 IDENTITY = {'path': '/opt/claude', 'sha256': 'a' * 64, 'version': '1.2.3'}
 # The resolved host for tests that double the CLI at the run_bounded boundary.
 FIXTURE_LAUNCH = patch('workflow_lib.native_models.resolve_backend',
-                       lambda host, project, environment=None: {'argv': [host], 'identity': {'path': '/fixture/' + host, 'sha256': '0' * 64}})
+                       lambda host, project, environment=None: {'argv': ['/fixture/' + host], 'identity': {'path': '/fixture/' + host, 'sha256': '0' * 64}})
 HOSTILE = {'PATH': '/bin', 'HOME': '/home/x', 'LANG': 'C', 'GITHUB_TOKEN': 'secret', 'AWS_SECRET_ACCESS_KEY': 'x',
            'CLAUDE_CODE_EFFORT_LEVEL': 'low', 'CLAUDE_CODE_SUBAGENT_MODEL': 'm', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE': '1'}
 
@@ -100,7 +100,8 @@ class WorkerIsolationTests(unittest.TestCase):
             with patch('workflow_lib.native_models.find_executable', return_value=str(exe)), \
                     patch('workflow_lib.native_models._cli_version', return_value='1.2.3'):
                 native_models._BACKEND_CACHE.clear()
-                identity = ClaudeBackend(temp).executable_identity()
+                # The project is a sibling: a host inside the project is refused (ruling R40).
+                identity = ClaudeBackend(str(Path(temp) / 'project')).executable_identity()
             expected = {'path': str(exe.resolve()), 'sha256': hashlib.sha256(exe.read_bytes()).hexdigest(), 'version': '1.2.3'}
         self.assertEqual(identity, expected)
         state = host_state(); apply_host_event(state, 'attach', attachment())
@@ -157,7 +158,7 @@ class WorkerIsolationTests(unittest.TestCase):
         with patch.dict(os.environ, HOSTILE, clear=True), \
                 patch('workflow_lib.native_models.run_bounded', return_value=ok) as runner, FIXTURE_LAUNCH:
             backend = ClaudeBackend('.')
-            backend.identity(); backend.discover(); _cli_version(['claude'], '.')
+            backend.identity(); backend.discover(); _cli_version(['/fixture/claude'], '.')
         self.assertGreaterEqual(runner.call_count, 4)
         for call in runner.call_args_list:
             self.assertNotIn('GITHUB_TOKEN', call.kwargs.get('env', HOSTILE))

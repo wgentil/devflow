@@ -43,13 +43,12 @@ class NativeExecutableTests(unittest.TestCase):
         resolve = self.resolver()
         executable = self.prefix / 'codex.exe'
         executable.write_bytes(b'fixture native executable')
-        self.assertEqual(resolve([str(executable), '--version'], platform_name='nt'), [str(executable.resolve()), '--version'])
+        self.assertEqual(resolve([str(executable), '--version'], platform_name='nt', path=''), [str(executable.resolve()), '--version'])
         for host, local in [('codex', False), ('claude', True)]:
             with self.subTest(host=host):
                 shim, package, entry = self.npm(host, local)
-                with patch('workflow_lib.native_executables.shutil.which', return_value=str(self.prefix / 'node.exe')):
-                    (self.prefix / 'node.exe').write_bytes(b'fixture node executable')
-                    result = resolve([str(shim), '--version'], platform_name='nt')
+                (self.prefix / 'node.exe').write_bytes(b'fixture node executable')
+                result = resolve([str(shim), '--version'], platform_name='nt', path=str(self.prefix))
                 self.assertEqual(result, [str((self.prefix / 'node.exe').resolve()), str(entry.resolve()), '--version'])
 
     def test_missing_or_escaping_npm_target_is_unavailable(self):
@@ -57,17 +56,17 @@ class NativeExecutableTests(unittest.TestCase):
         shim, package, entry = self.npm()
         entry.unlink()
         with self.assertRaises(OSError):
-            resolve([str(shim)], platform_name='nt')
+            resolve([str(shim)], platform_name='nt', path=str(self.prefix))
         outside = self.root / 'outside.js'
         outside.write_bytes(b'outside')
         (package / 'package.json').write_text(json.dumps({'name': '@openai/codex', 'bin': {'codex': '../../../../outside.js'}}), encoding='utf-8')
         node = self.prefix / 'node.exe'
         node.write_bytes(b'fixture native executable')
-        with patch('workflow_lib.native_executables.shutil.which', return_value=str(node)), self.assertRaises(OSError):
-            resolve([str(shim)], platform_name='nt')
+        with self.assertRaises(OSError):
+            resolve([str(shim)], platform_name='nt', path=str(self.prefix))
         shim.unlink()
         with self.assertRaises(OSError):
-            resolve([str(shim)], platform_name='nt')
+            resolve([str(shim)], platform_name='nt', path=str(self.prefix))
 
     def test_windows_prompt_metacharacters_are_literal_argv(self):
         resolve = self.resolver()
@@ -81,8 +80,7 @@ class NativeExecutableTests(unittest.TestCase):
         else:
             node_exe.symlink_to(node)
         arguments = ['é東京 with spaces', 'quote"inside', '& touch SHOULD_NOT_EXIST', '%PATH%', '$(touch SHOULD_NOT_EXIST)']
-        with patch('workflow_lib.native_executables.shutil.which', return_value=str(node_exe)):
-            argv = resolve([str(shim), *arguments], platform_name='nt')
+        argv = resolve([str(shim), *arguments], platform_name='nt', path=str(self.prefix))
         result = subprocess.run(argv, cwd=self.root, capture_output=True, check=True, timeout=10)
         self.assertEqual(json.loads(result.stdout), arguments)
         self.assertFalse((self.root / 'SHOULD_NOT_EXIST').exists())
@@ -90,5 +88,5 @@ class NativeExecutableTests(unittest.TestCase):
     def test_explicit_custom_rpc_argv_and_unix_are_preserved(self):
         resolve = self.resolver()
         custom = [sys.executable, '-c', 'print("custom")']
-        self.assertEqual(resolve(custom, platform_name='nt'), custom)
-        self.assertEqual(resolve(['codex', 'app-server'], platform_name='posix'), ['codex', 'app-server'])
+        self.assertEqual(resolve(custom, platform_name='nt', path=''), custom)
+        self.assertEqual(resolve(['codex', 'app-server'], platform_name='posix', path=''), ['codex', 'app-server'])

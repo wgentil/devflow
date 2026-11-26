@@ -39,6 +39,8 @@ def claude_cli(controlled_factory, calls):
     """Synthetic Claude CLI: answers auth/help/version and runs -p turns through the fixture actor."""
     def run(argv, cwd, timeout=30, *, raw=False, env=None, input=None):
         argv = list(argv)
+        if argv and argv[0] == '/fixture/bin/claude':
+            argv[0] = 'claude'  # the pinned fixture host, matched by name below
         if argv[:3] == ['claude', 'auth', 'status']:
             out = json.dumps({'loggedIn': True, 'email': 'fixture@example.invalid', 'apiProvider': 'firstParty'})
         elif argv == ['claude', '--help']:
@@ -66,7 +68,7 @@ def claude_cli(controlled_factory, calls):
 
 def fixture_launch(host, project, environment=None):
     # The resolved host; its version comes from the synthetic CLI's --version answer (2.1.300).
-    return {'argv': [host], 'identity': {'path': '/fixture/bin/' + host, 'sha256': '0' * 64}}
+    return {'argv': ['/fixture/bin/' + host], 'identity': {'path': '/fixture/bin/' + host, 'sha256': '0' * 64}}
 
 
 _WALKTHROUGH = {}
