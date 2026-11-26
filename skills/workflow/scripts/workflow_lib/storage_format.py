@@ -47,7 +47,7 @@ def _assert_control_root_safe(project_root: Path | None, control_root: Path) -> 
         chain = [control_root, *(p for p in control_root.parents if p != project and p.is_relative_to(project))]
     for item in chain:
         try:info = item.lstat()
-        except FileNotFoundError:continue
+        except (FileNotFoundError, NotADirectoryError):continue
         if _is_link(info):
             raise WorkflowError('STORAGE_PATH_INVALID', 'The control root must not be or pass through a link.')
     if project is None or not (project / '.git').exists() or not control_root.is_relative_to(project):
@@ -58,9 +58,11 @@ def _assert_control_root_safe(project_root: Path | None, control_root: Path) -> 
     try:
         listed = subprocess.run(['git', 'ls-files', '--', str(control_root.relative_to(project))], cwd=project,
                                 capture_output=True, text=True, encoding='utf-8', timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return  # git unavailable: treat as a non-git project
-    if listed.returncode == 0 and listed.stdout.strip():
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise WorkflowError('CONTROL_ROOT_UNVERIFIED', 'Could not verify the control root is untracked: ' + str(exc)) from exc
+    if listed.returncode != 0:
+        raise WorkflowError('CONTROL_ROOT_UNVERIFIED', 'Could not verify the control root is untracked: ' + listed.stderr.strip())
+    if listed.stdout.strip():
         raise WorkflowError('CONTROL_ROOT_TRACKED', 'The control root holds files tracked by git; repository content must not supply control state.')
     _TRACKED_CLEAR.add(key)
 
@@ -71,7 +73,7 @@ def confined_path(root: Path, relative: str, *, create_parents: bool = False) ->
         raise WorkflowError('STORAGE_PATH_INVALID', 'Storage paths must stay within the selected control root.')
     root = Path(root)
     try:root_info = root.lstat()
-    except FileNotFoundError:root_info = None
+    except (FileNotFoundError, NotADirectoryError):root_info = None
     if root_info is not None and _is_link(root_info):
         raise WorkflowError('STORAGE_PATH_INVALID', 'The control root must not be a link.')
     if create_parents:
@@ -85,7 +87,7 @@ def confined_path(root: Path, relative: str, *, create_parents: bool = False) ->
     for item in (path, *path.parents):
         if item == root:break
         try:info=item.lstat()
-        except FileNotFoundError:continue
+        except (FileNotFoundError, NotADirectoryError):continue
         attributes=getattr(info,'st_file_attributes',0)
         tag=getattr(info,'st_reparse_tag',0)
         # Name-surrogate reparse points include junctions/mounted folders.

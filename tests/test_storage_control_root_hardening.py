@@ -9,6 +9,8 @@ ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'skills/work
 from workflow_lib.bootstrap import initialize_project
 from workflow_lib.storage_access import read_current
 from workflow_lib.store import WorkflowError
+from unittest.mock import patch
+from workflow_lib import storage_format
 
 def git(project,*args):
     subprocess.run(['git','-C',str(project),'-c','user.name=t','-c','user.email=t@example.invalid',*args],check=True,capture_output=True)
@@ -40,4 +42,22 @@ class ControlRootHardeningTests(unittest.TestCase):
         result=initialize_project(self.project,outside,'op-1',None)
         self.assertEqual(Path(result['control_root']),outside)
         self.assertEqual(read_current(outside)['version'],1)
+    def test_git_failure_refuses_unverified(self):
+        for failure in (subprocess.CompletedProcess([],128,'','fatal: detected dubious ownership'),FileNotFoundError('git'),subprocess.TimeoutExpired('git',30)):
+            with self.subTest(failure=repr(failure)):
+                storage_format._TRACKED_CLEAR.clear()
+                kwargs={'return_value':failure} if isinstance(failure,subprocess.CompletedProcess) else {'side_effect':failure}
+                with patch.object(storage_format.subprocess,'run',**kwargs):
+                    with self.assertRaises(WorkflowError) as caught:read_current(self.project/'.devflow/control')
+                self.assertEqual(caught.exception.code,'CONTROL_ROOT_UNVERIFIED')
+    def test_symlinked_ancestor_refused_through_read_current(self):
+        elsewhere=self.base/'elsewhere';(elsewhere/'control').mkdir(parents=True)
+        try:os.symlink(elsewhere,self.project/'.devflow',target_is_directory=True)
+        except (OSError,NotImplementedError):self.skipTest('platform cannot create symlinks')
+        with self.assertRaises(WorkflowError) as caught:read_current(self.project/'.devflow/control')
+        self.assertEqual(caught.exception.code,'STORAGE_PATH_INVALID')
+    def test_file_ancestor_is_not_a_raw_oserror(self):
+        (self.project/'.devflow').write_text('x',encoding='utf-8')
+        try:read_current(self.project/'.devflow/control')
+        except WorkflowError:pass
 if __name__=='__main__':unittest.main()

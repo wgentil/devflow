@@ -34,7 +34,8 @@ from validated identities and confined to the selected root; symlink/junction
 escapes are rejected with `STORAGE_PATH_INVALID`, including a control root that is
 itself a link or sits behind a linked directory inside the project. A control root
 holding git-tracked files is refused with `CONTROL_ROOT_TRACKED`, so repository
-content never supplies control state (checked once per root per process; non-git
+content never supplies control state; if git cannot answer (nonzero exit such as dubious
+ownership, git missing, timeout) the root is refused with `CONTROL_ROOT_UNVERIFIED` (checked once per root per process; non-git
 projects and untracked roots, including ones outside the project, are unaffected).
 A format manifest alone does not prove database integrity;
 the indexed database reader verifies schema, root/layout identity and matching
