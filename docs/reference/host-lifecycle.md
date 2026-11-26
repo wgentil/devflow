@@ -8,7 +8,7 @@ host task IDs explicitly and check completion using the shared host policy.
 For model work here request `implementation` stage routing; deterministic helper execution
 uses no separate model. Unknown effective settings remain advisory; strict mode
 blocks. New scoped workers use bundled native discovery and launch; explicit advisory
-pins require user permission for unvalidated suitability. Claude effort remains unobservable. See [host contracts](../../docs/hosts.md) for handoff and model limits.
+pins require user permission for unvalidated suitability. Claude effort remains unobservable; authorized Claude reviewers record it as declared. See [host contracts](../../docs/hosts.md) for handoff and model limits.
 
 For Claude prompt refresh, a helper timeout is advisory; prompt acceptance does
 not waive required context or mapped completion gates. Ask the harness to verify
@@ -61,7 +61,8 @@ follow the [dispatch safeguards](adversarial-review.md#final-dispatch-and-repair
 A native review request may explicitly name `review_authorization_hash` for its
 workflow run. Consent is checked before native launch and after configuration;
 the completed receipt retains the exact hash and the
-`human-authorized-observed/v1` eligibility basis. These receipts keep
+`human-authorized-observed/v1` eligibility basis (`human-authorized-declared/v1`
+for Claude, whose effort is declared rather than observed). These receipts keep
 `capability_validated: false` and disclose unvalidated suitability. Revocation
 prevents current admission even when an already-started provider call finishes;
 actual output/usage and interruption evidence remain retained. Portable receipt

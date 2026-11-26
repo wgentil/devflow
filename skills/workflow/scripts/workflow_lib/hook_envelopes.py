@@ -192,7 +192,7 @@ FIELDS=frozenset('run_id stage attempt_id active_attempt latest_attempts status 
  'focused_check_ids required_check_ids outstanding_check_ids grants_gate_pass configuration_hash '
  'source_hash source_hashes selection_mode unmapped_paths original_result counts affected_ids groups '
  'artifact_refs omissions purpose error message details required_bytes max_bytes component_bytes action '
- 'phase hook elapsed_ms output_bytes limits request_hash affected_scope affected_ids_complete'.split())
+ 'phase hook elapsed_ms output_bytes limits request_hash affected_scope affected_ids_complete reviewer_evidence'.split())
 
 def _host_controls(full):
     return {**project_control(full,omitted=HOST_OMITTED),'reason_code':'FULL_CONTEXT_REFERENCE',

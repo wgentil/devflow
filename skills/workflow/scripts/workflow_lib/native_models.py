@@ -360,7 +360,9 @@ class ClaudeBackend:
         except ValueError as exc:raise NativeError('unavailable','Claude returned malformed native output.') from exc
         if not isinstance(payload,dict) or payload.get('is_error'):raise NativeError(error_kind(payload.get('result','unavailable') if isinstance(payload,dict) else 'unavailable'))
         models=list(payload.get('modelUsage',{}));model=models[0] if len(models)==1 else None
-        return {'status':'completed','observed':{'provider':'anthropic','model':model,'effort':None},'observation_source':'host-invocation-metadata','invocation_ref':'claude://'+str(payload.get('session_id','')),'native_session_id':payload.get('session_id'),'output':payload.get('result',''),'usage':payload.get('usage')}
+        # Claude reports the model it used but not its effective effort: that stays None, and the
+        # launch value is recorded separately as declared evidence, never as an observation.
+        return {'status':'completed','observed':{'provider':'anthropic','model':model,'effort':None},'observation_source':'declared','declared':{'provider':resolved['provider'],'model':resolved['model'],'effort':resolved['effort']},'invocation_ref':'claude://'+str(payload.get('session_id','')),'native_session_id':payload.get('session_id'),'output':payload.get('result',''),'usage':payload.get('usage')}
     def close(self):pass
 
 

@@ -396,6 +396,8 @@ def apply_native_event(state,kind,req):
         receipt['diagnostic']=record.get('diagnostic') is True
         receipt['review_sequence']=record['review_sequence']
     if isinstance(result.get('backend'),dict):receipt['backend']=deepcopy(result['backend'])
+    # Declared effort evidence is journaled only when present, so observed receipts keep their bytes.
+    if result.get('observation_source')=='declared' and 'declared' in result:receipt['declared']=deepcopy(result['declared'])
     for field in ('agent_messages_ref','agent_messages_hash','report_selection'):
         if field in result:receipt[field]=deepcopy(result[field])
     if result.get('review_input_validation') is not None:receipt['review_input_validation']=deepcopy(result['review_input_validation'])
@@ -409,7 +411,10 @@ def apply_native_event(state,kind,req):
         receipt['dispatch']=True
         observed=receipt.get('observed') or {}
         resolved=receipt.get('resolved') or {}
-        strict=check_model_receipt(receipt,receipt.get('mode','advisory'))
+        if (receipt.get('eligibility') or {}).get('basis')=='human-authorized-declared/v1':
+            from .model_policy import check_declared_receipt
+            strict=check_declared_receipt(receipt)
+        else:strict=check_model_receipt(receipt,receipt.get('mode','advisory'))
         if not observed.get('model') or observed['model']!=resolved.get('model') or observed.get('provider') and observed['provider']!=resolved.get('provider'):
             result.update(status='interrupted',error_kind='unavailable',reason_code='MODEL_SUBSTITUTED')
         elif strict['status']=='block':result.update(status='interrupted',error_kind='unavailable',reason_code=strict['reason_code'])

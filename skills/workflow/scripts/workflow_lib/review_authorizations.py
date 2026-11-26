@@ -7,6 +7,10 @@ from .store import WorkflowError
 
 ROLES = {'item', 'branch', 'acceptance', 'pr'}
 BASIS = 'human-authorized-observed/v1'
+# Claude cannot report effective effort: the model is observed, the effort only declared at launch.
+DECLARED_BASIS = 'human-authorized-declared/v1'
+DECLARED_HOSTS = {'claude'}
+DISCLOSURE = {'effort_declared': True, 'mapping_validated': False}
 
 
 def need(condition, message):
@@ -22,15 +26,25 @@ def _subject(subject):
 
 
 def _human(subject, record):
+    """The shared user-authority check, plus every actor that has already reviewed this run."""
+    from .finding_closure import validate_user_authority
     actor = record.get('actor_id')
-    forbidden = set(subject.get('implementer_actors', [])) | {subject.get('actors', {}).get('implementer')}
-    forbidden.update(subject.get('reviewer_actors', []))
-    forbidden.update(r.get('actor_id') for rows in subject.get('reviews', {}).values() for r in rows)
-    provenance = record.get('provenance')
-    need(isinstance(actor, str) and actor.strip() and actor not in forbidden
-         and isinstance(provenance, dict) and provenance.get('kind') == 'user-message'
-         and isinstance(provenance.get('ref'), str) and provenance['ref'].strip(),
-         'Actual human approval with user-message provenance is required; agents cannot authorize themselves.')
+    forbidden = {r.get('actor_id') for rows in subject.get('reviews', {}).values() for r in rows}
+    message = 'Actual human approval with user-message provenance is required; agents cannot authorize themselves.'
+    need(isinstance(actor, str) and actor.strip() and actor not in forbidden, message)
+    try:
+        validate_user_authority(subject, record)
+    except WorkflowError as exc:
+        raise WorkflowError('REVIEW_AUTHORIZATION_BLOCKED', message + ' ' + str(exc)) from exc
+
+
+def declared_effort(selection):
+    """True where the host adapter cannot observe effective effort for this selection."""
+    return isinstance(selection, dict) and selection.get('host') in DECLARED_HOSTS
+
+
+def expected_basis(record):
+    return DECLARED_BASIS if declared_effort(record['proposal']['selection']) else BASIS
 
 
 def propose_authorization(subject: dict, selection: dict) -> dict:
@@ -55,14 +69,20 @@ def propose_authorization(subject: dict, selection: dict) -> dict:
             'review_policy_hash': digest(subject['review_policy']), 'selection': deepcopy(selection),
             'suitability': 'unvalidated', 'restrictions_hash': digest({
                 'model_overrides': subject.get('model_overrides', []), 'effect_policy': subject.get('effect_policy')})}
+    if declared_effort(selection):
+        # Disclosed to the approving human: effort is declared, never observed; no released mapping exists.
+        body.update(DISCLOSURE)
     return {**body, 'proposal_hash': digest(body)}
 
 
 def _proposal_current(subject, proposal):
     _subject(subject)
-    need(isinstance(proposal, dict) and set(proposal) == {'schema_version', 'run_id', 'spec_hash',
-         'review_policy_hash', 'selection', 'suitability', 'restrictions_hash', 'proposal_hash', 'sequence'},
-         'Known exact authorization proposal schema required.')
+    keys = {'schema_version', 'run_id', 'spec_hash', 'review_policy_hash', 'selection', 'suitability',
+            'restrictions_hash', 'proposal_hash', 'sequence'}
+    declared = isinstance(proposal, dict) and declared_effort(proposal.get('selection'))
+    need(isinstance(proposal, dict) and set(proposal) == (keys | set(DISCLOSURE) if declared else keys)
+         and (not declared or all(proposal[k] is v for k, v in DISCLOSURE.items())),
+         'Known exact authorization proposal schema required; declared effort must be disclosed.')
     need(proposal['schema_version'] == 1 and type(proposal['schema_version']) is int
          and type(proposal['sequence']) is int and proposal['sequence'] > 0
          and proposal['suitability'] == 'unvalidated' and proposal['run_id'] == subject['id']
@@ -142,16 +162,28 @@ def resolve_authorized_review(subject, request, scope, capabilities, discovery, 
              and request.get('profile', 'deep-reasoning') == 'deep-reasoning'
              and request.get('effort', 'high') == 'high', 'Requested settings conflict with exact consent.')
         from .model_policy import resolve_profile
+        declared = declared_effort(selected)
+        if declared:
+            # Claude lists no models before launch; the approved exact model is launch intent whose
+            # identity the actual invocation must report. A model the host reports otherwise still blocks.
+            need(discovery.get('models', {}).get(selected['model']) in {None, 'available'},
+                 'The host reports the authorized model unavailable.')
+            capabilities, discovery = deepcopy(capabilities), deepcopy(discovery)
+            capabilities['models'] = sorted(set(capabilities.get('models', [])) | {selected['model']})
+            capabilities.setdefault('model_efforts', {})[selected['model']] = list(capabilities.get('efforts', []))
+            discovery.setdefault('models', {})[selected['model']] = 'available'
         decision = resolve_profile(policy, {**request, 'mode': 'advisory', 'pin': selected['model'],
             'allow_unvalidated': True, 'profile': 'deep-reasoning', 'effort': 'high'}, capabilities, discovery, prices)
         need(decision.get('status') == 'allow' and decision.get('dispatch') is True
-             and capabilities.get('configure') is True and capabilities.get('observe') is True
+             and capabilities.get('configure') is True and (declared or capabilities.get('observe') is True)
              and decision.get('resolved') == {k: selected[k] for k in ('provider', 'model', 'effort')},
              'Selected reviewer must be available, permitted, configurable and observable within existing limits.')
         return {**decision, 'mode': 'strict', 'capability_validated': False, 'validation_ref': None,
-                'reason_code': 'HUMAN_AUTHORIZED_OBSERVABLE_REVIEW', 'suitability': 'unvalidated',
-                'review_authorization_hash': authorization_hash,
-                'eligibility': {'schema_version': 1, 'basis': BASIS, 'authorization_hash': authorization_hash},
+                'reason_code': 'HUMAN_AUTHORIZED_DECLARED_REVIEW' if declared else 'HUMAN_AUTHORIZED_OBSERVABLE_REVIEW',
+                'suitability': 'unvalidated', 'review_authorization_hash': authorization_hash,
+                'eligibility': {'schema_version': 1, 'basis': DECLARED_BASIS if declared else BASIS,
+                                'authorization_hash': authorization_hash},
+                **({'evidence_class': 'declared'} if declared else {}),
                 'model_revision': discovery.get('model_revisions', {}).get(selected['model'])}
     except (WorkflowError, TypeError, ValueError, KeyError, AttributeError) as exc:
         return {'status': 'block', 'dispatch': False, 'reason_code': 'REVIEW_AUTHORIZATION_BLOCKED', 'message': str(exc)}
@@ -169,7 +201,9 @@ def validate_authorized_decision(subject, decision, scope):
     key = decision.get('review_authorization_hash')
     record = current_authorization(subject, key, scope)
     selected = record['proposal']['selection']
-    need(decision.get('eligibility') == {'schema_version': 1, 'basis': BASIS, 'authorization_hash': key}
+    declared = declared_effort(selected)
+    need(decision.get('eligibility') == {'schema_version': 1, 'basis': expected_basis(record), 'authorization_hash': key}
+         and (decision.get('evidence_class') == 'declared' if declared else 'evidence_class' not in decision)
          and decision.get('capability_validated') is False and decision.get('suitability') == 'unvalidated'
          and decision.get('validation_ref') is None and decision.get('profile') == 'deep-reasoning'
          and decision.get('mode') == 'strict'
@@ -178,19 +212,51 @@ def validate_authorized_decision(subject, decision, scope):
     return record
 
 
+EFFORT_ORDER = ('low', 'medium', 'high', 'xhigh', 'max')
+
+
+def require_declared_effort(subject, receipt):
+    """A declared receipt satisfies a substantive review only at or above substantive_effort."""
+    required = subject.get('review_policy', {}).get('substantive_effort', 'high')
+    effort = (receipt.get('declared') or {}).get('effort')
+    if (effort not in EFFORT_ORDER or required not in EFFORT_ORDER
+            or EFFORT_ORDER.index(effort) < EFFORT_ORDER.index(required)):
+        raise WorkflowError('DECLARED_EFFORT_INSUFFICIENT',
+                            'Declared reviewer effort ' + str(effort) + ' is below the review policy substantive_effort '
+                            + str(required) + '; it cannot satisfy a substantive perspective.')
+
+
+def evidence_class(receipt):
+    """Observed, declared or unknown settings evidence of one model receipt."""
+    if receipt.get('observation_source') == 'declared' and receipt.get('evidence_class') == 'declared':
+        return 'declared'
+    if receipt.get('observation_source') in {'host-effective-configuration', 'host-invocation-metadata'}:
+        return 'observed'
+    return 'unknown'
+
+
 def validate_authorized_receipt(subject, receipt, scope):
+    if receipt.get('eligibility', {}).get('basis') == DECLARED_BASIS or receipt.get('observation_source') == 'declared':
+        require_declared_effort(subject, receipt)
     validate_authorized_decision(subject, receipt, scope)
     validate_native_review_receipt(subject, receipt, scope)
-    return {'status': 'allow', 'eligibility': deepcopy(receipt['eligibility']),
+    return {'status': 'allow', 'eligibility': deepcopy(receipt['eligibility']), 'evidence_class': evidence_class(receipt),
             'suitability': 'unvalidated', 'model_revision': receipt.get('model_revision')}
+
+
+def check_review_settings(receipt):
+    """Observed settings for observed bases; the declared check only for the declared basis."""
+    from .model_policy import check_model_receipt, check_declared_receipt
+    if receipt.get('eligibility', {}).get('basis') == DECLARED_BASIS:
+        return check_declared_receipt(receipt)
+    return check_model_receipt(receipt, 'strict')
 
 
 def validate_native_review_receipt(subject, receipt, scope):
     """Actual lineage/settings common to authorized and released acceptance routes."""
-    from .model_policy import check_model_receipt
     need(receipt.get('status') == 'allow' and receipt.get('dispatch') is True
          and receipt.get('transport_completed') is True
-         and check_model_receipt(receipt, 'strict')['status'] == 'allow'
+         and check_review_settings(receipt)['status'] == 'allow'
          and receipt.get('observed', {}).get('provider') == receipt['resolved']['provider'],
          'A completed native invocation with trusted exact settings is required.')
     invocation = subject.get('native_invocations', {}).get(receipt.get('invocation_id'), {})
@@ -206,7 +272,7 @@ def validate_native_review_receipt(subject, receipt, scope):
          and invocation.get('decision', {}).get('review_report_kind') == receipt.get('review_report_kind')
          and invocation.get('scope') == receipt.get('scope')
          and all(native_result.get(k) == receipt.get(k) for k in
-                 ('observed', 'observation_source', 'invocation_ref', 'output_ref', 'review_input_validation', 'review_report_hash'))
+                 ('observed', 'observation_source', 'declared', 'invocation_ref', 'output_ref', 'review_input_validation', 'review_report_hash'))
          and bool(receipt.get('invocation_ref')) and bool(receipt.get('output_ref')),
          'Portable or mismatched receipts cannot assert native execution provenance.')
     return {'status': 'allow'}
@@ -288,5 +354,8 @@ def authorized_review_provenance(subject):
         result.append({'invocation_id': identifier, 'eligibility_basis': receipt.get('eligibility', {}).get('basis'),
             'review_authorization_hash': key, 'suitability': 'unvalidated', 'model_revision': receipt.get('model_revision'),
             'resolved': deepcopy(receipt.get('resolved')), 'observed': deepcopy(receipt.get('observed')),
-            'authorization_revoked': key in subject.get('review_model_revocations', {})})
+            'authorization_revoked': key in subject.get('review_model_revocations', {}),
+            # Added only for declared receipts so observed provenance (and manifests hashing it) is unchanged.
+            **({'evidence_class': 'declared', 'declared': deepcopy(receipt.get('declared'))}
+               if evidence_class(receipt) == 'declared' else {})})
     return result

@@ -110,9 +110,9 @@ For review without a workflow, use [standalone review](../../docs/reference/adve
 ## Authorized observed reviewer models
 
 Workflow-only consent may select one named deep-reasoning/high reviewer with
-unvalidated suitability. The actual native receipt must retain the selected
-`review_authorization_hash`, `human-authorized-observed/v1` eligibility and
-trusted effective provider/model/effort. It never sets `capability_validated`
+unvalidated suitability. Its native receipt keeps the
+`review_authorization_hash`, eligibility basis and trusted settings: observed
+provider/model/effort, or Claude's model and declared effort. It never sets `capability_validated`
 to true. Review admission, current coverage and reuse reject revoked consent,
 missing native lineage and changed settings. Independent actor, complete input,
 test-oracle and exact-head gates still apply. Acceptance keeps its ordinary

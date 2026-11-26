@@ -125,6 +125,24 @@ def check_model_receipt(receipt: dict, mode: str) -> dict:
     return {'status':'allow','reason_code':'MODEL_OBSERVED'}
 
 
+def check_declared_receipt(receipt: dict) -> dict:
+    """A host that reports the model but not effort: effort is the declared launch value.
+
+    Never observed evidence; callers accept it only for a human-authorized declared basis."""
+    if receipt.get('status') != 'allow':
+        return {'status':'block','reason_code':receipt.get('reason_code','MODEL_INELIGIBLE')}
+    resolved = receipt.get('resolved') or {}
+    observed = receipt.get('observed')
+    declared = receipt.get('declared')
+    if (receipt.get('observation_source') != 'declared' or not isinstance(observed, dict)
+            or not isinstance(declared, dict) or observed.get('effort') is not None):
+        return {'status':'block','reason_code':'DECLARED_EVIDENCE_REQUIRED'}
+    if (declared != {k: resolved.get(k) for k in ('provider','model','effort')}
+            or any(observed.get(k) != resolved.get(k) for k in ('provider','model'))):
+        return {'status':'block','reason_code':'MODEL_SUBSTITUTED'}
+    return {'status':'allow','reason_code':'MODEL_OBSERVED_EFFORT_DECLARED'}
+
+
 def interruption(invocation: dict, error_kind: str, retries: int) -> dict:
     if error_kind not in {'auth','network','quota','rate-limit','context','retired','unavailable'}:
         raise ValueError('unknown provider error class')

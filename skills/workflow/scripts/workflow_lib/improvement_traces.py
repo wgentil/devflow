@@ -15,12 +15,18 @@ def project_run_trace(state: dict, run_id: str, include_usage: bool) -> dict:
     from .gates import gate_status
     stage = gate_status(run, live=False)
     observations = []
+    declared_count = 0
     for invocation_id, row in sorted(run.get('model_receipts', {}).items()):
         observed = row.get('observed') or {}
-        observations.append({'invocation_id': invocation_id,
-                             'model': observed.get('model'), 'effort': observed.get('effort'),
-                             'provider': observed.get('provider'),
-                             'status': row.get('status')})
+        observation = {'invocation_id': invocation_id,
+                       'model': observed.get('model'), 'effort': observed.get('effort'),
+                       'provider': observed.get('provider'),
+                       'status': row.get('status')}
+        if row.get('observation_source') == 'declared':
+            # Declared effort is counted apart from observations; observed rows (and trace hashes) are unchanged.
+            declared_count += 1
+            observation.update(evidence_class='declared', declared_effort=(row.get('declared') or {}).get('effort'))
+        observations.append(observation)
     gates = [{'gate_id': gate_id, 'passed': proof.get('passed') is True,
               'failure_code': proof.get('failure')}
              for gate_id, proof in sorted(run.get('hardening_proofs', {}).items())]
@@ -41,7 +47,9 @@ def project_run_trace(state: dict, run_id: str, include_usage: bool) -> dict:
                      'event_count': len(events)}
         else:
             usage_status = 'unknown'
-    return {'version': 1, 'run_id': run_id, 'stage': stage.get('stage'),
+    evidence = {'model_evidence': {'declared': declared_count,
+                                   'observed': len(observations) - declared_count}} if declared_count else {}
+    return {**evidence, 'version': 1, 'run_id': run_id, 'stage': stage.get('stage'),
             'status': run.get('status'), 'finding_ids': sorted({row.get('id') for row in
             run.get('unresolved_findings', []) if isinstance(row.get('id'), str)}),
             'gate_results': gates, 'repair_deltas': deltas,

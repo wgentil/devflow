@@ -47,7 +47,7 @@ class NativeModelTests(unittest.TestCase):
         with patch('workflow_lib.native_models.run_bounded',return_value=result) as runner:
             backend=ClaudeBackend(tempfile.gettempdir());output=backend.invoke({'provider':'anthropic','model':'claude-fixture','effort':'medium'},'Return a bounded review.','actor;$(echo nope)','read-only',30)
         argv=runner.call_args.args[0];self.assertEqual(argv[0],'claude');self.assertIn('--agents',argv);self.assertIn('--agent',argv)
-        self.assertEqual(output['observed']['model'],'claude-fixture');self.assertIsNone(output['observed']['effort']);self.assertEqual(output['observation_source'],'host-invocation-metadata')
+        self.assertEqual(output['observed']['model'],'claude-fixture');self.assertIsNone(output['observed']['effort']);self.assertEqual(output['observation_source'],'declared');self.assertEqual(output['declared'],{'provider':'anthropic','model':'claude-fixture','effort':'medium'})
         self.assertFalse(runner.call_args.kwargs.get('shell',False));self.assertNotIn('Bash',argv[argv.index('--tools')+1])
     def test_native_cache_is_account_policy_release_and_time_scoped(self):
         from workflow_lib.native_models import NativeCache

@@ -103,7 +103,11 @@ def check_completion(state: dict, binding: dict, task_id: str, live: bool = True
         elif eligibility['status']=='block' and mode != 'strict':return _decision('block',eligibility['reason_code'])
     if any(i.get('invocation_id') == task.get('invocation_id') for i in run.get('model_interruptions',[])):
         return _decision('block','INVOCATION_INTERRUPTED')
-    model=check_model_receipt(receipt,mode)
+    if (receipt.get('eligibility') or {}).get('basis')=='human-authorized-declared/v1':
+        # Validated above against current consent; its effort is declared, never observed.
+        from .review_authorizations import check_review_settings
+        model=check_review_settings(receipt)
+    else:model=check_model_receipt(receipt,mode)
     if model['status'] == 'block':return _decision('block',model['reason_code'])
     if task['scope'] == 'item':
         item=next((i for i in run.get('plan',{}).get('work_items',[]) if i['id']==task['item_id']),None)
@@ -177,6 +181,10 @@ def host_brief(state: dict, binding: dict, *, control_root: Path | None = None,
             'unmapped_tasks':'unaffected','blockers':relevant['stage']['blocking_findings'],
             'budget':relevant['budget'],'work_items':work_items,'context':context,'package_hash':binding.get('package_hash'),'evidence_refs':['journal:'+binding['run_id']]}
     if run.get('unresolved_findings'):envelope['unresolved_findings']=deepcopy(run['unresolved_findings'])
+    declared=[row for row in relevant['stage'].get('reviewer_models',[]) if row.get('evidence_class')=='declared']
+    if declared:
+        # Declared reviewer effort is disclosed to every brief reader; observed-only runs are unchanged.
+        envelope['reviewer_evidence']=[{k:deepcopy(row.get(k)) for k in ('invocation_id','evidence_class','eligibility_basis','declared','suitability','authorization_revoked')} for row in declared]
     if run.get('review_orchestration'):
         from .review_orchestration import orchestration_next
         import time

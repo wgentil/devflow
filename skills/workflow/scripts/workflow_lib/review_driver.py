@@ -225,7 +225,9 @@ def _workflow_review(adapter,subject,scope,perspective,settings,operation):
         binding=read_host(adapter.location,binding_id=binding_id)['data']['host_bindings'][binding_id]
     result=dispatch_workflow_review(adapter.location,{'binding_id':binding_id,'revision':binding['revision'],'run_id':adapter.run_id,
         'perspective':perspective,'invocation_id':operation+':model','estimated_cost':settings.get('estimated_cost'),
-        'prompt':settings.get('prompt','Assess the full current package and all original obligations.')},operation)
+        'prompt':settings.get('prompt','Assess the full current package and all original obligations.'),
+        # An explicit run-scoped reviewer authorization selects that route; it is never inferred.
+        **{k:settings[k] for k in ('review_authorization_hash','context_max_bytes') if k in settings}},operation)
     need(result.get('status')=='allow','Actual independent specialist unavailable or uncertain.')
     ref=result.get('output_ref');target=(adapter.location/ref).resolve() if isinstance(ref,str) else None
     need(target and target.is_relative_to(adapter.location/'artifacts') and target.is_file() and target.stat().st_size<=2*1024*1024,'Retained bounded actual model output required.')

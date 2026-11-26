@@ -64,7 +64,9 @@ def validate_review_model(subject:dict,package:dict,review:dict)->dict:
     need(scope.get('actor_id')==review.get('actor_id') and scope.get('package_hash')==package.get('package_hash')
          and scope.get('role')==str(package.get('role'))+'-reviewer' and scope.get('item_id')==package.get('item_id')
          and scope.get('perspective')==perspective and scope.get('review_scope')==expected,'Receipt must bind this actor, package, perspective and current policy/risk/source.')
-    need(check_model_receipt(receipt,'strict')['status']=='allow','Observed model and effort must match the actual resolved settings.')
+    from .review_authorizations import check_review_settings
+    settings=check_review_settings(receipt) if authorized else check_model_receipt(receipt,'strict')
+    need(settings['status']=='allow','Observed model and effort must match the actual resolved settings.')
     observed=receipt['observed'];resolved=receipt['resolved']
     need(observed.get('provider')==resolved.get('provider') and receipt.get('profile')==('fast-analysis' if not authorized and expected['lightweight'] and perspective in {'code','test'} else 'deep-reasoning')
          and (expected['lightweight'] and perspective in {'code','test'} or resolved.get('effort')=='high'),'Substantive reviews need observed deep reasoning/high effort.')
