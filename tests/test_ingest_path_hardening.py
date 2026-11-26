@@ -75,4 +75,41 @@ class IngestPathHardeningTests(unittest.TestCase):
             with self.assertRaises(WorkflowError) as ctx: self.paths()
         self.assertEqual(ctx.exception.code, 'INGEST_IGNORE_CHECK_FAILED')
 
+    def _as_undetected_links(self):
+        """Simulate a Windows junction: a real link that neither is_symlink nor _is_link reports."""
+        from unittest import mock
+        stack = __import__('contextlib').ExitStack()
+        stack.enter_context(mock.patch.object(Path, 'is_symlink', lambda self: False))
+        stack.enter_context(mock.patch('workflow_lib.ingestion._is_link', lambda info: False, create=True))
+        return stack
+
+    def test_undetected_link_resolving_outside_repository_omitted(self):
+        outside = tempfile.TemporaryDirectory(); self.addCleanup(outside.cleanup)
+        secret = Path(outside.name).resolve() / 'secret.md'; secret.write_text('secret\n')
+        (self.repo / 'docs/escape.md').symlink_to(secret)
+        with self._as_undetected_links():
+            out, paths = self.paths()
+        self.assertEqual(paths, ['docs/ok.md'])
+        self.assertIn('docs/escape.md', {o['path'] for o in out.get('omissions', [])})
+
+    def test_undetected_link_resolving_into_git_directory_omitted(self):
+        (self.repo / 'docs/leak.md').symlink_to(self.repo / '.git/config')
+        with self._as_undetected_links():
+            out, paths = self.paths()
+        self.assertEqual(paths, ['docs/ok.md'])
+        self.assertIn('docs/leak.md', {o['path'] for o in out.get('omissions', [])})
+
+    def test_subdirectory_registration_applies_ancestor_gitignore(self):
+        (self.repo / '.gitignore').write_text('docs/secret.md\n'); (self.repo / 'docs/secret.md').write_text('s\n')
+        out = ingest_sources({'location': str(self.repo / 'docs')}, ['.'], {}, {})
+        self.assertEqual([s['path'] for s in out['sources']], ['ok.md'])
+
+    def test_files_are_read_with_the_bounded_reader(self):
+        from unittest import mock
+        from workflow_lib import bounded_io
+        with mock.patch('workflow_lib.ingestion.read_capped', wraps=bounded_io.read_capped, create=True) as reader:
+            _, paths = self.paths()
+        self.assertEqual(paths, ['docs/ok.md'])
+        self.assertEqual(reader.call_count, 1)
+
 if __name__ == '__main__': unittest.main()

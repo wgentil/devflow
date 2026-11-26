@@ -3,18 +3,31 @@ from __future__ import annotations
 import hashlib, json, os, subprocess
 from fnmatch import fnmatchcase
 from pathlib import Path
+from .bounded_io import read_capped
 from .context import literal_repo_path
 from .git_ignore import ignored_paths
+from .storage_format import _is_link
 from .store import WorkflowError
 
 VERSION = '1'
 DEFAULT_MAX_FILE_BYTES = 1_048_576
 
+_EXCLUDED_PARTS = {'.git', '.devflow'}
+
+def _link(path: Path) -> bool:
+    """A symlink or a Windows reparse point such as a junction (is_symlink alone misses junctions)."""
+    try: info = path.lstat()
+    except OSError: return False
+    return path.is_symlink() or _is_link(info)
+
+def _in_git_worktree(root: Path) -> bool:
+    return any((directory / '.git').exists() for directory in (root, *root.parents))
+
 def _refuse_symlinks(root: Path, path: Path) -> None:
     current = root
     for part in path.relative_to(root).parts:
         current = current / part
-        if current.is_symlink(): raise ValueError(f'symlink refused inside registered repository: {current.relative_to(root).as_posix()}')
+        if _link(current): raise ValueError(f'symlink refused inside registered repository: {current.relative_to(root).as_posix()}')
 
 def _canonical(value): return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',',':'))
 def _sha(data): return hashlib.sha256(data).hexdigest()
@@ -38,8 +51,11 @@ def ingest_sources(repo: dict, scope: list[str], profile: dict, cache: dict, *, 
         if not path.is_relative_to(root): raise ValueError('scope path leaves registered repository')
         candidates=[path] if path.is_file() else sorted(path.rglob('*')) if path.is_dir() else []
         for candidate in candidates:
-            if '.devflow' in candidate.relative_to(root).parts or '.git' in candidate.relative_to(root).parts: continue
-            if candidate.is_symlink():
+            if _EXCLUDED_PARTS & set(candidate.relative_to(root).parts): continue
+            resolved=candidate.resolve()
+            # A walked link is omitted; so is anything that resolves outside the repository or into
+            # .git/.devflow through a link the platform does not report (such as a junction).
+            if _link(candidate) or not resolved.is_relative_to(root) or _EXCLUDED_PARTS & set(resolved.relative_to(root).parts):
                 symlinks[candidate.relative_to(root).as_posix()]={'path':candidate.relative_to(root).as_posix(),'reason':'INGEST_SYMLINK_REFUSED'}
                 continue
             if candidate.is_file():
@@ -53,19 +69,19 @@ def ingest_sources(repo: dict, scope: list[str], profile: dict, cache: dict, *, 
                     if forced: forced_paths.add(relative)
     unique=sorted(set(selected))
     relatives=[p.relative_to(root).as_posix() for p in unique]
-    ignored=ignored_paths(root, relatives) if (root/'.git').exists() else set()
+    ignored=ignored_paths(root, relatives) if _in_git_worktree(root) else set()
     omissions=list(symlinks.values()); kept=[]
     for path in unique:
         rel=path.relative_to(root).as_posix()
         if rel in ignored and rel not in forced_paths: continue
-        size=path.stat().st_size
-        if size>max_bytes: omissions.append({'path':rel,'reason':'INGEST_FILE_TOO_LARGE','bytes':size}); continue
-        kept.append(path)
+        data, too_large = read_capped(path, max_bytes)
+        if too_large: omissions.append({'path':rel,'reason':'INGEST_FILE_TOO_LARGE','bytes':too_large['bytes']}); continue
+        kept.append((path, data))
     records=[]; hits=[]
     commit=subprocess.run(['git','rev-parse','HEAD'],cwd=root,capture_output=True,text=True,check=False, encoding='utf-8')
     commit_id=commit.stdout.strip() if commit.returncode==0 else None
-    for path in kept:
-        data=path.read_bytes(); rel=path.relative_to(root).as_posix(); text=data.decode('utf-8')
+    for path, data in kept:
+        rel=path.relative_to(root).as_posix(); text=data.decode('utf-8')
         identity = {'version':VERSION,'path':rel,'commit':commit_id,'content':_sha(data),'scope':scope,'profile':profile}
         if selection_policy is not None:
             identity.update(version='2', selection_policy=policy)
