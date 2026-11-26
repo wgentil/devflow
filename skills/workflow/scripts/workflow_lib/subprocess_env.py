@@ -105,17 +105,39 @@ _LAUNCHERS = {
     'command': ((), ('-p',), 0),
     'exec': (('-a',), ('-c', '-l'), 0),
     'uv run': (('--with', '--with-requirements', '--python', '-p', '--project', '--directory', '--package', '--extra',
-                '--group', '--env-file', '--index', '--default-index'),
+                '--group', '--no-group', '--only-group', '--env-file', '--index', '--default-index'),
                ('--isolated', '--no-project', '--frozen', '--locked', '--no-sync', '--all-extras', '--no-dev',
-                '--quiet', '-q', '--offline', '--active', '--no-cache'), 0),
+                '--all-groups', '--refresh', '--reinstall', '--no-editable', '--script',
+                '--quiet', '-q', '--verbose', '-v', '--offline', '--active', '--no-cache'), 0),
 }
+# uv global options accepted before `run`: (value options, flags).
+_UV_GLOBAL = (('--directory', '--project', '--color', '--python'),
+              ('-q', '--quiet', '-v', '--verbose', '--no-cache', '--offline', '--native-tls', '--no-progress'))
+# Options after which the launcher runs a Python module, never one of the inline forms.
+_MODULE_OPTIONS = {'uv run': ('-m', '--module')}
 _LAUNCHER_FORM = re.compile(r'(env|npx|timeout|nice|command|exec|uv run) -\S*\Z')
 
 
-def _launcher(names: set[str], command: list[str]) -> tuple[str, list[str]] | None:
-    """The launcher's name and the arguments after it, when argv[0] is a listed launcher."""
+def _launcher(names: set[str], command: list[str]) -> tuple[str | None, list[str] | str] | None:
+    """(launcher name, arguments after it) when argv[0] is a listed launcher, (None, 'uv option') when uv's
+    global options are uncertain, or None when the command launches nothing (such as `uv pip`)."""
     if 'uv' in names:
-        return ('uv run', command[2:]) if len(command) > 1 and command[1] == 'run' else None
+        values, flags = _UV_GLOBAL
+        index = 1
+        while index < len(command):
+            argument = command[index]
+            option = argument.split('=', 1)[0] if argument.startswith('--') else argument
+            if argument == 'run':
+                return 'uv run', command[index + 1:]
+            if not argument.startswith('-') or argument == '-':
+                return None
+            if option in flags and option == argument:
+                index += 1
+            elif option in values:
+                index += 1 if '=' in argument else 2
+            else:
+                return None, f'uv {option}'
+        return None
     name = next((name for name in sorted(names) if name in _LAUNCHERS and name != 'uv run'), None)
     return (name, command[1:]) if name else None
 
@@ -135,6 +157,8 @@ def _wrapped(name: str, rest: list[str]) -> tuple[list[str] | None, str | None]:
                 index += 1
             elif option in flags and option == argument:
                 index += 1
+            elif option in _MODULE_OPTIONS.get(name, ()):
+                return None, None  # Runs a Python module, never an inline form.
             elif option in values:
                 index += 1 if '=' in argument else 2
             elif len(argument) > 2 and not argument.startswith('--') and argument[:2] in values:
@@ -171,7 +195,7 @@ def forbidden_interpreter(command: list[str], resolve=None) -> str | None:
         launcher = _launcher(names, command)
         if launcher is None:
             return None
-        inner, uncertain = _wrapped(*launcher)
+        inner, uncertain = (None, launcher[1]) if launcher[0] is None else _wrapped(*launcher)
         if uncertain:
             return uncertain
         if inner is None:

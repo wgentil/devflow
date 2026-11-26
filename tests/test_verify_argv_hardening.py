@@ -190,6 +190,30 @@ class VerifyArgvTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.refused("VERIFY_INTERPRETER_FORBIDDEN", "RED", [*command, "test_target.py"])
 
+    def test_uv_global_options_before_run_are_looked_through(self):
+        from workflow_lib.subprocess_env import forbidden_interpreter
+        for command, label in ((["uv", "-q", "run", "bash", "-c", "x"], "bash"),
+                               (["uv", "--directory", ".", "run", "bash", "-c", "x"], "bash"),
+                               (["uv", "--quiet", "run", "--", "bash", "-c", "x"], "bash"),
+                               (["uv", "-q", "run", "--no-project", "bash", "-c", "x"], "bash"),
+                               (["uv", "--color=never", "--python", "3.12", "run", "python", "-c", "x"], "python -c"),
+                               (["uv", "--mystery", "run", "bash"], "uv --mystery"),
+                               (["uv", "-x", "pip", "list"], "uv -x")):
+            with self.subTest(command=command):
+                self.assertEqual(forbidden_interpreter(command), label)
+                self.refused("VERIFY_INTERPRETER_FORBIDDEN", "RED", [*command, "test_target.py"])
+        for command in (["uv", "pip", "install", "bash"], ["uv", "-q", "pip", "list"], ["uv", "sync"]):
+            self.assertIsNone(forbidden_interpreter(command), command)
+
+    def test_uv_run_common_options_are_allowed(self):
+        from workflow_lib.subprocess_env import forbidden_interpreter
+        for command in (["uv", "run", "-m", "pytest", "tests/a.py"], ["uv", "run", "--module", "pytest", "-c", "cfg"],
+                        ["uv", "run", "--script", "t.py"], ["uv", "run", "--all-groups", "--refresh", "--reinstall", "pytest"],
+                        ["uv", "run", "--group", "dev", "--no-group", "lint", "--only-group", "test", "pytest"],
+                        ["uv", "run", "-v", "--verbose", "-q", "--quiet", "--no-editable", "pytest"]):
+            self.assertIsNone(forbidden_interpreter(command), command)
+        self.assertEqual(forbidden_interpreter(["uv", "run", "--group", "dev", "bash", "-c", "x"]), "bash")
+
     def test_interpreter_names_compare_case_insensitively(self):
         from workflow_lib.subprocess_env import forbidden_interpreter
         self.assertEqual(forbidden_interpreter(["BASH", "-c", "x"]), "bash")
