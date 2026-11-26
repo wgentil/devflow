@@ -37,9 +37,9 @@ incorrect result. Keep the test unchanged between
 RED and GREEN. Run from your documentation shell:
 
 ```sh
-df build verify --root "$CONTROL" --run-id greeting-run --attempt-id "$ATTEMPT" --phase red --argv-json '["python3","-B","test_runner.py"]' --test-path tests/test_greeting.py --target-id test_greeting.GreetingTests.test_name --report-format json
+df build verify --root "$CONTROL" --run-id greeting-run --attempt-id "$ATTEMPT" --phase red --argv-json '["python3","-B","test_runner.py","tests/test_greeting.py"]' --test-path tests/test_greeting.py --target-id test_greeting.GreetingTests.test_name --report-format json
 # Implement greet(name) as in docs/examples/greeting.py, then:
-GREEN_JSON=$(df build verify --root "$CONTROL" --run-id greeting-run --attempt-id "$ATTEMPT" --phase green --argv-json '["python3","-B","test_runner.py"]' --test-path tests/test_greeting.py --target-id test_greeting.GreetingTests.test_name --report-format json)
+GREEN_JSON=$(df build verify --root "$CONTROL" --run-id greeting-run --attempt-id "$ATTEMPT" --phase green --argv-json '["python3","-B","test_runner.py","tests/test_greeting.py"]' --test-path tests/test_greeting.py --target-id test_greeting.GreetingTests.test_name --report-format json)
 GREEN_PROOF=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["proof_id"])' "$GREEN_JSON")
 RESULT_JSON=$(python3 -c 'import json,sys; print(json.dumps({"outcome":"passed","verifier_proof_id":sys.argv[1]}))' "$GREEN_PROOF")
 df run result --root "$CONTROL" --run-id greeting-run --attempt-id "$ATTEMPT" --result "$RESULT_JSON" --operation-id result-W1
@@ -48,6 +48,7 @@ df run result --root "$CONTROL" --run-id greeting-run --attempt-id "$ATTEMPT" --
 The proof captures IDs, repository fingerprint, test hashes, command, timestamps
 and log references. A nonzero exit by itself is not RED; declared targets must
 actually fail. GREEN requires every declared target to pass and a stable repo.
+The argv names each test path; see [verification](REFERENCE.md#verification-and-rework) for argv binding.
 The bundled runner executes real unittest cases and emits portable JSON; `-B`
 avoids bytecode changes during fingerprint checks. The verbose unittest adapter
 requires output matching its supported text format; target IDs can vary by Python

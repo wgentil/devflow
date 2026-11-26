@@ -68,7 +68,7 @@ class VerificationFlowTests(unittest.TestCase):
         from workflow_lib.runs import start_run
         state=read_current(self.control);data=state['data']
         run=start_run(data,'flow-1',data['plan']);run.pop('review_policy');run.pop('enforcement')
-        run['actors']={'implementer':'implementer'}
+        run['actors']={'implementer':'implementer'};run['verify_interpreter_allow']=['python -c']
         transact(self.control,state['version'],'historical-flow-fixture',{'kind':'fixture','payload':{'runs':{'flow-1':run}}})
         attempt = self.cli("run", "next", "--root", self.control, "--run-id", "flow-1")["attempt_id"]
         runner = ("import json,runpy,sys; sys.dont_write_bytecode=True; sys.path.insert(0,'.'); outcome='passed'; "
@@ -76,7 +76,7 @@ class VerificationFlowTests(unittest.TestCase):
                   "exec(\"try:\\n ns['test_feature']()\\nexcept AssertionError:\\n outcome='failed'\"); "
                   "print(json.dumps({'tests':[{'id':'test_feature','outcome':outcome}]})); "
                   "sys.exit(0 if outcome=='passed' else 1)")
-        command = json.dumps([sys.executable, "-c", runner])
+        command = json.dumps([sys.executable, "-c", runner, "tests/test_feature.py"])
         red = self.cli("build", "verify", "--root", self.control, "--run-id", "flow-1", "--attempt-id", attempt,
             "--phase", "red", "--argv-json", command, "--test-path", "tests/test_feature.py",
             "--target-id", "test_feature")

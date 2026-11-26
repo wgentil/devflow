@@ -9,6 +9,7 @@ from workflow_lib.evidence import repository_fingerprint
 from workflow_lib.gate_reports import normalize_contract
 from workflow_lib.journal_domains import digest
 from workflow_lib.store import WorkflowError
+from workflow_lib.subprocess_env import is_noop_command, minimal_env, resolve_command, runner_identity
 
 
 def register_commands(parser):
@@ -26,6 +27,43 @@ def dispatch(parsed):
     return result
 
 
+def _configure_runners(parsed, request):
+    """Refuse no-op gates and record which command[0] resolves to and its sha256 (GATE-3).
+
+    An operation recorded before runner identities existed replays with its stored request.
+    """
+    for config in request['gates'].values():
+        command = config.get('command')
+        if isinstance(command, list) and command and all(isinstance(a, str) for a in command) and is_noop_command(command):
+            raise WorkflowError('GATE_COMMAND_NOOP', 'A gate command must check something; true, : and exit 0 do not.',
+                                {'command': command})
+    if not parsed.root or not getattr(parsed, 'operation_id_explicit', False):
+        return request
+    state = read_command(Path(parsed.root), parsed, family='harden', request=request)
+    previous = state['operations'].get(parsed.operation_id)
+    if previous is not None and previous['kind'] == 'domain.harden.configure':
+        stored = previous['payload'].get('request', {})
+        bare = {**stored, 'gates': {k: {f: v for f, v in c.items() if f != 'runner'} for k, c in stored.get('gates', {}).items()}}
+        if bare == request:
+            return stored
+    repositories = state['data'].get('repositories', {})
+    gates = {}
+    for identifier, config in request['gates'].items():
+        runner = {'which': None, 'sha256': None}
+        location = repositories.get(config.get('repo_id'), {}).get('location')
+        command = config.get('command')
+        if location and isinstance(command, list) and command and isinstance(command[0], str):
+            argv = resolve_command(command, Path(location), minimal_env(allow=config.get('env_allow')))
+            try:
+                identity = runner_identity(argv[0]) if argv is not None else None
+            except OSError:
+                identity = None
+            if identity is not None:
+                runner = {'which': identity['path'], 'sha256': identity['sha256']}
+        gates[identifier] = {**config, 'runner': runner}
+    return {**request, 'gates': gates}
+
+
 def _dispatch(parsed):
     request = cli_json_file(parsed.input)
     if parsed.operation == 'schedule':
@@ -33,7 +71,7 @@ def _dispatch(parsed):
     if parsed.operation == 'configure':
         request['gates'] = {identifier: {**config, 'contract': normalize_contract(config)}
                             for identifier, config in request['gates'].items()}
-        return commit(parsed, 'domain.harden.configure', request)
+        return commit(parsed, 'domain.harden.configure', _configure_runners(parsed, request))
     if not parsed.root or not parsed.operation_id_explicit:
         raise WorkflowError('OPERATION_ID_REQUIRED', 'gate execution requires --root and --operation-id')
     state = read_command(Path(parsed.root), parsed, family='harden', request=request)

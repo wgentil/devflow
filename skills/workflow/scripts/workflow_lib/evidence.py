@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .action_policy import enforcement_version
-from .subprocess_env import minimal_env, resolve_command, validate_env_allow
+from .subprocess_env import forbidden_interpreter, minimal_env, resolve_command, runner_identity, validate_env_allow
 
 from datetime import datetime, timezone
 import hashlib
@@ -145,6 +145,40 @@ def _report(stdout: str, stderr: str = "", report_format: str = "json", red_proo
         raise WorkflowError("UNSUPPORTED_TEST_REPORT", "command must emit supported JSON or JUnit test results") from exc
 
 
+def bind_argv_inputs(command: list[str], test_paths: list[str], contents: dict[str, bytes]) -> None:
+    """Every declared input is an argv token, or is named inside a declared (hashed) input that is itself an argv token."""
+    def normal(value: str) -> str:
+        return os.path.normpath(value) if value else value
+    tokens = set()
+    for token in command[1:]:
+        tokens.add(normal(token))
+        if token.startswith('-') and '=' in token:
+            tokens.add(normal(token.split('=', 1)[1]))
+    named = [name for name in test_paths if normal(name) in tokens]
+    unbound = [name for name in test_paths if name not in named
+               and not any(name.encode('utf-8') in contents[config] for config in named)]
+    if unbound:
+        raise WorkflowError('VERIFY_ARGV_UNBOUND',
+                            'Name each declared test path as an argv token or inside a declared runner configuration named in argv.',
+                            {'unbound_test_paths': unbound})
+
+
+def refuse_inline_interpreter(command: list[str], allowed) -> None:
+    interpreter = forbidden_interpreter(command)
+    if interpreter is not None and interpreter not in (allowed or ()):
+        raise WorkflowError('VERIFY_INTERPRETER_FORBIDDEN',
+                            f'{interpreter} as argv[0] needs the hardening configuration interpreter_allow list.',
+                            {'interpreter': interpreter})
+
+
+def refuse_changed_runner(runner: dict, baselines: list[dict]) -> None:
+    """GREEN must run the RED runner binary; legacy RED proofs without a runner hash are not compared."""
+    recorded = [proof['runner']['sha256'] for proof in baselines if isinstance(proof.get('runner'), dict)]
+    if recorded and runner['sha256'] not in recorded:
+        raise WorkflowError('VERIFY_RUNNER_CHANGED', 'The resolved runner executable differs from the RED proof runner.',
+                            {'runner': runner})
+
+
 def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: list[str],
                      test_paths: list[str], target_ids: list[str], timeout: int,
                      report_format: str = "json", red_proof_id: str | None = None,
@@ -195,7 +229,10 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         if not source.is_file():
             raise WorkflowError("TEST_FILE_NOT_FOUND", f"test file does not exist: {name}")
         resolved_paths[name] = source
-    before_tests = {name: _sha(path.read_bytes()) for name, path in resolved_paths.items()}
+    contents = {name: path.read_bytes() for name, path in resolved_paths.items()}
+    before_tests = {name: _sha(data) for name, data in contents.items()}
+    bind_argv_inputs(command, test_paths, contents)
+    refuse_inline_interpreter(command, run.get('verify_interpreter_allow'))
     integrity_contract = None
     if enforcement_version(run) is not None:
         from .action_policy import subject_decision, require_action
@@ -214,6 +251,22 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         raise WorkflowError('RED_REUSE_MISMATCH', 'Explicit RED source is valid only for GREEN verification.')
     if red_proof_id:
         red_source = select_red_source(state['data'],run_id,item_id,contract,red_proof_id,red_run_id)
+    env = minimal_env(allow=env_allow)
+    argv = resolve_command(command, repo, env)
+    if argv is None:
+        return {"passed": False, "failure": "COMMAND_FAILED", "message": "command not found", "exit_code": None}
+    try:
+        runner = runner_identity(argv[0])
+    except OSError as exc:
+        return {"passed": False, "failure": "COMMAND_FAILED", "message": str(exc), "exit_code": None}
+    if phase == 'GREEN':
+        if red_source is not None:
+            baselines = [state['data']['runs'][red_source['run_id']]['verification_proofs'][red_source['proof_id']]]
+        else:
+            baselines = [proof for proof in run.get("verification_proofs", {}).values()
+                         if proof.get("phase") == "RED" and proof.get("token") == token and proof.get("item_id") == item_id
+                         and proof.get("passed") is True and proof.get("test_hashes") == before_tests]
+        refuse_changed_runner(runner, baselines)
     before_repo = repository_fingerprint(repo)
     before_observation = None
     if integrity_contract is not None:
@@ -230,10 +283,6 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         remaining=remaining_seconds(read_current(root,run_id=run_id)['data']['runs'][run_id],int(time.time()*1000))
         if remaining is not None:timeout=min(timeout,remaining)
         mark_tool_started()
-        env = minimal_env(allow=env_allow)
-        argv = resolve_command(command, repo, env)
-        if argv is None:
-            return {"passed": False, "failure": "COMMAND_FAILED", "message": "command not found", "exit_code": None}
         completed = subprocess.run(argv, cwd=repo, capture_output=True, env=env,
                                    timeout=timeout, check=False)
         mark_tool_ended()
@@ -304,6 +353,7 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
              "stdout_ref": _blob(root, stdout_raw), "stderr_ref": _blob(root, stderr_raw)}
     if env_allow is not None:
         proof["env_allow"] = list(env_allow)
+    proof["runner"] = runner
     if integrity_contract is not None:
         from .test_integrity import parse_test_evidence, validate_test_pair
         from .enforcement_live import source_observation

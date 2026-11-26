@@ -55,3 +55,81 @@ def resolve_command(command: list[str], root: Path, env: dict[str, str]) -> list
         return [str(target), *command[1:]]
     found = shutil.which(first, path=env.get('PATH', os.defpath))
     return [found, *command[1:]] if found else None
+
+
+SHELL_NAMES = ('sh', 'bash', 'zsh')
+INLINE_INTERPRETERS = ('sh', 'bash', 'zsh', 'python -c', 'node -e')
+_PYTHON = re.compile(r'python(\d+(\.\d+)*)?(\.exe)?\Z')
+_NODE = re.compile(r'node(js)?(\.exe)?\Z')
+NOOP_SCRIPTS = ('true', ':', 'exit 0', 'exit')
+
+
+def _program(command: list[str]) -> str:
+    name = re.split(r'[\\/]', command[0])[-1]
+    return name[:-4] if name.lower().endswith('.exe') else name
+
+
+def _inline_option(arguments, inline, consumes) -> bool:
+    """Whether an inline-code option appears among the interpreter's own options (before any script or module)."""
+    short_inline = {option[1] for option in inline if len(option) == 2}
+    short_consumes = {option[1] for option in consumes if len(option) == 2}
+    skip = False
+    for argument in arguments:
+        if skip:
+            skip = False
+            continue
+        if argument in ('-m', '--', '-') or not argument.startswith('-'):
+            return False
+        if argument in inline:
+            return True
+        if argument in consumes:
+            skip = True
+            continue
+        if argument.startswith('--'):
+            continue
+        for letter in argument[1:]:
+            if letter in short_inline:
+                return True
+            if letter in short_consumes:
+                break  # The rest of the cluster is that option's value.
+    return False
+
+
+def forbidden_interpreter(command: list[str]) -> str | None:
+    """The INLINE_INTERPRETERS entry that argv[0] is, or None; a script or module run by an interpreter is allowed."""
+    name = _program(command)
+    if name in SHELL_NAMES:
+        return name
+    if _PYTHON.match(name) and _inline_option(command[1:], ('-c',), ('-W', '-X')):
+        return 'python -c'
+    if _NODE.match(name) and _inline_option(command[1:], ('-e', '-p', '--eval', '--print'),
+                                            ('-r', '--require', '--import', '--loader')):
+        return 'node -e'
+    return None
+
+
+def validate_interpreter_allow(value) -> list[str]:
+    if (not isinstance(value, list) or len(set(map(str, value))) != len(value)
+            or not all(isinstance(name, str) and name in INLINE_INTERPRETERS for name in value)):
+        raise WorkflowError('INVALID_INTERPRETER_ALLOW',
+                            f'interpreter_allow must list distinct entries from {list(INLINE_INTERPRETERS)}')
+    return value
+
+
+def is_noop_command(command: list[str]) -> bool:
+    """A known argv that succeeds without checking anything: true, :, exit 0, or a shell running only those."""
+    name = _program(command)
+    if name in ('true', ':') or [part.strip() for part in command] in (['exit', '0'], ['exit'], ['exit 0']):
+        return True
+    return (name in SHELL_NAMES and len(command) == 3 and command[1] == '-c'
+            and command[2].strip() in NOOP_SCRIPTS)
+
+
+def runner_identity(executable: str) -> dict:
+    """The resolved runner path and the sha256 of the bytes it executes."""
+    import hashlib
+    digest = hashlib.sha256()
+    with open(executable, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b''):
+            digest.update(chunk)
+    return {'path': executable, 'sha256': digest.hexdigest()}

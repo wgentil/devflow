@@ -48,7 +48,7 @@ class FreshRunRecoveryFlowTests(unittest.TestCase):
     def run_cli(self,operation,*args,**kw):return self.cli('run',operation,'--root',self.control,'--run-id','flow',*args,**kw)
     def verify(self,item,token,phase,red=None):
         argv=['build','verify','--root',self.control,'--run-id','flow','--attempt-id',token,'--phase',phase,
-            '--argv-json',json.dumps([sys.executable,'-B','runner.py',item]),'--test-path',f'tests/{item}.py',
+            '--argv-json',json.dumps([sys.executable,'-B','runner.py',item,f'tests/{item}.py']),'--test-path',f'tests/{item}.py',
             '--test-path','runner.py','--target-id',item+'.target']
         if red:argv+=['--red-proof-id',red]
         result=self.cli(*argv);self.assertTrue(result['passed'],result);self.assertEqual(result['id'],result['proof_id']);return result['proof_id']
@@ -119,7 +119,8 @@ class FreshRunRecoveryFlowTests(unittest.TestCase):
         self.assertEqual(prior[0]['severity'],'important');self.assertEqual(prior[0]['item_id'],'W1')
     def test_import_failure_without_target_results_is_not_red(self):
         historical_run(self.control,'flow','implementer');token=self.run_cli('next','--item','W1')['attempt_id']
-        result=capture_evidence(self.control,'flow',token,'RED',[sys.executable,'-c','raise ImportError("fixture")'],
+        failing=Path(self.temp.name)/'import_failure.py';failing.write_text('raise ImportError("fixture")\n',encoding='utf-8')
+        result=capture_evidence(self.control,'flow',token,'RED',[sys.executable,str(failing),'tests/W1.py'],
             ['tests/W1.py'],['W1.target'],10)
         self.assertFalse(result['passed']);self.assertNotIn('id',result)
 

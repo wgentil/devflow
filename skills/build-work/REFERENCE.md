@@ -54,11 +54,13 @@ Use this skill only for an active run attempt with declared test paths and targe
 ```sh
 python3 <plugin-root>/skills/workflow/scripts/run.py build verify \
   --root <control-root> --run-id <run-id> --attempt-id <token> \
-  --phase red --argv-json '["python3", "test_runner.py"]' \
+  --phase red --argv-json '["python3", "test_runner.py", "tests/test_feature.py"]' \
   --test-path tests/test_feature.py --target-id tests.test_feature.TestFeature.test_case
 ```
 
 Repeat with `--phase green` after implementation. The proof binds the run, item, token, registered repository, command, repository fingerprint, test hashes, exit status and captured logs. Unsupported reports, timeouts, stale tokens, changed tests and unrelated failures remain unverified. This helper cannot prevent an agent from running commands outside the recorded attempt.
+
+The argv must name every `--test-path` as a token (`path`, `./path` or `--opt=path`), or name a declared, hashed runner configuration that contains the path; otherwise `VERIFY_ARGV_UNBOUND`. `sh`, `bash`, `zsh`, `python -c` and `node -e` as `argv[0]` fail with `VERIFY_INTERPRETER_FORBIDDEN` unless `harden configure` lists them in `interpreter_allow`; a script or module run by an interpreter is allowed. Proofs record `runner` (resolved `path` and `sha256`); GREEN fails with `VERIFY_RUNNER_CHANGED` when that binary differs from a RED proof that recorded one. `harden configure` records each gate's `runner` (`which`, `sha256`) and refuses `true`, `:` and `exit 0` with `GATE_COMMAND_NOOP`.
 
 For IaC, run `build verify-iac-plan` with separate plan and policy argv JSON arrays. A passing policy command must emit JSON containing an empty `violations` list. After plan verification, record explicit scope with `build authorize-apply`, binding the active attempt, repository, exact argv arrays, actor, and plan proof ID; then apply with the returned authorization ID. Authorization is journaled and rejected if the repository changes after planning. For agent-configuration evaluation, record `verify-eval-set --phase baseline`, then run `--phase post --baseline-id ID` with the same case IDs and the configured pass-rate threshold.
 

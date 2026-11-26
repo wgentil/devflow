@@ -292,7 +292,7 @@ class EvidenceEnvAllowTests(unittest.TestCase):
         def verify(*extra):
             return subprocess.run([sys.executable, str(ENTRY), "build", "verify", "--root", str(case.root),
                 "--run-id", "run-1", "--attempt-id", "attempt-1", "--phase", "red",
-                "--argv-json", json.dumps([sys.executable, "-c", script]), "--test-path", "test_target.py",
+                "--argv-json", json.dumps([sys.executable, "-c", script, "test_target.py"]), "--test-path", "test_target.py",
                 "--target-id", "test_target", *extra], capture_output=True, text=True, env=environment)
         denied = json.loads(verify().stdout)
         self.assertFalse(denied["passed"])

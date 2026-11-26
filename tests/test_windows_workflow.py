@@ -73,10 +73,10 @@ class WindowsWorkflowTests(unittest.TestCase):
             'repositories': {'app': {'location': str(self.repo)}}, 'runs': {'run': {
                 'id': 'run', 'plan': {'work_items': [{'id': 'W1', 'repo_id': 'app', 'kind': 'code'}]},
                 'items': {'W1': {'attempts': []}}, 'active_attempt': {'token': 'attempt', 'item_id': 'W1', 'state_version': 1},
-                'verification_proofs': {}}}}})
+                'verification_proofs': {}, 'verify_interpreter_allow': ['python -c']}}}})
 
     def capture(self, raw, exit_code, phase='RED', target='é東京'):
-        command = [sys.executable, '-c', f'import sys;sys.stdout.buffer.write({raw!r});sys.exit({exit_code})']
+        command = [sys.executable, '-c', f'import sys;sys.stdout.buffer.write({raw!r});sys.exit({exit_code})', 'test_target.py']
         with legacy_subprocess_defaults():
             return capture_evidence(self.control, 'run', 'attempt', phase, command, ['test_target.py'], [target], 10)
 

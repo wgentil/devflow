@@ -9,7 +9,7 @@ import hashlib
 import json
 
 from .gate_reports import normalize_contract
-from .subprocess_env import validate_env_allow
+from .subprocess_env import validate_env_allow, validate_interpreter_allow
 from .store import WorkflowError
 
 
@@ -674,8 +674,16 @@ def _reduce(data, kind, req, version, *, metrics_source_hash=None):
                 validate_env_allow(config['env_allow'])
             if 'contract' in config:
                 normalize_contract(config)
+        allow = req.get('interpreter_allow')
+        if allow is not None:
+            validate_interpreter_allow(allow)
         run['hardening_config'] = deepcopy(gates)
-        run['hardening_config_hash'] = digest(gates)
+        # The allow-list joins the hash only when given, so earlier configurations keep their hash.
+        run['hardening_config_hash'] = digest(gates) if allow is None else digest({'gates': gates, 'interpreter_allow': allow})
+        if allow is None:
+            run.pop('verify_interpreter_allow', None)
+        else:
+            run['verify_interpreter_allow'] = list(allow)
         run['required_hardening_gates'] = sorted(gates)
         run['hardening_proofs'] = {}
         for config in gates.values():

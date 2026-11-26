@@ -97,7 +97,10 @@ a new ID. Exact successful retries return committed proof without running again.
 
 Gates default to `exit-status`: exit zero passes; output stays raw. Optional
 `timeout_seconds` is an integer 1–1200 (default 900), capped by remaining run time.
-Invalid values refuse with `INVALID_GATE_TIMEOUT`. Gate and test commands run with a minimal
+Invalid values refuse with `INVALID_GATE_TIMEOUT`. Configure records each gate's resolved
+`runner` (`which`, `sha256`) and refuses `true`, `:` or `exit 0` (`GATE_COMMAND_NOOP`); a top-level
+`"interpreter_allow":["python -c"]` permits that inline interpreter for `build verify`
+([argv binding](../build-work/REFERENCE.md#verification-and-rework)). Gate and test commands run with a minimal
 environment (PATH, HOME, LANG, LC_ALL, TMPDIR); add project variables with `"env_allow":["JAVA_HOME"]`
 (`--env-allow-json` on `build verify*`). The GitHub CLI gets its token (`GH_TOKEN`, else
 `GITHUB_TOKEN`) plus `GH_HOST`, `GH_ENTERPRISE_TOKEN`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`,
