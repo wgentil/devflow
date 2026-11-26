@@ -12,6 +12,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import hook_v9_historical_facts as facts
 import test_hook_authority_revision6 as revision6
@@ -298,3 +299,66 @@ class CheckpointControlTests(unittest.TestCase):
             self.assertLessEqual(len(stdout.encode()), 8192)
             self.assertFalse(f.run().get("effects"))
             self.assertFalse(f.run().get("native_invocations"))
+
+    def test_retained_operation_base_hash_must_match_stored_base(self):
+        # hook_envelopes.py :317: the parent's retained delta operation names the base
+        # document hash it captured. A record whose captured hash disagrees with the
+        # stored base checkpoint is refused even though every returned field and the
+        # stored snapshots are genuine.
+        import workflow_lib.host_hook as host_hook
+
+        real_brief = host_hook.host_brief
+
+        def misrecorded(*args, **kwargs):
+            operation = kwargs.get("checkpoint_operation")
+            if operation is not None and operation.get("base_id") is not None:
+                operation["base_document_hash"] = "f" * 64
+            return real_brief(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory(prefix="owned-c1-op-base-") as tmp:
+            f = _Project(Path(tmp), host="claude", compact=True)
+            first = evaluate(f.repo, "owned-session", "SessionStart")
+            self.assertEqual(first["status"], "allow", first)
+            f.cli(
+                "host",
+                "task-bind",
+                "--file",
+                str(
+                    f.request(
+                        {
+                            "binding_id": "owner",
+                            "revision": 1,
+                            "task_id": "c1-op-base",
+                            "scope": "item",
+                            "item_id": "W1",
+                            "token": f.run()["active_attempt"]["token"],
+                        }
+                    )
+                ),
+            )
+            with patch.object(host_hook, "host_brief", side_effect=misrecorded):
+                event = evaluate(f.repo, "owned-session", "UserPromptSubmit")
+            self.assertEqual(event["status"], "allow", event)
+            delta = inspect_context_artifact(
+                f.root, event["brief"]["artifact_ref"]["artifact_id"]
+            )
+            self.assertEqual(delta["context_mode"], "delta")
+            self.assertNotEqual(delta["checkpoint"]["base_document_hash"], "f" * 64)
+            error = None
+            try:
+                load_control(f.root, event["brief"])
+            except WorkflowError as exc:
+                error = exc
+            self.assertIsInstance(
+                error, WorkflowError, "Misrecorded retained operation was accepted"
+            )
+            self.assertEqual(error.code, "HOOK_REFERENCE_INVALID")
+            self.assertEqual(error.details.get("field"), "checkpoint.base_document_hash")
+            code, stdout, stderr = self.adapter(
+                f, reply={"status": "allow", "brief": event["brief"]}
+            )
+            self.assertEqual(code, 2, "Adapter forwarded delta of a misrecorded operation")
+            self.assertEqual(stdout, "")
+            self.assertEqual(
+                stderr, "DevFlow: HOOK_REFERENCE_INVALID: checkpoint.base_document_hash\n"
+            )

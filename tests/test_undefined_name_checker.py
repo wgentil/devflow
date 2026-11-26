@@ -49,13 +49,30 @@ class UndefinedNameCheckerTests(unittest.TestCase):
         for workflow in sorted((ROOT / '.github' / 'workflows').glob('*.yml')):
             job = None
             installed = False
+            block = None  # indentation of an open `run: |` step key
             for line in workflow.read_text(encoding='utf-8').splitlines():
-                if line.startswith('  ') and not line.startswith('   ') and line.rstrip().endswith(':'):
-                    job, installed = line.strip()[:-1], False
-                if pin in line:
+                indent = len(line) - len(line.lstrip(' '))
+                text = line.strip()
+                if block is not None and text and indent <= block:
+                    block = None
+                if indent == 2 and text.endswith(':') and not text.startswith('#'):
+                    job, installed, block = text[:-1], False, None
+                    continue
+                if text.startswith('- '):
+                    text, indent = text[2:], indent + 2
+                if block is not None:
+                    command = text  # a line of a multi-line run script
+                elif text.startswith('run:'):
+                    command = text[4:].strip()
+                    if command in ('|', '>'):
+                        block, command = indent, ''
+                else:
+                    continue  # names, comments and other keys never count
+                command = command.split(' #', 1)[0] if not command.startswith('#') else ''
+                if pin in command:
                     installed = True
-                needs_tool = ('check_undefined_names.py' in line
-                              or ('run_platform_tests.py' in line and '--pattern' not in line))
+                needs_tool = ('check_undefined_names.py' in command
+                              or ('run_platform_tests.py' in command and '--pattern' not in command))
                 if job is not None and needs_tool:
                     checked.append((workflow.name, job))
                     self.assertTrue(installed, workflow.name + ' job ' + job + ' runs without ' + pin)
