@@ -22,6 +22,8 @@ def _patch_paths(patch: str, repo: Path) -> list[str]:
                                           "rename to ", "copy from ", "copy to ",
                                           "--- /dev/null", "+++ /dev/null", "GIT binary patch")):
         raise ValueError("only content changes to existing test files are allowed")
+    if any(line.startswith(("old mode ", "new mode ")) for line in patch.splitlines()):
+        raise ValueError("mode changes are not allowed; only content changes to existing test files are allowed")
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".patch") as handle:
         handle.write(patch)
         handle.flush()
