@@ -744,8 +744,10 @@ budgets and task-completion authority remain enforced.
 
 The Claude adapter treats only the UserPromptSubmit helper's eight-second timeout
 as advisory: exit 0, bounded best-effort UTF-8 diagnostic, no partial/successful
-context stdout. TaskCompleted timeout exits 2. Explicit block decisions and
-non-timeout errors retain blocking behavior; descriptor launcher-failure policy
+context stdout. A returned `HOOK_OUTPUT_INVALID`, `HOOK_DEADLINE_EXCEEDED` or
+`HOOK_INTERNAL_ERROR` block is likewise advisory on UserPromptSubmit. TaskCompleted
+timeout and errors exit 2. Other explicit block decisions (authority, reference,
+scope, budget) and non-timeout adapter errors retain blocking behavior; descriptor launcher-failure policy
 and the ten-second host limit are unchanged. See
 [event and recovery details](hosts.md#prompt-refresh-and-timeouts).
 

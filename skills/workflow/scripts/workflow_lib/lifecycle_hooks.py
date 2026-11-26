@@ -199,8 +199,12 @@ def run_lifecycle_hook(name: str, request: dict, *, deadline_seconds: float=5,ma
         return _finish({'status':'block','reason_code':getattr(exc,'code','HOOK_INPUT_INVALID'),'details':getattr(exc,'details',{})},name,request,started,deadline_seconds,max_bytes,required)
 
 
+class CompositionUnchanged(Exception):
+    """The parent-prepared composition inputs equal those of the last delivered brief."""
+
+
 def prepared_context(root: Path, run: dict, envelope: dict, item_ids: list[str], *, stage: str,
-                      max_bytes: int=20000,representation: str='markdown',output_mode: str='full',state: dict|None=None,prepared=None,on_prepared=None,checkpoint_operation=None)->dict:
+                      max_bytes: int=20000,representation: str='markdown',output_mode: str='full',state: dict|None=None,prepared=None,on_prepared=None,checkpoint_operation=None,composition_inputs=None)->dict:
     from .context_preparation import prepare_context,_require,normalize_stage,_accept_run,PreparedContext
     _require(not (prepared is not None and state is not None),'Supply state or prepared context, not both.')
     owns_preparation=prepared is None
@@ -214,6 +218,16 @@ def prepared_context(root: Path, run: dict, envelope: dict, item_ids: list[str],
             and prepared.scope['context_max_bytes']==max_bytes and prepared.scope['representation']==representation and prepared.scope['output_mode']==output_mode,
             'Prepared scope differs from this context request.')
     try:
+        if owns_preparation and composition_inputs is not None:
+            # Checkpoint routing is the only per-call scope field; everything else is parent-verified input.
+            scope={k:v for k,v in prepared.scope.items() if k!='checkpoint_operation'}
+            composition_inputs['current']=digest({'root':prepared.root,'journal_version':prepared.journal_version,'scope':scope,
+                'payload':{**prepared.payload,'scope':scope},'source_bindings':prepared.source_bindings})
+            if composition_inputs.get('prior')==composition_inputs['current']:
+                # Identical parent-verified inputs compose to the identical brief; the worker adds nothing.
+                from .context_preparation import assert_preparation_current
+                assert_preparation_current(root,prepared,prepared._state)
+                raise CompositionUnchanged()
         response=_prepared_response(root,prepared)
         if response['status']!='allow':raise WorkflowError(response['reason_code'],'Required context preparation failed.',{'phase':'composition','hook':response,**response.get('details',{})})
         authority={**prepared.payload['envelope'],'preparation':{**prepared.payload['envelope']['preparation'],

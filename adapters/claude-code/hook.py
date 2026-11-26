@@ -12,6 +12,8 @@ from workflow_lib.utf8_io import write_utf8, warn_utf8
 from workflow_lib.hook_envelopes import HookReferenceError
 
 LIMIT=65536
+# Internal DevFlow failures only; authority, protection, budget and reference refusals always block.
+ADVISORY_PROMPT_REASONS=frozenset({'HOOK_OUTPUT_INVALID','HOOK_DEADLINE_EXCEEDED','HOOK_INTERNAL_ERROR'})
 
 
 def main():
@@ -41,6 +43,7 @@ def main():
             if reason=='CONTEXT_BUDGET_EXCEEDED':
                 detail=' '+json.dumps({k:decision[k] for k in ('required_bytes','max_bytes','component_bytes') if k in decision},sort_keys=True,separators=(',',':'))
             write_utf8('DevFlow: '+reason+'. '+decision.get('message','Inspect host status and rework the mapped task.')+detail+'\n',stream=sys.stderr)
+            if event=='UserPromptSubmit' and reason in ADVISORY_PROMPT_REASONS:return 0
             return 2 if event in {'TaskCompleted', 'UserPromptSubmit'} else 0
         if decision.get('brief'):
             from workflow_lib.bootstrap import discover_project

@@ -9,6 +9,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
 from workflow_lib import host_hook, store
+from workflow_lib.lifecycle_hooks import CompositionUnchanged
 from workflow_lib.host_locators import locator_path, write_task_index
 
 
@@ -129,7 +130,12 @@ class PromptHookLatencyTests(unittest.TestCase):
         original = host_hook.host_brief
         observed = []
         def capture(data, binding, **kwargs):
-            view = original(data, binding, **kwargs)
+            try:
+                view = original(data, binding, **kwargs)
+            except CompositionUnchanged:
+                # PERF-2: unchanged inputs stop after parent preparation, before the worker.
+                observed.append((data, kwargs.get('authoritative_state'), None))
+                raise
             observed.append((data, kwargs.get('authoritative_state'), view))
             return view
         for event in ('SessionStart', 'UserPromptSubmit'):
@@ -142,6 +148,9 @@ class PromptHookLatencyTests(unittest.TestCase):
                 self.assertIs(authoritative['data'], data)
                 self.assertEqual(authoritative['version'], 3)
                 self.assertGreaterEqual(authoritative['_context_read_ms'], 0)
+                if view is None:
+                    self.assertEqual((event, decision['reason_code']), ('UserPromptSubmit', 'BRIEF_UNCHANGED'))
+                    continue
                 self.assertGreaterEqual(view['preparation']['preflight_ms'], authoritative['_context_read_ms'])
                 self.assertIn('R1', view['task_view']['required_ids'])
                 self.assertEqual(view['task_view']['coverage']['missing_ids'], [])

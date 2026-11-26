@@ -72,8 +72,12 @@ def evaluate(project_dir, session_id, event, task_id=None):
                     base_document_hash=digest(previous['view']['task_view']))
             else:operation['reason_code']='SCOPE_CHANGED'
         except (WorkflowError,OSError,ValueError,KeyError,TypeError):pass
+    from .lifecycle_hooks import CompositionUnchanged
+    inputs={'prior':prior.get('inputs') if event=='UserPromptSubmit' and isinstance(prior.get('inputs'),str) else None}
     try:
-        brief=host_brief(state,binding,control_root=root,authoritative_state=authoritative,checkpoint_operation=operation)
+        brief=host_brief(state,binding,control_root=root,authoritative_state=authoritative,checkpoint_operation=operation,composition_inputs=inputs)
+    except CompositionUnchanged:
+        return {'status':'inactive','reason_code':'BRIEF_UNCHANGED'}
     except WorkflowError as exc:
         return {'status':'block','reason_code':exc.code,'message':str(exc),'evidence_refs':['journal:'+binding['run_id']],
             **({k:exc.details[k] for k in ('required_bytes','max_bytes','component_bytes') if k in exc.details}
@@ -105,7 +109,7 @@ def evaluate(project_dir, session_id, event, task_id=None):
         if reserved_wire_bytes(brief,context_limit) > 8192:
             return {'status':'block','reason_code':'HOOK_OUTPUT_OVERFLOW','message':'Mandatory control state exceeds inline budget; inspect host brief.'}
     path.parent.mkdir(parents=True,exist_ok=True)
-    _atomic_json(path,{'fingerprint':fingerprint,'checkpoint_id':checkpoint_id})
+    _atomic_json(path,{'fingerprint':fingerprint,'checkpoint_id':checkpoint_id,'inputs':inputs.get('current')})
     from uuid import uuid4
     from .context_metrics import record_context_view
     record_context_view(root,brief,operation_id=uuid4().hex,operation='host.'+event,consumer_id=session_id)

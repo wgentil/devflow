@@ -267,8 +267,16 @@ indexed selected state and exact current-context shards. The helper keeps its
 eight-second deadline.
 A UserPromptSubmit helper timeout emits a best-effort UTF-8 warning and lets the
 prompt continue, without successful-context output. SessionStart timeouts remain
-advisory. An explicit returned policy/context block still blocks the prompt;
-non-timeout helper/launcher failures and malformed mandatory input still block.
+advisory. A returned internal-failure block (`HOOK_OUTPUT_INVALID`,
+`HOOK_DEADLINE_EXCEEDED`, `HOOK_INTERNAL_ERROR`) is advisory on UserPromptSubmit:
+exit 0 with the diagnostic on stderr. Any other returned policy, authority or
+context block (for example `HOOK_REFERENCE_INVALID`, `CONTEXT_SCOPE_CHANGED`,
+`SPEC_NOT_APPROVED`, `CONTEXT_BUDGET_EXCEEDED`) still blocks the prompt;
+helper/launcher failures and malformed mandatory input still block. An uncaught
+exception inside `host hook-evaluate` returns a JSON `HOOK_INTERNAL_ERROR` block.
+When the parent-verified composition inputs equal those of the last delivered
+brief, UserPromptSubmit reports `BRIEF_UNCHANGED` without spawning the
+composition worker; SessionStart always composes.
 TaskCompleted timeouts and errors remain blocking. Descriptor `onFailure: block`
 and the ten-second host limit are unchanged: this is not a host-launch failure
 bypass or a new configurable timeout.
