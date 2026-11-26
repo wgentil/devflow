@@ -99,7 +99,9 @@ Gates default to `exit-status`: exit zero passes; output stays raw. Optional
 `timeout_seconds` is an integer 1–1200 (default 900), capped by remaining run time.
 Invalid values refuse with `INVALID_GATE_TIMEOUT`. Gate and test commands run with a minimal
 environment (PATH, HOME, LANG, LC_ALL, TMPDIR); add project variables with `"env_allow":["JAVA_HOME"]`
-(`--env-allow-json` on `build verify*`). For structured scanners, use
+(`--env-allow-json` on `build verify*`). The GitHub CLI gets its token (`GH_TOKEN`, else
+`GITHUB_TOKEN`) plus `GH_HOST`, `GH_ENTERPRISE_TOKEN`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`,
+`DBUS_SESSION_BUS_ADDRESS`, proxy variables and `SSL_CERT_FILE` when set. For structured scanners, use
 `"contract":{"kind":"json-report","version":1}`; see
 [structured-gate.json](../../docs/examples/structured-gate.json). Version 1 needs
 one JSON object with a `findings` array of nonempty string `id` objects. Only an

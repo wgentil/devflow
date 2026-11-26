@@ -13,6 +13,15 @@ from workflow_lib.store import WorkflowError, transact
 from workflow_lib.verifiers import record_typed_proof, verify_eval_set, verify_iac_apply, verify_iac_plan
 
 
+def typed_client_hash(parsed) -> str:
+    """Client hash of a typed-verifier request; env_allow_json joins it only when given, so older operations replay."""
+    from workflow_lib.document_units import digest
+    values = vars(parsed)
+    if values.get("env_allow_json") is None:
+        values = {key: value for key, value in values.items() if key != "env_allow_json"}
+    return digest(values)
+
+
 def register_commands(parser: argparse.ArgumentParser) -> None:
     build = parser.add_parser("build")
     subcommands = build.add_subparsers(dest="build_command", required=True)
@@ -165,7 +174,7 @@ def _dispatch(parsed: argparse.Namespace) -> dict:
         from workflow_lib.action_policy import enforcement_version
         from workflow_lib.tool_execution import cached
         from workflow_lib.document_units import digest
-        client_hash=digest(vars(parsed))
+        client_hash=typed_client_hash(parsed)
         if run and enforcement_version(run) is not None and parsed.operation_id:
             previous=cached(root,parsed.run_id,parsed.operation_id,client_hash)
             if previous:return previous

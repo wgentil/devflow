@@ -9,9 +9,11 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/workflow/scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workflow_lib.store import WorkflowError
 
 REAL_RUN = subprocess.run
+PINNED_LEGACY_HASH = "e051d1b3004d6b8dc508aac9b47c122c325180d39c6caf3473b95a4f2ce7c42d"
 PLANTED = {"GITHUB_TOKEN": "planted-secret", "GH_TOKEN": "planted-gh", "AWS_SECRET_ACCESS_KEY": "planted-aws"}
 DUMP = [sys.executable, "-c", "import json,os;print(json.dumps(sorted(os.environ)))"]
 
@@ -178,6 +180,127 @@ class RunnerEnvTests(unittest.TestCase):
         self.assertIn("git", message)
         self.assertIn("PATH", message)
         self.assertNotIn("Errno", message)
+
+    def test_bare_command_executes_the_path_binary_that_was_checked(self):
+        from workflow_lib.hardening import verify_gate
+        repo = git_repo(self.root / "repo")
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        tool = bindir / "devflow-check-tool"
+        tool.write_text("#!/bin/sh\necho ok\n")
+        tool.chmod(0o755)
+        calls = []
+
+        def spy(argv, **kwargs):
+            calls.append(argv)
+            return REAL_RUN(argv, **kwargs)
+        with mock.patch.dict(os.environ, {"PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}), \
+                mock.patch("subprocess.run", spy):
+            result = verify_gate(repo, "r", "g", ["devflow-check-tool"])
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(result["argv"], ["devflow-check-tool"])
+        self.assertEqual([c[0] for c in calls if c[0] != "git"], [str(tool)])
+
+    def test_relative_command_cannot_leave_the_repository(self):
+        from workflow_lib.hardening import verify_gate
+        repo = git_repo(self.root / "repo")
+        outside = self.root / "outside"
+        outside.mkdir()
+        tool = outside / "check"
+        tool.write_text("#!/bin/sh\nexit 0\n")
+        tool.chmod(0o755)
+        (repo / "link").symlink_to(outside)
+        (repo / "sneaky").symlink_to(tool)
+        REAL_RUN(["git", "add", "."], cwd=repo, check=True)
+        REAL_RUN(["git", "-c", "user.name=x", "-c", "user.email=x@y", "commit", "-qm", "links"], cwd=repo, check=True)
+        for command in ("../outside/check", "link/check", "./sneaky"):
+            with self.subTest(command=command):
+                self.assertEqual(verify_gate(repo, "r", "g", [command])["failure"], "COMMAND_UNAVAILABLE")
+
+    def test_worker_names_are_defined_once_in_subprocess_env(self):
+        import inspect
+        from workflow_lib import native_models, subprocess_env
+        self.assertEqual(subprocess_env.WORKER_BASE_NAMES, ("PATH", "HOME", "LANG"))
+        self.assertIs(native_models.WORKER_BASE_NAMES, subprocess_env.WORKER_BASE_NAMES)
+        self.assertIs(native_models.WORKER_WINDOWS_NAMES, subprocess_env.WORKER_WINDOWS_NAMES)
+        self.assertNotIn("SYSTEMROOT", inspect.getsource(native_models))
+        windows = set(subprocess_env.WINDOWS_NAMES)
+        self.assertTrue({"SYSTEMROOT", "COMSPEC", "PATHEXT", "WINDIR", "SystemDrive", "ProgramData", "ProgramFiles",
+                         *subprocess_env.WORKER_WINDOWS_NAMES} <= windows)
+        self.assertTrue({"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR"} <= set(subprocess_env.BASE_NAMES))
+
+    def test_github_passes_gh_auth_host_and_proxy_settings(self):
+        from workflow_lib.github_pr import GithubClient
+        names = ["GH_HOST", "GH_ENTERPRISE_TOKEN", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "DBUS_SESSION_BUS_ADDRESS",
+                 "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "SSL_CERT_FILE"]
+        calls = []
+
+        def fake(argv, **kwargs):
+            calls.append(kwargs)
+            return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
+        with mock.patch.dict(os.environ, {name: "v-" + name for name in names}), mock.patch("subprocess.run", fake):
+            GithubClient().api("GET", "/x")
+        env = calls[0]["env"]
+        for name in names:
+            self.assertEqual(env.get(name), "v-" + name)
+        self.assertNotIn("AWS_SECRET_ACCESS_KEY", env)
+
+    def test_env_allow_is_validated_through_the_configure_reducer(self):
+        from workflow_lib.journal_domains import reduce_event
+
+        def configure(env_allow):
+            state = {"runs": {"r": {"status": "active", "plan": {"work_items": [{"repo_id": "repo"}]}}},
+                     "repositories": {"repo": {"location": "/owned"}}}
+            request = {"run_id": "r", "actor_id": "human", "gates": {"g": {
+                "repo_id": "repo", "command": [sys.executable], "env_allow": env_allow}}}
+            return state, reduce_event(state, "domain.harden.configure", {"request": request}, 0)
+        for bad in ("JAVA_HOME", ["A=B"], [3], ["X", "X"]):
+            with self.subTest(bad=bad), self.assertRaises(WorkflowError) as caught:
+                configure(bad)
+            self.assertEqual(caught.exception.code, "INVALID_GATE_ENV_ALLOW")
+        state, first = configure(["JAVA_HOME"])
+        _, second = configure(["JAVA_HOME", "VIRTUAL_ENV"])
+        self.assertEqual(state["runs"]["r"]["hardening_config"]["g"]["env_allow"], ["JAVA_HOME"])
+        self.assertNotEqual(first["config_hash"], second["config_hash"])
+
+
+class TypedClientHashTests(unittest.TestCase):
+    def test_absent_env_allow_keeps_the_pre_change_client_hash(self):
+        from argparse import Namespace
+        from commands.build import typed_client_hash
+        from workflow_lib.document_units import digest
+        args = dict(command="build", build_command="verify-iac-plan", root="/r", run_id="run-1", attempt_id="a",
+                    plan_argv_json="[\"p\"]", policy_argv_json="[\"q\"]", timeout=900, operation_id="op")
+        legacy = digest(args)
+        self.assertEqual(typed_client_hash(Namespace(**args, env_allow_json=None)), legacy)
+        self.assertEqual(legacy, PINNED_LEGACY_HASH)
+        self.assertNotEqual(typed_client_hash(Namespace(**args, env_allow_json='["JAVA_HOME"]')), legacy)
+
+
+class EvidenceEnvAllowTests(unittest.TestCase):
+    def test_verify_cli_env_allow_reaches_command_and_is_recorded(self):
+        from test_evidence import EvidenceTests, ENTRY
+        from workflow_lib.store import read_state
+        case = EvidenceTests("test_build_command_records_proof_and_rejects_stale_tokens")
+        case.setUp()
+        self.addCleanup(case.tearDown)
+        script = ("import json,os;ok='JAVA_HOME' in os.environ and 'GITHUB_TOKEN' not in os.environ;"
+                  "print(json.dumps({'tests':[{'id':'test_target','outcome':'failed' if ok else 'passed'}]}));"
+                  "raise SystemExit(1 if ok else 0)")
+        environment = {**os.environ, "JAVA_HOME": "/opt/java", "GITHUB_TOKEN": "secret"}
+
+        def verify(*extra):
+            return subprocess.run([sys.executable, str(ENTRY), "build", "verify", "--root", str(case.root),
+                "--run-id", "run-1", "--attempt-id", "attempt-1", "--phase", "red",
+                "--argv-json", json.dumps([sys.executable, "-c", script]), "--test-path", "test_target.py",
+                "--target-id", "test_target", *extra], capture_output=True, text=True, env=environment)
+        denied = json.loads(verify().stdout)
+        self.assertFalse(denied["passed"])
+        allowed = json.loads(verify("--env-allow-json", '["JAVA_HOME"]').stdout)
+        self.assertTrue(allowed["passed"], allowed)
+        self.assertEqual(allowed["env_allow"], ["JAVA_HOME"])
+        proofs = read_state(case.root)["data"]["runs"]["run-1"]["verification_proofs"]
+        self.assertEqual([p.get("env_allow") for p in proofs.values()], [["JAVA_HOME"]])
 
 
 if __name__ == "__main__":

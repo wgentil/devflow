@@ -7,7 +7,11 @@ import os
 import subprocess
 
 from .store import WorkflowError
-from .subprocess_env import minimal_env
+from .subprocess_env import minimal_env, pick
+
+# What gh needs beyond its token: Enterprise host and token, config location, keyring bus, proxies, CA bundle.
+GH_SETTINGS = ('GH_HOST', 'GH_ENTERPRISE_TOKEN', 'GH_CONFIG_DIR', 'XDG_CONFIG_HOME', 'DBUS_SESSION_BUS_ADDRESS',
+               'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'SSL_CERT_FILE')
 
 
 class GithubClient:
@@ -16,10 +20,12 @@ class GithubClient:
 
     @staticmethod
     def _token() -> dict[str, str]:
+        extra = pick(GH_SETTINGS)
         for name in ('GH_TOKEN', 'GITHUB_TOKEN'):
             if os.environ.get(name):
-                return {name: os.environ[name]}
-        return {}
+                extra[name] = os.environ[name]
+                break
+        return extra
 
     def api(self, method: str, path: str, body: dict | None = None) -> dict | list:
         if method not in {'GET', 'POST', 'PUT', 'PATCH', 'DELETE'} or not path.startswith('/') or '://' in path:

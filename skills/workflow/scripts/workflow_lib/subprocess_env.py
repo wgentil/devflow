@@ -8,8 +8,11 @@ from pathlib import Path
 
 from .store import WorkflowError
 
-BASE_NAMES = ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR')
-WINDOWS_NAMES = ('SYSTEMROOT', 'COMSPEC', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP')
+# The model-worker allow-list; native_models imports these unchanged.
+WORKER_BASE_NAMES = ('PATH', 'HOME', 'LANG')
+WORKER_WINDOWS_NAMES = ('SYSTEMROOT', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP')
+BASE_NAMES = (*WORKER_BASE_NAMES, 'LC_ALL', 'TMPDIR')
+WINDOWS_NAMES = (*WORKER_WINDOWS_NAMES, 'COMSPEC', 'PATHEXT', 'WINDIR', 'SystemDrive', 'ProgramData', 'ProgramFiles')
 _NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*\Z')
 
 
@@ -37,15 +40,18 @@ def minimal_env(extra: dict[str, str] | None = None, *, allow=None, environment=
 def resolve_command(command: list[str], root: Path, env: dict[str, str]) -> list[str] | None:
     """Argv to execute, or None if unavailable.
 
-    A relative command containing a path separator is resolved against the repository root so the
-    binary checked is the binary executed; bare names are looked up on the environment's PATH.
+    A relative command containing a path separator is resolved against the repository root (and must
+    stay inside it); a bare name is looked up on the environment's PATH. Either way the absolute path
+    that was checked is the one executed.
     """
     first = command[0]
     if os.path.isabs(first):
         return list(command)
     if '/' in first or os.sep in first:
-        target = Path(os.path.normpath(Path(root) / first))
-        if not (target.is_file() and os.access(target, os.X_OK)):
+        base = Path(root).resolve()
+        target = (base / first).resolve()
+        if not (target.is_relative_to(base) and target.is_file() and os.access(target, os.X_OK)):
             return None
         return [str(target), *command[1:]]
-    return list(command) if shutil.which(first, path=env.get('PATH', os.defpath)) else None
+    found = shutil.which(first, path=env.get('PATH', os.defpath))
+    return [found, *command[1:]] if found else None

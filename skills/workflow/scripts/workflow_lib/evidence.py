@@ -147,6 +147,7 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
     from .tool_execution import cached,execution,CURRENT_TOOL
     client_material=[run_id,token,phase,command,test_paths,target_ids,timeout,report_format,red_proof_id,red_run_id]
     if expected_source_identity is not None:client_material.append({'expected_source_identity':expected_source_identity})
+    if env_allow is not None:client_material.append({'env_allow':env_allow})
     client_hash=__import__('hashlib').sha256(__import__('json').dumps(client_material,sort_keys=True).encode()).hexdigest()
     if operation_id and CURRENT_TOOL.get() is None:
         previous=cached(root,run_id,operation_id,client_hash)
@@ -285,6 +286,8 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
              "repository_head": before_repo["head"], "worktree_digest": before_repo["worktree_digest"],
              "test_hashes": before_tests, "target_outcomes": target_outcomes, "test_counts": test_counts, "passed": True,
              "stdout_ref": _blob(root, stdout_raw), "stderr_ref": _blob(root, stderr_raw)}
+    if env_allow is not None:
+        proof["env_allow"] = list(env_allow)
     if integrity_contract is not None:
         from .test_integrity import parse_test_evidence, validate_test_pair
         from .enforcement_live import source_observation
