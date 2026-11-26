@@ -173,7 +173,7 @@ def dispatch(parsed):
         if not protection: raise WorkflowError('PROTECTION_INVENTORY_REQUIRED', 'Declare governing inventory first.')
         observation = observe_protected_changes(Path(subject['repositories'][repo_id]['location']),
             protection['inventory'], protection['baseline'])
-        request = {'run_id': request['run_id'], 'record': {'repo_id': repo_id, 'observation': observation}}
+        request = {'run_id': request['run_id'], 'record': {'repo_id': repo_id, 'observation': observation, 'proposal_version': 2}}
         parsed.expected_version = state['version']
     if parsed.enforcement_command == 'observe-source':
         from workflow_lib.enforcement_live import source_observation

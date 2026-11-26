@@ -1,4 +1,4 @@
-"""Events written before the SEC-5 hardening replay to their original identities.
+"""Events written before the SEC-5 / REPAIR-5 hardening replay to their original identities.
 
 Expected values are literals computed once by running the same inputs through the
 pre-hardening reducer (2482b13); no old code is imported at test time.
@@ -46,6 +46,8 @@ PR_FINDINGS = {  # id -> (definition_hash, finding_hash) under 2482b13
     'f-tags': ('45f624fda05fe30ba870b2dfc05caa2ff7b86c5b784ce9544de2465da90d0cec',
                '7b5d76ecdb2aa78dcf9abdfbb90acb1d0f6981683d411342f478efec682ea8ff'),
 }
+# Two unversioned proposals (A then B) for one shared observation, under 2482b13.
+PROPOSAL_RUN = '4163a33b4c6337e839937b9032dbb54e96b8b83882885c17835aa2405d8dd96b'
 
 
 def stored(events):
@@ -151,6 +153,117 @@ class LegacyFindingIdentityTests(unittest.TestCase):
         result = verify_store(root, full=True)
         self.assertTrue(result['valid'], result)
 
+
+class LegacyProtectedProposalTests(unittest.TestCase):
+    def stream(self, version=None):
+        baseline = {'inventory_hash': 'h', 'files': {}}
+        run = {'id': 'r', 'status': 'active', 'active_attempt': None,
+               'enforcement': {'protocol': 'devflow.python-enforcement/v1', 'policy_version': 1},
+               'repositories': {'A': {'location': '/owned/a'}, 'B': {'location': '/owned/b'}},
+               'protected_inventories': {'A': {'baseline': baseline}, 'B': {'baseline': baseline}}}
+        observation = {'before': baseline, 'baseline_hash': digest(baseline), 'changed_paths': ['x']}
+        observation['observation_hash'] = digest(observation)
+        marker = {} if version is None else {'proposal_version': version}
+        events = [{'id': 'seed', 'kind': 'fixture', 'payload': {'runs': {'r': run}}}] + [
+            {'id': 'propose-' + repo, 'kind': 'domain.enforcement.propose-protected-change',
+             'payload': {'request': {'run_id': 'r', 'record': {'repo_id': repo, 'observation': observation, **marker}}}}
+            for repo in 'AB']
+        return stored(events), observation
+
+    def replay(self, events):
+        from workflow_lib.store import _apply_event, _empty
+        state = _empty()
+        for event in events:
+            _apply_event(state, copy.deepcopy(event), replay=True); state['version'] = event['sequence']
+        return state
+
+    def approve(self, state, observation, repo):
+        from workflow_lib.store import _apply_event
+        event = {'schema_version': 1, 'sequence': state['version'] + 1, 'operation_id': 'approve-' + repo,
+                 'kind': 'domain.enforcement.approve-protected-change', 'payload': {'request': {'run_id': 'r', 'record': {
+                     'observation_hash': observation['observation_hash'], 'repo_id': repo, 'approved': True,
+                     'actor_id': 'user', 'reason': 'r', 'provenance': {'kind': 'user-message', 'ref': 'm'}}}}}
+        _apply_event(copy.deepcopy(state), event)
+
+    def test_legacy_shared_proposal_replays_last_writer(self):
+        events, observation = self.stream()
+        state = self.replay(events)
+        run = state['data']['runs']['r']
+        self.assertEqual(run['protected_change_proposals'],
+                         {observation['observation_hash']: {'repo_id': 'B', 'observation': observation}})
+        self.assertEqual(digest(run), PROPOSAL_RUN)
+        with self.assertRaises(WorkflowError) as caught:
+            self.approve(state, observation, 'A')
+        self.assertEqual(caught.exception.code, 'PROTECTED_CHANGE_BLOCKED')
+        self.approve(state, observation, 'B')
+
+    def test_versioned_shared_proposal_keeps_every_proposer(self):
+        events, observation = self.stream(version=2)
+        state = self.replay(events)
+        proposal = state['data']['runs']['r']['protected_change_proposals'][observation['observation_hash']]
+        self.assertEqual(proposal, {'repo_id': 'A', 'observation': observation, 'proposal_version': 2,
+                                    'repo_ids': ['A', 'B']})
+        for repo in 'AB':
+            self.approve(state, observation, repo)
+
+    def test_unknown_proposal_version_and_supplied_membership_refused(self):
+        from workflow_lib.store import _apply_event
+        events, observation = self.stream(version=3)
+        with self.assertRaises(WorkflowError):
+            self.replay(events[:2])
+        events, observation = self.stream(version=2)
+        events[1]['payload']['request']['record']['repo_ids'] = ['A', 'B']
+        with self.assertRaises(WorkflowError):
+            self.replay(events[:2])
+
+    def test_legacy_proposal_projection_passes_full_verify(self):
+        from workflow_lib import store, sqlite_store
+        from workflow_lib.storage_maintenance import verify_store
+        events, observation = self.stream()
+        root = self.enterContext(owned_control())
+        sqlite_store.initialize_store(root)
+        with patch.object(store, '_guard_enforcement_transaction'):
+            for event in events:
+                store.transact(root, event['sequence'] - 1, event['operation_id'],
+                               {'kind': event['kind'], 'payload': event['payload']})
+        run = store.read_state(root)['data']['runs']['r']
+        self.assertEqual(digest(run), PROPOSAL_RUN)
+        result = verify_store(root, full=True)
+        self.assertTrue(result['valid'], result)
+
+    def test_propose_command_marks_new_records_version_2(self):
+        import json, subprocess, tempfile
+        from workflow_lib import store, sqlite_store
+        from workflow_lib.storage_maintenance import verify_store
+        def cli(base, *args, request):
+            path = base / 'request.json'; path.write_text(json.dumps(request))
+            result = subprocess.run([sys.executable, str(ROOT / 'skills/workflow/scripts/run.py'), 'enforcement',
+                                     *map(str, args), '--input', str(path)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); root = base / 'control'; sqlite_store.initialize_store(root); repo = base / 'repo'; repo.mkdir()
+            for argv in (['init', '-q'], ['config', 'user.email', 'fixture@example.invalid'], ['config', 'user.name', 'Fixture']):
+                subprocess.run(['git', *argv], cwd=repo, check=True)
+            target = repo / 'acceptance.py'; target.write_text('original rule')
+            subprocess.run(['git', 'add', '.'], cwd=repo, check=True)
+            subprocess.run(['git', 'commit', '-qm', 'fixture baseline'], cwd=repo, check=True)
+            run = {'id': 'r', 'state_version': 0, 'status': 'active', 'governing_digest': 'g',
+                   'repositories': {'repo': {'location': str(repo)}}}
+            store.transact(root, 0, 'seed', {'kind': 'fixture', 'payload': {'runs': {'r': run}}})
+            cli(base, 'adopt', '--root', root, '--operation-id', 'adopt', request={'run_id': 'r', 'authorization': {
+                'approved': True, 'actor_id': 'fixture-user', 'run_id': 'r', 'state_version': 0}})
+            inventory = {'paths': ['acceptance.py'], 'governing_digest': 'g'}
+            cli(base, 'protect-inventory', '--root', root, '--operation-id', 'inventory', request={'run_id': 'r', 'record': {
+                'repo_id': 'repo', 'inventory': inventory, 'authorization': {'approved': True, 'actor_id': 'fixture-user',
+                    'reason': 'declared acceptance contract', 'governing_digest': 'g', 'inventory_hash': digest(inventory)}}})
+            target.write_text('candidate rule')
+            cli(base, 'propose-protected-change', '--root', root, '--operation-id', 'proposal',
+                request={'run_id': 'r', 'record': {'repo_id': 'repo'}})
+            proposals = store.read_state(root)['data']['runs']['r']['protected_change_proposals']
+            self.assertEqual([row.get('proposal_version') for row in proposals.values()], [2])
+            self.assertNotIn('repo_ids', next(iter(proposals.values())))
+            result = verify_store(root, full=True)
+            self.assertTrue(result['valid'], result)
 
 if __name__ == '__main__':
     unittest.main()

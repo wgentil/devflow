@@ -186,7 +186,9 @@ repository proposes an identical protected-change observation, its `repo_id` joi
 the retained proposal's `repo_ids`; approval must name a proposing repository, and
 a repository's receipt is accepted only when that repository is listed on the proposal.
 Membership is reducer-owned: a proposal record that supplies `repo_ids` is refused, so a
-repository joins only through its own proposal.
+repository joins only through its own proposal. The command records `proposal_version: 2`;
+other versions are refused. Workflow-journal proposals without a version were written before
+membership existed and replay as before: the latest proposing repository replaces the earlier one.
 
 Workflow actions take `--root` and `--input`; mutations require explicit
 `--operation-id` and may use `--expected-version`. `decide` reads persisted state;
