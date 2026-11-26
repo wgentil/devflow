@@ -214,6 +214,9 @@ def ingest_report_findings(subject,review):
                 'required_perspectives':list(extra),'reason':confirmation.get('reason'),'evidence_refs':confirmation.get('evidence_refs',[])})
 
     for raw in normalized_findings(review):
+        raw={k:v for k,v in raw.items() if k!='human_decision'}
+        if review.get('role')=='pr' and 'external' in (raw.get('source_tags') or []):
+            updated.setdefault('external_finding_packages',{})[raw['id']]=review['package_hash']
         need(raw.get('status','open')=='open','Reports cannot resolve, waive or reject their own findings.')
         item_id=raw.get('item_id',review.get('item_id'))
         need(not item_id or item_id in known,'Finding must reference a known affected item.')
@@ -229,7 +232,6 @@ def ingest_report_findings(subject,review):
             if existing.get('status')=='resolved':
                 existing.setdefault('resolution_history',[]).append(deepcopy(existing.get('resolution')))
                 existing.pop('resolution',None);existing.update(status='open',reopened_by=review['review_id'])
-            existing.setdefault('provenance',{})['latest_package_hash']=review['package_hash']
             if deferred:existing.update(status='deferred',disposition_record={**deepcopy(raw['disposition']),'review_id':review['review_id'],'source_identity':subject['source_identity']})
             continue
         obligations=raw.get('obligations') or [raw['id']]

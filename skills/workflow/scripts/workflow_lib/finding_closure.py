@@ -24,12 +24,12 @@ def validate_user_authority(subject: dict, authorization: dict) -> None:
                 | set(actors.values() if isinstance(actors, dict) else []))
     if authorization.get('actor_id') in excluded:
         raise WorkflowError('WAIVER_INDEPENDENCE_REQUIRED',
-                            'A waiver must come from an actor independent of the run: not an implementer, run actor or reviewer.')
+                            'A user decision must come from an actor independent of the run: not an implementer, run actor or reviewer.')
     provenance = authorization.get('provenance')
     if (not isinstance(provenance, dict) or provenance.get('kind') != 'user-message'
             or not isinstance(provenance.get('ref'), str) or not provenance['ref'].strip()):
         raise WorkflowError('WAIVER_PROVENANCE_REQUIRED',
-                            "A waiver needs provenance {kind: 'user-message', ref} naming the user's message.")
+                            "A user decision needs provenance {kind: 'user-message', ref} naming the user's message.")
 
 
 def validate_waiver_authority(subject: dict, finding: dict, authorization: dict) -> None:

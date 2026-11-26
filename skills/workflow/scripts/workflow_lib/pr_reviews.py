@@ -258,6 +258,8 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
     findings = report.get('findings')
     if not isinstance(findings, list):
         raise ValueError('PR findings must be an array')
+    findings = [{k: v for k, v in row.items() if k != 'human_decision'} if isinstance(row, dict) else row
+                for row in findings]
     ids = set()
     for finding in findings:
         if (not isinstance(finding, dict) or not isinstance(finding.get('id'), str)
@@ -377,12 +379,14 @@ def record_pr_human_decision(run: dict, package_hash: str, actor_id: str,
         raise ValueError('human choice must answer a current review finding option')
     actors = set(run.get('actors', {}).values()) | set(run.get('implementer_actors', []))
     actors.update(row.get('actor_id') for row in run.get('reviews', {}).get('pr', []))
+    external = 'external' in (finding.get('source_tags') or [])
+    if external:
+        from .finding_closure import validate_user_authority
+        validate_user_authority({**run, 'reviewer_actors': [*run.get('reviewer_actors', []), *actors]},
+                                {'actor_id': actor_id, 'provenance': provenance})
     if not isinstance(actor_id, str) or not actor_id.strip() or actor_id in actors:
         raise ValueError('human decision actor must be distinct from implementer and reviewer')
-    if external_only:
-        from .finding_closure import validate_user_authority
-        validate_user_authority(run, {'actor_id': actor_id, 'provenance': provenance})
-    elif actor_id != finding.get('owner'):
+    if not external_only and actor_id != finding.get('owner'):
         raise ValueError('human decision must be recorded by the named owner')
     if not isinstance(rationale, str) or not rationale.strip():
         raise ValueError('human decision requires rationale')
@@ -397,7 +401,7 @@ def record_pr_human_decision(run: dict, package_hash: str, actor_id: str,
             'finding_id': finding_id, 'actor_id': actor_id, 'choice': choice,
             'effect': option['effect'],
             'rationale': rationale.strip()}
-    if external_only:
+    if external:
         body['provenance'] = provenance
     body['id'] = _hash(body)
     return body

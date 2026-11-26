@@ -168,12 +168,77 @@ class UntrustedEnvelopeTests(unittest.TestCase):
                       'findings': [{**base, 'source_tags': ['external']}]}
             subject.update(ingest_report_findings(subject, review))
         self.assertEqual(len(subject['unresolved_findings']), 1)
+        self.assertEqual(subject['external_finding_packages'], {'f1': 'P2'})
         def decided(pkg):
             return [{'package_hash': pkg, 'finding_id': 'f1', 'effect': 'accept'}]
         subject['pr_human_decisions'] = decided('P1')
         self.assertEqual(repair_decision(subject, 1)['reason_code'], 'EXTERNAL_FINDING_HUMAN_DECISION')
         subject['pr_human_decisions'] = decided('P2')
         self.assertEqual(repair_decision(subject, 1)['reason_code'], 'REPAIR_AVAILABLE')
+
+    def _hdr_run(self, owner):
+        run, reviewer, report = self._package()
+        report['verdict'] = 'human-decision-required'
+        report['findings'][0].update(question='q', impact='i', recommendation='r', owner=owner, options=[
+            {'choice': 'ok', 'consequence': 'c', 'effect': 'accept'},
+            {'choice': 'no', 'consequence': 'c', 'effect': 'reject'}])
+        run['reviewer_actors'] = ['rev-1']
+        run['reviews'] = {'pr': [record_pr_review(run, 'pkg', reviewer, report)]}
+        return run
+
+    def test_owner_route_for_external_finding_needs_user_authority(self):
+        from skills.workflow.scripts.workflow_lib.pr_reviews import record_pr_human_decision
+        from skills.workflow.scripts.workflow_lib.store import WorkflowError
+        for owner, code in (('invented-owner', 'WAIVER_PROVENANCE_REQUIRED'), ('rev-1', 'WAIVER_INDEPENDENCE_REQUIRED')):
+            run = self._hdr_run(owner)
+            with self.assertRaises(WorkflowError) as ctx:
+                record_pr_human_decision(run, 'pkg', owner, 'f1', 'ok', 'why')
+            self.assertEqual(ctx.exception.code, code)
+        run = self._hdr_run('human')
+        with self.assertRaisesRegex(ValueError, 'named owner'):
+            record_pr_human_decision(run, 'pkg', 'other', 'f1', 'ok', 'why',
+                                     provenance={'kind': 'user-message', 'ref': 'm'})
+        self.assertEqual(record_pr_human_decision(run, 'pkg', 'human', 'f1', 'ok', 'why',
+                         provenance={'kind': 'user-message', 'ref': 'm'})['effect'], 'accept')
+
+    def test_pr_reviewer_actor_refused_with_gate1_code(self):
+        from skills.workflow.scripts.workflow_lib.pr_reviews import record_pr_human_decision
+        from skills.workflow.scripts.workflow_lib.store import WorkflowError
+        run = self._external_run()
+        with self.assertRaises(WorkflowError) as ctx:
+            record_pr_human_decision(run, 'pkg', 'fresh', 'f1', 'accept', 'why',
+                                     provenance={'kind': 'user-message', 'ref': 'm'})
+        self.assertEqual(ctx.exception.code, 'WAIVER_INDEPENDENCE_REQUIRED')
+
+    def test_reviewer_supplied_human_decision_does_not_unblock(self):
+        run, reviewer, report = self._package()
+        report['verdict'] = 'changes-requested'
+        report['findings'][0]['human_decision'] = {'x': 1}
+        review = record_pr_review(run, 'pkg', reviewer, report)
+        self.assertNotIn('human_decision', review['findings'][0])
+        run.update(status='active', actors={'implementer': 'dev'}, repair_policy={'enabled': True, 'max_attempts': 3,
+                   'max_elapsed_ms': 10**9, 'max_estimated_cost': 10},
+                   unresolved_findings=[{**review['findings'][0], 'human_decision': {'x': 1}, 'status': 'open',
+                                         'provenance': {'package_hash': 'pkg'}}])
+        self.assertEqual(repair_decision(run, 1)['reason_code'], 'EXTERNAL_FINDING_HUMAN_DECISION')
+
+    def test_rereport_keeps_finding_hash_and_uses_run_level_map(self):
+        from skills.workflow.scripts.workflow_lib.adversarial_reviews import ingest_report_findings
+        from skills.workflow.scripts.workflow_lib.finding_closure import finding_hash
+        base = {'id': 'f1', 'severity': 'minor', 'path': 'a.py', 'line': 1, 'reason': 'r',
+                'acceptance_condition': 'c', 'evidence_refs': ['e'], 'failure_scenario': 'f',
+                'impact': 'i', 'requested_correction': 'fix'}
+        subject = {'plan': {'work_items': []}, 'source_identity': 'x'}
+        hashes = []
+        for pkg in ('P1', 'P2'):
+            review = {'review_id': 'r-' + pkg, 'perspective': 'code', 'role': 'pr', 'package_hash': pkg,
+                      'actor_id': 'a', 'invocation_ref': 'i', 'verdict': 'changes-requested',
+                      'findings': [{**base, 'source_tags': ['external']}]}
+            subject.update(ingest_report_findings(subject, review))
+            hashes.append(finding_hash(subject['unresolved_findings'][0]))
+        self.assertEqual(hashes[0], hashes[1])
+        self.assertEqual(subject['external_finding_packages'], {'f1': 'P2'})
+        self.assertNotIn('latest_package_hash', subject['unresolved_findings'][0]['provenance'])
 
     def test_untagged_finding_refuses_external_decision(self):
         from skills.workflow.scripts.workflow_lib.pr_reviews import record_pr_human_decision
