@@ -31,7 +31,12 @@ reference; future GC must use proven reachability rather than age.
 a supported versioned manifest or an incomplete maintenance intent. It does not
 initialize missing roots or repair incomplete layouts. Physical paths are derived
 from validated identities and confined to the selected root; symlink/junction
-escapes are rejected. A format manifest alone does not prove database integrity;
+escapes are rejected with `STORAGE_PATH_INVALID`, including a control root that is
+itself a link or sits behind a linked directory inside the project. A control root
+holding git-tracked files is refused with `CONTROL_ROOT_TRACKED`, so repository
+content never supplies control state (checked once per root per process; non-git
+projects and untracked roots, including ones outside the project, are unaffected).
+A format manifest alone does not prove database integrity;
 the indexed database reader verifies schema, root/layout identity and matching
 event/projection heads on each transaction.
 

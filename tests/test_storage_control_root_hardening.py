@@ -1,0 +1,43 @@
+"""The control root must never be authorised by repository content."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'skills/workflow/scripts'));sys.path.insert(0,str(ROOT/'skills/workflow/scripts/commands'))
+from workflow_lib.bootstrap import initialize_project
+from workflow_lib.storage_access import read_current
+from workflow_lib.store import WorkflowError
+
+def git(project,*args):
+    subprocess.run(['git','-C',str(project),'-c','user.name=t','-c','user.email=t@example.invalid',*args],check=True,capture_output=True)
+
+class ControlRootHardeningTests(unittest.TestCase):
+    def setUp(self):
+        self.base=Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.project=self.base/'project';self.project.mkdir();git(self.project,'init','-q')
+    def test_tracked_control_root_refused(self):
+        control=self.project/'.devflow/control';control.mkdir(parents=True);(control/'x').write_text('x',encoding='utf-8')
+        git(self.project,'add','-f','.devflow/control/x');git(self.project,'commit','-qm','track')
+        with self.assertRaises(WorkflowError) as caught:initialize_project(self.project,None,'op-1',None)
+        self.assertEqual(caught.exception.code,'CONTROL_ROOT_TRACKED')
+        with self.assertRaises(WorkflowError) as caught:read_current(control)
+        self.assertEqual(caught.exception.code,'CONTROL_ROOT_TRACKED')
+    def test_symlinked_control_root_refused_and_target_untouched(self):
+        target=self.base/'x';target.mkdir();(self.project/'.devflow').mkdir()
+        try:os.symlink(target,self.project/'.devflow/control',target_is_directory=True)
+        except (OSError,NotImplementedError):self.skipTest('platform cannot create symlinks')
+        with self.assertRaises(WorkflowError) as caught:initialize_project(self.project,None,'op-1',None)
+        self.assertEqual(caught.exception.code,'STORAGE_PATH_INVALID')
+        self.assertEqual(list(target.iterdir()),[])
+    def test_untracked_root_still_works(self):
+        result=initialize_project(self.project,None,'op-1',None)
+        self.assertEqual(Path(result['control_root']),self.project/'.devflow/control')
+        self.assertEqual(read_current(self.project/'.devflow/control')['version'],1)
+    def test_untracked_root_outside_project_still_works(self):
+        outside=self.base/'elsewhere'/'control'
+        result=initialize_project(self.project,outside,'op-1',None)
+        self.assertEqual(Path(result['control_root']),outside)
+        self.assertEqual(read_current(outside)['version'],1)
+if __name__=='__main__':unittest.main()

@@ -51,6 +51,8 @@ def initialize_project(project_dir: Path, control_root: Path | None, operation_i
         raise WorkflowError('OPERATION_ID_REQUIRED', 'Initialization requires an explicit operation ID.')
     project = discover_project(project_dir)
     root = control_root.expanduser().resolve() if control_root else project / '.devflow/control'
+    from .storage_format import _assert_control_root_safe
+    _assert_control_root_safe(project, root)
     from .releases import PACKAGE_ROOT
     if root.is_relative_to(PACKAGE_ROOT):
         raise WorkflowError('INSTALLED_ROOT_READ_ONLY', 'Control state must be outside the installed package.')

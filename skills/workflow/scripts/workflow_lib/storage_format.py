@@ -1,8 +1,10 @@
 """Versioned control layout detection; reading a root never initializes it."""
 from pathlib import Path
 import json
+import os
 import re
 import stat
+import subprocess
 
 from .store import WorkflowError
 
@@ -15,12 +17,63 @@ DATABASE_FILE = 'store-v2/control.sqlite3'
 LEGACY_GUARD = {'schema_version': 2, 'sequence': 1, 'operation_id': 'storage-v2-guard',
                 'kind': 'storage.upgrade-required', 'payload': {}}
 
+_TRACKED_CLEAR = set()  # (project, root) pairs already proven untracked in this process
+
+
+def _is_link(info) -> bool:
+    attributes = getattr(info, 'st_file_attributes', 0)
+    return stat.S_ISLNK(info.st_mode) or bool(attributes & 0x400 and getattr(info, 'st_reparse_tag', 0) & 0x20000000)
+
+
+def _enclosing_project(root: Path) -> Path | None:
+    for parent in root.parents:
+        if (parent / '.git').exists():
+            return parent
+    return None
+
+
+def _assert_control_root_safe(project_root: Path | None, control_root: Path) -> None:
+    """Refuse a control root that repository content could redirect or ship.
+
+    Every component from the project root down to the control root (or just the
+    root itself when it lies outside the project) must not be a link, and in a
+    git project the root must hold no tracked files. The git check runs once per
+    root per process.
+    """
+    control_root = Path(os.path.abspath(control_root))
+    project = Path(os.path.abspath(project_root)) if project_root else _enclosing_project(control_root)
+    chain = [control_root]
+    if project is not None and control_root.is_relative_to(project):
+        chain = [control_root, *(p for p in control_root.parents if p != project and p.is_relative_to(project))]
+    for item in chain:
+        try:info = item.lstat()
+        except FileNotFoundError:continue
+        if _is_link(info):
+            raise WorkflowError('STORAGE_PATH_INVALID', 'The control root must not be or pass through a link.')
+    if project is None or not (project / '.git').exists() or not control_root.is_relative_to(project):
+        return
+    key = (str(project), str(control_root))
+    if key in _TRACKED_CLEAR:
+        return
+    try:
+        listed = subprocess.run(['git', 'ls-files', '--', str(control_root.relative_to(project))], cwd=project,
+                                capture_output=True, text=True, encoding='utf-8', timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return  # git unavailable: treat as a non-git project
+    if listed.returncode == 0 and listed.stdout.strip():
+        raise WorkflowError('CONTROL_ROOT_TRACKED', 'The control root holds files tracked by git; repository content must not supply control state.')
+    _TRACKED_CLEAR.add(key)
+
 
 def confined_path(root: Path, relative: str, *, create_parents: bool = False) -> Path:
     part = Path(relative)
     if part.is_absolute() or '..' in part.parts or '\\' in relative:
         raise WorkflowError('STORAGE_PATH_INVALID', 'Storage paths must stay within the selected control root.')
     root = Path(root)
+    try:root_info = root.lstat()
+    except FileNotFoundError:root_info = None
+    if root_info is not None and _is_link(root_info):
+        raise WorkflowError('STORAGE_PATH_INVALID', 'The control root must not be a link.')
     if create_parents:
         # Resolve an existing root: Windows may spell a missing path differently
         # while another publisher is creating its ancestors.
@@ -53,6 +106,7 @@ def confined_path(root: Path, relative: str, *, create_parents: bool = False) ->
 
 
 def detect_layout(root: Path) -> dict:
+    _assert_control_root_safe(None, Path(root))
     root = Path(root).resolve()
     manifest = confined_path(root, FORMAT_FILE)
     intent = confined_path(root, INTENT_FILE)
