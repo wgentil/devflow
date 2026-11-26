@@ -267,6 +267,64 @@ class RunnerEnvTests(unittest.TestCase):
         self.assertNotEqual(first["config_hash"], second["config_hash"])
 
 
+import contextlib
+
+
+@contextlib.contextmanager
+def inline_code_on_stdin(code: str):
+    """Put `code` on this process's fd 0, as a parent shell might, so an inheriting `-` script would run it."""
+    with tempfile.TemporaryFile() as source:
+        source.write(code.encode("utf-8"))
+        source.seek(0)
+        saved = os.dup(0)
+        os.dup2(source.fileno(), 0)
+        try:
+            yield
+        finally:
+            os.dup2(saved, 0)
+            os.close(saved)
+
+
+class RunnerInputTests(unittest.TestCase):
+    """Runner inputs: commands get no stdin (`python3 - t.py` cannot run inline code); relative PATH entries resolve in the repository."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = git_repo(Path(temp.name) / "repo")
+        self.marker = Path(temp.name) / "inline-ran"
+        self.code = f"open({str(self.marker)!r}, 'w').write('x')\n"
+
+    def test_relative_path_entry_resolves_against_the_repository(self):
+        from workflow_lib.subprocess_env import resolve_command
+        tool = self.repo / "bin" / "devflow-relative-tool"
+        tool.parent.mkdir()
+        tool.write_text("#!/bin/sh\nexit 0\n")
+        tool.chmod(0o755)
+        decoy_root = Path(tempfile.mkdtemp(dir=self.repo.parent))
+        (decoy_root / "bin").mkdir()
+        decoy = decoy_root / "bin" / "devflow-relative-tool"
+        decoy.write_text("#!/bin/sh\nexit 1\n")
+        decoy.chmod(0o755)
+        here = os.getcwd()
+        os.chdir(decoy_root)
+        self.addCleanup(os.chdir, here)
+        resolved = resolve_command(["devflow-relative-tool", "x"], self.repo, {"PATH": "bin"})
+        self.assertEqual(resolved, [str(tool.resolve()), "x"])
+
+    def test_gate_command_does_not_read_inline_code_from_stdin(self):
+        from workflow_lib.hardening import verify_gate
+        with inline_code_on_stdin(self.code):
+            verify_gate(self.repo, "r", "g", [sys.executable, "-", "t.py"])
+        self.assertFalse(self.marker.exists(), "the gate ran inline code read from stdin")
+
+    def test_verifier_command_does_not_read_inline_code_from_stdin(self):
+        from workflow_lib import verifiers
+        with inline_code_on_stdin(self.code):
+            verifiers._run([sys.executable, "-", "t.py"], self.repo, 10)
+        self.assertFalse(self.marker.exists(), "the verifier ran inline code read from stdin")
+
+
 class TypedClientHashTests(unittest.TestCase):
     def test_absent_env_allow_keeps_the_pre_change_client_hash(self):
         from argparse import Namespace

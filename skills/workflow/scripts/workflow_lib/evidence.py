@@ -310,7 +310,7 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         remaining=remaining_seconds(read_current(root,run_id=run_id)['data']['runs'][run_id],int(time.time()*1000))
         if remaining is not None:timeout=min(timeout,remaining)
         mark_tool_started()
-        completed = subprocess.run(argv, cwd=repo, capture_output=True, env=env,
+        completed = subprocess.run(argv, cwd=repo, capture_output=True, env=env, stdin=subprocess.DEVNULL,
                                    timeout=timeout, check=False)
         mark_tool_ended()
         exit_code, stdout_raw, stderr_raw = completed.returncode, completed.stdout, completed.stderr

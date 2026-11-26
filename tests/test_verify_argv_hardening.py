@@ -76,6 +76,13 @@ class VerifyArgvTests(unittest.TestCase):
         self.assertTrue(self.capture("RED", self.runner("failed", "./test_target.py"))["passed"])
         self.assertTrue(self.capture("RED", self.runner("failed", "--file=test_target.py"))["passed"])
 
+    def test_verification_does_not_read_inline_code_from_stdin(self):
+        from test_subprocess_env_hardening import inline_code_on_stdin
+        marker = self.tools / "inline-ran"
+        with inline_code_on_stdin(f"open({str(marker)!r}, 'w').write('x')\n"):
+            self.capture("RED", [sys.executable, "-", "test_target.py"])
+        self.assertFalse(marker.exists(), "verification ran inline code read from stdin")
+
     def test_hashed_runner_config_satisfies_binding(self):
         (self.repo / "runner.cfg").write_text("[run]\nfiles = test_target.py\n")
         (self.repo / "empty.cfg").write_text("[run]\nfiles =\n")

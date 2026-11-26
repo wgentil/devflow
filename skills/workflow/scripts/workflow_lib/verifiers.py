@@ -24,7 +24,8 @@ def _run(argv: list[str], cwd: Path, timeout: int, *, structured: bool = False, 
         resolved = resolve_command(argv, cwd, env)
         if resolved is None:
             return {"passed": False, "failure": "COMMAND_FAILED", "detail": "command not found"}
-        result = subprocess.run(resolved, cwd=cwd, capture_output=True, timeout=timeout, check=False, env=env)
+        result = subprocess.run(resolved, cwd=cwd, capture_output=True, timeout=timeout, check=False, env=env,
+                                stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return {"passed": False, "failure": "TIMEOUT"}
     except OSError as exc:

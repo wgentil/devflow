@@ -58,7 +58,16 @@ def resolve_command(command: list[str], root: Path, env: dict[str, str]) -> list
         if not (target.is_relative_to(base) and target.is_file() and os.access(target, os.X_OK)):
             return None
         return [str(target), *command[1:]]
-    found = shutil.which(first, path=env.get('PATH', os.defpath))
+    base = Path(root).resolve()
+    # Relative PATH entries (and a relative result) mean the repository, where the command runs, never
+    # this process's working directory; the absolute path checked here is hashed and executed.
+    search = os.pathsep.join(entry if os.path.isabs(entry) else str(base / entry)
+                             for entry in env.get('PATH', os.defpath).split(os.pathsep))
+    found = shutil.which(first, path=search)
+    if found and not os.path.isabs(found):
+        found = str(base / found)
+        if not (os.path.isfile(found) and os.access(found, os.X_OK)):
+            return None
     return [found, *command[1:]] if found else None
 
 

@@ -45,7 +45,7 @@ def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict
    details.update(stdout_base64=base64.b64encode(stdout).decode("ascii"),stderr_base64=base64.b64encode(stderr).decode("ascii"),stdout_bytes=len(stdout),stderr_bytes=len(stderr))
   return details
  try:
-  started();result=subprocess.run(argv,cwd=root,capture_output=True,timeout=timeout,check=False,env=env);ended()
+  started();result=subprocess.run(argv,cwd=root,capture_output=True,timeout=timeout,check=False,env=env,stdin=subprocess.DEVNULL);ended()
  except subprocess.TimeoutExpired as exc:return failed_command(exc,True)
  except OSError as exc:return failed_command(exc,False)
  digest=hashlib.sha256(result.stdout+result.stderr).hexdigest()
