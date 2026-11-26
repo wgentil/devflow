@@ -156,6 +156,57 @@ class VerifyArgvTests(unittest.TestCase):
                         ["uv", "run", "pytest", "-c", "cfg"]):
             self.assertIsNone(forbidden_interpreter(command), command)
 
+    def test_uncertain_launcher_forms_fail_closed(self):
+        from workflow_lib.subprocess_env import forbidden_interpreter
+        cases = {("env", "-", "bash", "-c", "x"): "env -", ("env", "-S", "bash -c x"): "env -S",
+                 ("env", "--split-string=bash -c x"): "env --split-string", ("env", "-P", "/bin", "bash", "-c", "x"): "env -P",
+                 ("env", "--frobnicate", "bash"): "env --frobnicate", ("npx", "-c", "bash -c x"): "npx -c",
+                 ("npx", "--call", "bash -c x"): "npx --call", ("uv", "run", "--with-editable", ".", "bash", "-c", "x"): "uv run --with-editable",
+                 ("uv", "run", "--mystery", "bash"): "uv run --mystery", ("timeout", "--odd", "5", "bash"): "timeout --odd",
+                 ("nice", "-z", "bash"): "nice -z", ("command", "-v", "bash"): "command -v", ("exec", "-q", "bash"): "exec -q",
+                 ("/usr/bin/env", "-S", "sh -c x"): "env -S"}
+        for command, label in cases.items():
+            with self.subTest(command=command):
+                self.assertEqual(forbidden_interpreter(list(command)), label)
+                self.refused("VERIFY_INTERPRETER_FORBIDDEN", "RED", [*command, "test_target.py"])
+        # Recognised forms keep unwrapping, and an exact launcher form can be allow-listed.
+        for command in (["env", "-i", "-u", "HOME", "--unset=PATH", "X=1", "python3", "s.py"], ["npx", "-y", "--package=x", "tool"],
+                        ["timeout", "--signal=KILL", "-k", "1", "5", "python3", "s.py"], ["nice", "-n5", "python3", "s.py"],
+                        ["uv", "run", "--with", "pytest", "--isolated", "pytest"]):
+            self.assertIsNone(forbidden_interpreter(command), command)
+        self.update_run(verify_interpreter_allow=["env -S"])
+        self.assertTrue(self.capture("RED", ["env", "-S", f"{sys.executable} {self.reporter} failed", "test_target.py"])["passed"])
+        from workflow_lib.subprocess_env import validate_interpreter_allow
+        self.assertEqual(validate_interpreter_allow(["env -S", "uv run --mystery", "python -c"]), ["env -S", "uv run --mystery", "python -c"])
+        with self.assertRaises(WorkflowError):
+            validate_interpreter_allow(["sudo -s"])
+
+    def test_repository_relative_symlink_to_shell_refused_directly_and_wrapped(self):
+        (self.repo / "tools").mkdir()
+        (self.repo / "tools" / "harmless-name").symlink_to("/bin/bash")
+        (self.repo / "tools" / "runner").symlink_to(os.path.realpath(sys.executable))
+        for command in (["tools/harmless-name", "-c", "x"], ["timeout", "5", "tools/harmless-name", "-c", "x"],
+                        ["./tools/runner", "-c", "x"], ["env", "tools/runner", "-c", "x"]):
+            with self.subTest(command=command):
+                self.refused("VERIFY_INTERPRETER_FORBIDDEN", "RED", [*command, "test_target.py"])
+
+    def test_interpreter_names_compare_case_insensitively(self):
+        from workflow_lib.subprocess_env import forbidden_interpreter
+        self.assertEqual(forbidden_interpreter(["BASH", "-c", "x"]), "bash")
+        self.assertEqual(forbidden_interpreter(["/bin/BASH", "-c", "x"]), "bash")
+        self.assertEqual(forbidden_interpreter(["ENV", "Sh", "-c", "x"]), "sh")
+        self.assertEqual(forbidden_interpreter(["Python3", "-c", "x"]), "python -c")
+
+    def test_dot_slash_mention_binds_in_runner_config(self):
+        (self.repo / "tests").mkdir()
+        (self.repo / "tests" / "a.py").write_text("# locked\n")
+        (self.repo / "dot.cfg").write_text("files = ./tests/a.py\n")
+        (self.repo / "dotweak.cfg").write_text("files = x./tests/a.py\n")
+        self.commit()
+        self.assertTrue(self.capture("RED", self.runner("failed", "dot.cfg"), ("tests/a.py", "dot.cfg"))["passed"])
+        self.assertTrue(self.capture("RED", self.runner("failed", "dot.cfg"), ("./tests/a.py", "dot.cfg"))["passed"])
+        self.refused("VERIFY_ARGV_UNBOUND", "RED", self.runner("failed", "dotweak.cfg"), ("tests/a.py", "dotweak.cfg"))
+
     def test_node_option_value_forms_refused(self):
         for command in (["node", "--eval=1", "test_target.py"], ["node", "--print=1", "test_target.py"]):
             with self.subTest(command=command):

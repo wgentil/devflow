@@ -65,8 +65,8 @@ NOOP_SCRIPTS = ('true', ':', 'exit 0', 'exit')
 
 
 def _program(command: list[str]) -> str:
-    name = re.split(r'[\\/]', command[0])[-1]
-    return name[:-4] if name.lower().endswith('.exe') else name
+    name = re.split(r'[\\/]', command[0])[-1].lower()  # Case-insensitive filesystems run BASH as bash.
+    return name[:-4] if name.endswith('.exe') else name
 
 
 def _inline_option(arguments, inline, consumes) -> bool:
@@ -95,49 +95,66 @@ def _inline_option(arguments, inline, consumes) -> bool:
     return False
 
 
-# Transparent launchers: (options that take a value, leading positionals before the wrapped command).
-_LAUNCHERS = {'env': (('-u', '--unset', '-C', '--chdir', '-S', '--split-string'), 0),
-              'npx': (('-p', '--package', '-c', '--call'), 0),
-              'timeout': (('-s', '--signal', '-k', '--kill-after'), 1),
-              'nice': (('-n', '--adjustment'), 0), 'command': ((), 0), 'exec': (('-a',), 0)}
-_UV_RUN_VALUES = ('--with', '--with-requirements', '--python', '-p', '--project', '--directory', '--package',
-                  '--extra', '--group', '--env-file', '--index', '--default-index', '--script')
+# Transparent launchers and the options whose meaning is certain: (value options, flags, leading positionals).
+# Any other option, or a command-string option such as env -S or npx -c, makes the wrapped program uncertain.
+_LAUNCHERS = {
+    'env': (('-u', '--unset', '-C', '--chdir'), ('-i', '--ignore-environment'), 0),
+    'npx': (('-p', '--package'), ('-y', '--yes', '--no'), 0),
+    'timeout': (('-s', '--signal', '-k', '--kill-after'), ('--preserve-status', '--foreground', '-v', '--verbose'), 1),
+    'nice': (('-n', '--adjustment'), (), 0),
+    'command': ((), ('-p',), 0),
+    'exec': (('-a',), ('-c', '-l'), 0),
+    'uv run': (('--with', '--with-requirements', '--python', '-p', '--project', '--directory', '--package', '--extra',
+                '--group', '--env-file', '--index', '--default-index'),
+               ('--isolated', '--no-project', '--frozen', '--locked', '--no-sync', '--all-extras', '--no-dev',
+                '--quiet', '-q', '--offline', '--active', '--no-cache'), 0),
+}
+_LAUNCHER_FORM = re.compile(r'(env|npx|timeout|nice|command|exec|uv run) -\S*\Z')
 
 
-def _wrapped(command: list[str]) -> list[str] | None:
-    """The argv a transparent launcher (env, uv run, npx, timeout, nice, command, exec) runs, or None."""
-    name = _program(command)
-    if name == 'uv':
-        if len(command) < 2 or command[1] != 'run':
-            return None
-        values, positionals, rest = _UV_RUN_VALUES, 0, command[2:]
-    elif name in _LAUNCHERS:
-        (values, positionals), rest = _LAUNCHERS[name], command[1:]
-    else:
-        return None
+def _launcher(names: set[str], command: list[str]) -> tuple[str, list[str]] | None:
+    """The launcher's name and the arguments after it, when argv[0] is a listed launcher."""
+    if 'uv' in names:
+        return ('uv run', command[2:]) if len(command) > 1 and command[1] == 'run' else None
+    name = next((name for name in sorted(names) if name in _LAUNCHERS and name != 'uv run'), None)
+    return (name, command[1:]) if name else None
+
+
+def _wrapped(name: str, rest: list[str]) -> tuple[list[str] | None, str | None]:
+    """(wrapped argv, None) for a certain form, or (None, 'launcher option') when the wrapped program is uncertain."""
+    values, flags, positionals = _LAUNCHERS[name]
     index = 0
     while index < len(rest):
         argument = rest[index]
         if argument == '--':
             index += 1
             break
-        if argument.startswith('-') and argument != '-':
-            index += 2 if argument in values else 1
+        if argument == '-' or argument.startswith('-'):
+            option = argument.split('=', 1)[0] if argument.startswith('--') else argument
+            if name == 'nice' and argument[1:].isdigit():
+                index += 1
+            elif option in flags and option == argument:
+                index += 1
+            elif option in values:
+                index += 1 if '=' in argument else 2
+            elif len(argument) > 2 and not argument.startswith('--') and argument[:2] in values:
+                index += 1  # A short value option with its value attached, such as nice -n5.
+            else:
+                return None, f'{name} {option}'
         elif name == 'env' and '=' in argument:
-            index += 1
-        elif name == 'nice' and argument.lstrip('-').isdigit():
             index += 1
         else:
             break
     rest = rest[index + positionals:]
-    return rest or None
+    return (rest or None), None
 
 
 def forbidden_interpreter(command: list[str], resolve=None) -> str | None:
-    """The INLINE_INTERPRETERS entry the command runs, or None; a script or module run by an interpreter is allowed.
+    """The interpreter_allow entry the command needs, or None; a script or module run by an interpreter is allowed.
 
     Transparent launchers are looked through, and with ``resolve`` (name -> executable path or None) the
-    real file's name is checked too, so a renamed symlink to a shell is still a shell.
+    real file's name is checked too, so a renamed symlink to a shell is still a shell. A launcher whose
+    wrapped program is uncertain fails closed with its exact form, such as 'env -S'.
     """
     for _ in range(len(command)):
         names = {_program(command)}
@@ -151,7 +168,12 @@ def forbidden_interpreter(command: list[str], resolve=None) -> str | None:
         if any(_NODE.match(name) for name in names) and _inline_option(
                 command[1:], ('-e', '-p', '--eval', '--print'), ('-r', '--require', '--import', '--loader')):
             return 'node -e'
-        inner = _wrapped(command)
+        launcher = _launcher(names, command)
+        if launcher is None:
+            return None
+        inner, uncertain = _wrapped(*launcher)
+        if uncertain:
+            return uncertain
         if inner is None:
             return None
         command = inner
@@ -159,10 +181,13 @@ def forbidden_interpreter(command: list[str], resolve=None) -> str | None:
 
 
 def validate_interpreter_allow(value) -> list[str]:
+    """Distinct entries: an inline interpreter, or an exact launcher form such as 'env -S'."""
     if (not isinstance(value, list) or len(set(map(str, value))) != len(value)
-            or not all(isinstance(name, str) and name in INLINE_INTERPRETERS for name in value)):
+            or not all(isinstance(name, str) and (name in INLINE_INTERPRETERS or _LAUNCHER_FORM.match(name))
+                       for name in value)):
         raise WorkflowError('INVALID_INTERPRETER_ALLOW',
-                            f'interpreter_allow must list distinct entries from {list(INLINE_INTERPRETERS)}')
+                            f'interpreter_allow must list distinct entries from {list(INLINE_INTERPRETERS)} '
+                            'or launcher forms such as "env -S"')
     return value
 
 

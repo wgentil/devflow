@@ -161,7 +161,8 @@ def bind_argv_inputs(command: list[str], test_paths: list[str], contents: dict[s
 
     def mentioned(name: str, data: bytes) -> bool:
         boundary = rb'[\w./\\-]'
-        return re.search(rb'(?<!' + boundary + rb')' + re.escape(name.encode('utf-8')) + rb'(?!' + boundary + rb')',
+        # A leading ./ on either side refers to the same repository path.
+        return re.search(rb'(?<!' + boundary + rb')(?:\./)?' + re.escape(normal(name).encode('utf-8')) + rb'(?!' + boundary + rb')',
                          data) is not None
     unbound = [name for name in test_paths if name not in named
                and not any(mentioned(name, contents[config]) for config in named)]
@@ -253,8 +254,12 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
     bind_argv_inputs(command, test_paths, contents)
     env = minimal_env(allow=env_allow)
     argv = resolve_command(command, repo, env)
-    interpreter = refuse_inline_interpreter(command, run.get('verify_interpreter_allow'),
-                                            lambda name: (resolve_command([name], repo, env) or [None])[0])
+    def locate(name: str) -> str | None:
+        """Where a program name points, for detection only: a path is not confined, so a symlink anywhere is seen."""
+        if os.path.isabs(name) or '/' in name or os.sep in name:
+            return str(repo / name)
+        return (resolve_command([name], repo, env) or [None])[0]
+    interpreter = refuse_inline_interpreter(command, run.get('verify_interpreter_allow'), locate)
     integrity_contract = None
     if enforcement_version(run) is not None:
         from .action_policy import subject_decision, require_action
