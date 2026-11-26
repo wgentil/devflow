@@ -4,15 +4,36 @@ from pathlib import Path
 import hashlib,subprocess
 import base64,time
 from .context import literal_repo_path
-from .subprocess_env import minimal_env,resolve_command
+from .subprocess_env import minimal_env,resolve_command,runner_identity
+from .store import WorkflowError
 from .gate_reports import parse_gate_report
 
-def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict|None=None,*,artifacts_root:Path|None=None,timeout_seconds:int|None=None,env_allow:list[str]|None=None)->dict:
+def check_gate_runner(root:Path,command:list[str],env_allow:list[str]|None,expected:dict|None)->dict|None:
+ """Resolve command exactly as execution will; refuse GATE_RUNNER_CHANGED when it differs from the configured runner.
+
+ Returns the current runner identity (path, sha256) or None when it cannot be determined. A missing or empty
+ expected runner (a configuration recorded before runner identities existed) is never compared.
+ """
+ if not command:return None
+ argv=resolve_command(command,literal_repo_path(root),minimal_env(allow=env_allow))
+ if argv is None:return None
+ try:identity=runner_identity(argv[0])
+ except OSError:identity=None
+ which=(expected or {}).get('which');sha=(expected or {}).get('sha256')
+ if which and sha and (identity is None or identity['path']!=which or identity['sha256']!=sha):
+  now=identity or {'path':argv[0],'sha256':None}
+  raise WorkflowError('GATE_RUNNER_CHANGED','The gate runner is not the one recorded by harden configure: configured '+which+' sha256 '+sha+', current '+now['path']+' sha256 '+str(now['sha256'])+'. Re-run harden configure to record the current runner.',
+   {'configured':{'path':which,'sha256':sha},'current':now})
+ return identity
+
+def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict|None=None,*,artifacts_root:Path|None=None,timeout_seconds:int|None=None,env_allow:list[str]|None=None,expected_runner:dict|None=None)->dict:
  root=literal_repo_path(root)
  if not command:return {'passed':False,'failure':'COMMAND_UNAVAILABLE'}
  env=minimal_env(allow=env_allow)
  argv=resolve_command(command,root,env)
  if argv is None:return {'passed':False,'failure':'COMMAND_UNAVAILABLE'}
+ identity=check_gate_runner(root,command,env_allow,expected_runner)
+ runner_fields={'runner':identity} if identity else {}
  try:
   from .evidence import repository_fingerprint
   before=repository_fingerprint(root)
@@ -36,7 +57,7 @@ def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict
   details={"passed":False,"failure":"TIMEOUT" if timed_out else "COMMAND_UNAVAILABLE",
    "exception_type":type(exc).__name__,"message":str(exc),"run_id":run_id,"gate_id":gate_id,
    "argv":command,"timeout_seconds":configured_timeout,"effective_timeout_seconds":timeout,"command_elapsed_seconds":time.monotonic()-command_started,
-   "output_hash":hashlib.sha256(stdout+stderr).hexdigest(),"exit_code":None}
+   "output_hash":hashlib.sha256(stdout+stderr).hexdigest(),"exit_code":None,**runner_fields}
   if getattr(exc,"errno",None) is not None:details["errno"]=exc.errno
   if artifacts_root is not None:
    from .evidence import _blob
@@ -55,14 +76,14 @@ def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict
  if artifacts_root is not None:
   from .evidence import _blob
   refs={'stdout_ref':_blob(artifacts_root,result.stdout),'stderr_ref':_blob(artifacts_root,result.stderr),'exit_code':result.returncode}
- if after!=before:return {'passed':False,'failure':'STALE_CONFIGURATION','run_id':run_id,'gate_id':gate_id,'output_hash':digest,**refs,**timeout_fields}
+ if after!=before:return {'passed':False,'failure':'STALE_CONFIGURATION','run_id':run_id,'gate_id':gate_id,'output_hash':digest,**refs,**timeout_fields,**runner_fields}
  selected=contract or {'kind':'exit-status'}
  try:
   stdout=result.stdout.decode('utf-8') if selected.get('kind')=='json-report' else ''
  except UnicodeError:
-  return {'passed':False,'failure':'INVALID_REPORT_ENCODING','run_id':run_id,'gate_id':gate_id,'output_hash':digest,**refs,**timeout_fields}
+  return {'passed':False,'failure':'INVALID_REPORT_ENCODING','run_id':run_id,'gate_id':gate_id,'output_hash':digest,**refs,**timeout_fields,**runner_fields}
  report=parse_gate_report(selected,stdout,'',result.returncode)
- return {**report,'run_id':run_id,'gate_id':gate_id,'argv':command,'output_hash':digest,**refs,**timeout_fields}
+ return {**report,'run_id':run_id,'gate_id':gate_id,'argv':command,'output_hash':digest,**refs,**timeout_fields,**runner_fields}
 
 def repository_schedule(plan:dict,repositories:dict)->dict:
  items={x['id']:x for x in plan.get('work_items',[])}; order=[]; done=set(); visiting=set()

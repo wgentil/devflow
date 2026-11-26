@@ -131,6 +131,32 @@ class RepairRuntimeTests(unittest.TestCase):
         self.assertEqual(result['remaining_failures']['gate_ids'], [])
         self.assertEqual(read_state(self.root)['data']['runs']['r']['hardening_proofs']['security']['passed'], True)
 
+    def test_repair_gate_forwards_env_allow(self):
+        import os
+        repo = self.root / 'app'
+        repo.mkdir()
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+        subprocess.run(['git', '-C', str(repo), 'config', 'user.email', 'test@example.invalid'], check=True)
+        subprocess.run(['git', '-C', str(repo), 'config', 'user.name', 'Test'], check=True)
+        (repo / 'f.txt').write_text('x')
+        subprocess.run(['git', '-C', str(repo), 'add', 'f.txt'], check=True)
+        subprocess.run(['git', '-C', str(repo), 'commit', '-qm', 'fixture'], check=True)
+        state = read_state(self.root)
+        run = state['data']['runs']['r']
+        run['plan']['work_items'] = [{'id': 'W1', 'repo_id': 'app'}]
+        transact(self.root, state['version'], 'repo', {'kind': 'fixture', 'payload': {
+            'repositories': {'app': {'location': str(repo)}}, 'runs': {'r': run}}})
+        script = ("import os,sys; sys.exit(0 if os.environ.get('DF_PROBE')=='1' and "
+                  "'DF_OTHER' not in os.environ else 1)")
+        request = {'run_id': 'r', 'actor_id': 'worker', 'gates': {'security': {
+            'repo_id': 'app', 'command': [sys.executable, '-c', script], 'env_allow': ['DF_PROBE']}}}
+        state = read_state(self.root)
+        transact(self.root, state['version'], 'config',
+                 {'kind': 'domain.harden.configure', 'payload': {'request': request}})
+        with patch.dict(os.environ, {'DF_PROBE': '1', 'DF_OTHER': '1'}):
+            proof = _run_gate(self.root, 'r', 'security', 'env-gate')
+        self.assertIs(proof['proof']['passed'], True, proof)
+
 
 if __name__ == '__main__':
     unittest.main()

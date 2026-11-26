@@ -50,10 +50,16 @@ def _run_gate(root: Path, run_id: str, gate_id: str, operation_id: str) -> dict:
     with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as stream:
         json.dump({'run_id': run_id, 'gate_id': gate_id}, stream)
         path = Path(stream.name)
+    allow = None
+    try:
+        config = read_host(root, run_id=run_id)['data']['runs'][run_id].get('hardening_config', {}).get(gate_id) or {}
+        allow = config.get('env_allow')
+    except (KeyError, TypeError, AttributeError):
+        allow = None
     try:
         result = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / 'run.py'),
                                  'harden', 'gate', '--root', str(root), '--input', str(path),
-                                 '--operation-id', operation_id], capture_output=True, text=True, encoding='utf-8', env=minimal_env())
+                                 '--operation-id', operation_id], capture_output=True, text=True, encoding='utf-8', env=minimal_env(allow=allow))
         if result.returncode:
             raise WorkflowError('REPAIR_VERIFICATION_FAILED', result.stderr or result.stdout)
         return json.loads(result.stdout)
