@@ -1,4 +1,5 @@
 """The control root must never be authorised by repository content."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -44,6 +45,51 @@ class ControlRootHardeningTests(unittest.TestCase):
         with self.assertRaises(WorkflowError) as caught:initialize_project(self.project,None,'op-1',None)
         self.assertEqual(caught.exception.code,'STORAGE_PATH_INVALID')
         self.assertEqual(list(target.iterdir()),[])
+    def _link(self,where,target):
+        try:os.symlink(target,where,target_is_directory=True)
+        except (OSError,NotImplementedError):self.skipTest('platform cannot create symlinks')
+    def _cli(self,*args):
+        run=subprocess.run([sys.executable,'-B',str(ROOT/'skills/workflow/scripts/run.py'),*args],capture_output=True,text=True,encoding='utf-8')
+        return run.returncode,(json.loads(run.stdout) if run.stdout.strip() else {})
+    def test_explicit_symlinked_control_root_refused_and_target_untouched(self):
+        target=self.base/'x';target.mkdir();(self.project/'.devflow').mkdir()
+        self._link(self.project/'.devflow/control',target)
+        with self.assertRaises(WorkflowError) as caught:initialize_project(self.project,self.project/'.devflow/control','op-1',None)
+        self.assertEqual(caught.exception.code,'STORAGE_PATH_INVALID')
+        self.assertEqual(list(target.iterdir()),[])
+    def test_explicit_symlinked_root_outside_project_refused(self):
+        target=self.base/'x';target.mkdir();self._link(self.base/'link',target)
+        with self.assertRaises(WorkflowError) as caught:initialize_project(self.project,self.base/'link','op-1',None)
+        self.assertEqual(caught.exception.code,'STORAGE_PATH_INVALID')
+        self.assertEqual(list(target.iterdir()),[])
+    def test_explicit_root_through_symlinked_ancestor_refused(self):
+        elsewhere=self.base/'elsewhere';elsewhere.mkdir();self._link(self.project/'.devflow',elsewhere)
+        with self.assertRaises(WorkflowError) as caught:initialize_project(self.project,self.project/'.devflow/control','op-1',None)
+        self.assertEqual(caught.exception.code,'STORAGE_PATH_INVALID')
+        self.assertEqual(list(elsewhere.iterdir()),[])
+    def test_project_setup_explicit_symlinked_root_refused(self):
+        from workflow_lib import project_setup
+        target=self.base/'x';target.mkdir();(self.project/'.devflow').mkdir()
+        self._link(self.project/'.devflow/control',target)
+        with self.assertRaises(WorkflowError) as caught:
+            project_setup.initialize_project_documents(self.project,{'mode':'project-only','documents':[]},'op-1',self.project/'.devflow/control')
+        self.assertEqual(caught.exception.code,'STORAGE_PATH_INVALID')
+        self.assertEqual(list(target.iterdir()),[])
+        self.assertFalse((self.project/'docs/devflow-context.json').exists())
+    def test_cli_symlinked_root_refused_and_target_untouched(self):
+        target=self.base/'x';target.mkdir();(self.project/'.devflow').mkdir()
+        self._link(self.project/'.devflow/control',target)
+        code,out=self._cli('state','verify','--root',str(self.project/'.devflow/control'))
+        self.assertEqual((code,out.get('error')),(2,'STORAGE_PATH_INVALID'))
+        self.assertEqual(list(target.iterdir()),[])
+    def test_cli_root_through_symlinked_ancestor_refused(self):
+        elsewhere=self.base/'elsewhere';(elsewhere/'control').mkdir(parents=True);self._link(self.project/'.devflow',elsewhere)
+        code,out=self._cli('state','verify','--root',str(self.project/'.devflow/control'))
+        self.assertEqual((code,out.get('error')),(2,'STORAGE_PATH_INVALID'))
+    def test_cli_untracked_plain_root_still_works(self):
+        initialize_project(self.project,None,'op-1',None)
+        code,out=self._cli('state','verify','--root',str(self.project/'.devflow/control'))
+        self.assertEqual((code,out.get('valid')),(0,True))
     def test_untracked_root_still_works(self):
         result=initialize_project(self.project,None,'op-1',None)
         self.assertEqual(Path(result['control_root']),self.project/'.devflow/control')

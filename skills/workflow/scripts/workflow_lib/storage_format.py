@@ -38,14 +38,18 @@ def _enclosing_project(root: Path) -> Path | None:
     return None
 
 
-def _assert_control_root_safe(project_root: Path | None, control_root: Path) -> None:
-    """Refuse a control root that repository content could redirect or ship.
+def checked_control_root(path, project_root: Path | None = None) -> Path:
+    """The resolved control root, after the spelling the caller gave was checked for links.
 
-    Every component from the project root down to the control root (or just the
-    root itself when it lies outside the project) must not be a link, and in a
-    git project the root must hold no tracked files. The git check runs once per
-    root per process.
+    Resolving first would follow a link and hide it, so the absolute, unresolved path
+    (and its ancestors inside the project) is inspected before any resolve.
     """
+    raw = Path(os.path.abspath(Path(path).expanduser()))
+    _assert_no_link(project_root, raw)
+    return raw.resolve()
+
+
+def _assert_no_link(project_root: Path | None, control_root: Path) -> None:
     control_root = Path(os.path.abspath(control_root))
     project = Path(os.path.abspath(project_root)) if project_root else _enclosing_project(control_root)
     chain = [control_root]
@@ -56,6 +60,19 @@ def _assert_control_root_safe(project_root: Path | None, control_root: Path) -> 
         except (FileNotFoundError, NotADirectoryError):continue
         if _is_link(info):
             raise WorkflowError('STORAGE_PATH_INVALID', 'The control root must not be or pass through a link.')
+
+
+def _assert_control_root_safe(project_root: Path | None, control_root: Path) -> None:
+    """Refuse a control root that repository content could redirect or ship.
+
+    Every component from the project root down to the control root (or just the
+    root itself when it lies outside the project) must not be a link, and in a
+    git project the root must hold no tracked files. The git check runs once per
+    root per process.
+    """
+    control_root = Path(os.path.abspath(control_root))
+    project = Path(os.path.abspath(project_root)) if project_root else _enclosing_project(control_root)
+    _assert_no_link(project_root, control_root)
     if project is None or not (project / '.git').exists() or not control_root.is_relative_to(project):
         return
     key = (str(project), str(control_root))

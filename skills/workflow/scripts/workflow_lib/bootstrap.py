@@ -51,8 +51,8 @@ def initialize_project(project_dir: Path, control_root: Path | None, operation_i
     if not isinstance(operation_id, str) or not operation_id.strip():
         raise WorkflowError('OPERATION_ID_REQUIRED', 'Initialization requires an explicit operation ID.')
     project = discover_project(project_dir)
-    root = control_root.expanduser().resolve() if control_root else project / '.devflow/control'
-    from .storage_format import _assert_control_root_safe
+    from .storage_format import _assert_control_root_safe, checked_control_root
+    root = checked_control_root(control_root, project) if control_root else project / '.devflow/control'
     _assert_control_root_safe(project, root)
     from .releases import PACKAGE_ROOT
     if root.is_relative_to(PACKAGE_ROOT):

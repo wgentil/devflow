@@ -77,6 +77,9 @@ def initialize_project_documents(project_dir: Path, choice: dict, operation_id: 
     if not isinstance(operation_id,str) or not operation_id.strip():
         raise WorkflowError('OPERATION_ID_REQUIRED','Document initialization requires an operation ID')
     project=discover_project(project_dir)
+    if control_root is not None:
+        from .storage_format import checked_control_root
+        checked_control_root(control_root,project)  # Refused before any document is written.
     if not isinstance(choice,dict) or choice.get('mode') not in {'project-only','attach-org','create-org'}:
         raise WorkflowError('INVALID_SETUP_CHOICE','Choose project-only, attach-org or create-org')
     target=_path(project,'docs/devflow-context.json')
@@ -155,7 +158,8 @@ def _approval_result(result: dict, operation_id: str, control_root: Path | None)
     from .document_approvals import propose_document_change
     from .storage_access import read_current
     project=Path(result['project_dir'])
-    root=control_root.expanduser().resolve() if control_root is not None else project/'.devflow/control'
+    from .storage_format import checked_control_root
+    root=checked_control_root(control_root,project) if control_root is not None else project/'.devflow/control'
     output={**result,'control_root':str(root),'approval_status':'pending','approval_required':True,
             'approval_proposal':None,'review_diff':'','review_diff_omitted_bytes':0}
     try:

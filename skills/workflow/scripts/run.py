@@ -335,6 +335,13 @@ def main(argv: list[str] | None = None) -> int:
         parsed = parser.parse_args(argv)
         from workflow_lib.store import HOST_CONTEXT
         HOST_CONTEXT.set(None)
+        if isinstance(getattr(parsed, 'root', None), str):
+            from workflow_lib.storage_format import checked_control_root
+            try:
+                checked_control_root(parsed.root)  # The spelling given, before any resolve can follow a link.
+            except WorkflowError as exc:  # Nothing is read, locked, measured or recorded through the refused root.
+                write_utf8(json.dumps({"error": exc.code, "message": exc.message, **exc.details}, separators=(",", ":"), ensure_ascii=False) + "\n")
+                return 2
         if parsed.command == 'enforcement' and getattr(parsed, 'enforcement_command', None) == 'import-finding':
             from commands.enforcement import import_root_preflight
             try:
