@@ -11,6 +11,7 @@ from pathlib import Path
 from .context import literal_repo_path
 from .store import WorkflowError
 import subprocess
+from .subprocess_env import minimal_env
 from pathlib import Path
 
 
@@ -31,7 +32,7 @@ def _validator_failure(validator: str, exc: BaseException) -> None:
 
 
 def _git_text(repo: Path, *argv: str) -> str:
-    result = subprocess.run(["git", *argv], cwd=repo, capture_output=True, text=True, check=False, encoding='utf-8')
+    result = subprocess.run(["git", *argv], cwd=repo, capture_output=True, text=True, check=False, encoding='utf-8', env=minimal_env())
     if result.returncode:
         raise ValueError(f"cannot verify acceptance repository: {result.stderr.strip()}")
     return result.stdout

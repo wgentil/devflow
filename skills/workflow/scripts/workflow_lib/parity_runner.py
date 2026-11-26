@@ -82,7 +82,7 @@ def verify_pilot(pilot: dict, repository: Path, timeout: int) -> dict:
                 argv = resolve_command(pilot[name + '_argv'], cwd, env)
                 if argv is None:
                     return {**base, 'failure': 'COMMAND_UNAVAILABLE'}
-                result = subprocess.run(argv, cwd=cwd, capture_output=True, env=env,
+                result = subprocess.run(argv, cwd=cwd, capture_output=True, env=env, stdin=subprocess.DEVNULL,
                                         timeout=timeout, check=False)
             except subprocess.TimeoutExpired:
                 return {**base, 'failure': 'TIMEOUT'}

@@ -14,6 +14,7 @@ from .document_units import canonical, digest
 from .hook_envelopes import project_control, load_control, HOST_MESSAGE, has_body_collections
 from .process_transport import JsonLineProcess
 from .store import WorkflowError
+from .subprocess_env import minimal_env
 
 WORKER_PATH = Path(__file__).resolve().parents[1] / 'context_hooks.py'
 OPERATIONS = {'prepare-context', 'invalidate-context', 'plan-validation', 'digest-verification', 'check-context-regressions'}
@@ -55,7 +56,7 @@ def _dispatch_worker(name: str, request: dict, *, deadline_seconds: float = 5,
                 regression_policy=read_policy(request)
             # The transport is bounded independently of the smaller inline result budget.
             with JsonLineProcess([sys.executable, '-B', str(WORKER_PATH)], WORKER_PATH.parent,
-                                 max(262144, max_bytes + 64)) as worker:
+                                 max(262144, max_bytes + 64), env=minimal_env()) as worker:
                 worker.send({'name': name, 'request': request, 'max_bytes': max_bytes,
                              'deadline_seconds': deadline_seconds}, max(0.001, deadline_seconds - (time.monotonic() - started)))
                 body = worker.next(max(0.001, deadline_seconds - (time.monotonic() - started)))

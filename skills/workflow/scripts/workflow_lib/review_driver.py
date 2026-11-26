@@ -6,6 +6,7 @@ import hashlib,json,os,subprocess,sys,time
 from .store import WorkflowError
 from .document_units import digest
 from .review_orchestration import orchestration_next,input_binding,logical
+from .subprocess_env import minimal_env
 
 DRIVER=ContextVar('devflow_review_driver',default=None)
 
@@ -70,7 +71,7 @@ class Subject:
         _,subject=self.read();return self.event('observe-source',source_observation(subject),operation)
     def cli(self,*args):
         entry=Path(__file__).resolve().parents[1]/'run.py'
-        result=subprocess.run([sys.executable,str(entry),*map(str,args)],capture_output=True,text=True,timeout=120)
+        result=subprocess.run([sys.executable,str(entry),*map(str,args)],capture_output=True,text=True,timeout=120, env=minimal_env())
         if result.returncode:
             try:error=json.loads(result.stdout)
             except ValueError:error={}

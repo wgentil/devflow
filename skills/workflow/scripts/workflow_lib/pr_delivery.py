@@ -12,6 +12,7 @@ from urllib.parse import quote
 from .delivery import _manifest_body, verify_delivery
 from .gates import gate_status
 from .store import WorkflowError
+from .subprocess_env import minimal_env
 
 
 STATUS_CONTEXT = 'devflow/pr-review'
@@ -61,7 +62,7 @@ def _preflight(run: dict, manifest: dict, request: dict, control_root=None) -> t
         raise ValueError('PR head differs from verified delivery manifest')
     location = Path(record.get('location', ''))
     remotes = subprocess.run(['git', 'remote', '-v'], cwd=location, capture_output=True,
-                             text=True, check=False, encoding='utf-8')
+                             text=True, check=False, encoding='utf-8', env=minimal_env())
     if remotes.returncode:
         raise ValueError('cannot inspect the PR repository remotes')
     identities = set()

@@ -7,6 +7,7 @@ from pathlib import Path
 from .store import WorkflowError
 from .storage_access import read_current
 from .platform_lock import exclusive_file
+from .subprocess_env import minimal_env
 
 
 def compatible_runtime(candidates=None) -> str:
@@ -15,7 +16,7 @@ def compatible_runtime(candidates=None) -> str:
         if not candidate: continue
         try:
             check = subprocess.run([candidate, '-c', 'import sys; sys.exit(sys.version_info < (3,11))'],
-                                   capture_output=True, timeout=5)
+                                   capture_output=True, timeout=5, env=minimal_env())
             if check.returncode == 0: return candidate
         except (OSError, subprocess.TimeoutExpired): pass
     raise WorkflowError('RUNTIME_UNAVAILABLE', 'DevFlow requires an existing Python 3.11+ runtime; this package does not provision an interpreter.')
@@ -23,7 +24,7 @@ def compatible_runtime(candidates=None) -> str:
 
 def discover_project(project_dir: Path) -> Path:
     location = project_dir.expanduser().resolve()
-    result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=location, capture_output=True, text=True, encoding='utf-8')
+    result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=location, capture_output=True, text=True, encoding='utf-8', env=minimal_env())
     if result.returncode:
         raise WorkflowError('PROJECT_REQUIRED', 'Open a Git project and invoke workflow there; Git is not initialized automatically.')
     root = Path(result.stdout.strip()).resolve()
@@ -34,7 +35,7 @@ def discover_project(project_dir: Path) -> Path:
 
 def exclude_runtime(project: Path) -> None:
     result = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'],
-                            cwd=project, capture_output=True, text=True, check=True, encoding='utf-8')
+                            cwd=project, capture_output=True, text=True, check=True, encoding='utf-8', env=minimal_env())
     path = Path(result.stdout.strip())
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('a+', encoding='utf-8') as file:

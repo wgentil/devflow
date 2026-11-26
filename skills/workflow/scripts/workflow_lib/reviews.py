@@ -12,6 +12,7 @@ from .context import literal_repo_path
 import re
 import subprocess
 from .git_paths import git_paths, resolve_repo_path
+from .subprocess_env import minimal_env
 
 ROLES = {"item", "branch", "acceptance"}
 
@@ -40,7 +41,7 @@ def _canonical(value: dict) -> str:
 
 
 def _git(repo: Path, *args: str) -> str:
-    result = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=False, encoding='utf-8')
+    result = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=False, encoding='utf-8', env=minimal_env())
     if result.returncode:
         raise ValueError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout

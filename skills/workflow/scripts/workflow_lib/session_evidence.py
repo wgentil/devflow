@@ -12,6 +12,7 @@ from .clarifications import clarification_binding,current_questions
 from .test_integrity import parse_test_evidence, validate_test_pair
 from .protection_receipts import validate_receipts
 from .test_extensions import session_verification
+from .subprocess_env import minimal_env
 
 
 SESSION_EXECUTION=ContextVar('devflow_session_execution',default=None)
@@ -281,7 +282,7 @@ def _capture(path,phase,operation_id,timeout=300,*,expected_source_identity=None
         from .review_orchestration import remaining_seconds
         remaining=remaining_seconds(latest,int(time.time()*1000))
         if remaining is not None:timeout=min(timeout,remaining)
-        result=run_bounded(verification['argv'],repo,timeout);ended=True
+        result=run_bounded(verification['argv'],repo,timeout, env=minimal_env());ended=True
         logs=path.with_name(path.name+'.artifacts')
         need(not any(logs.resolve().is_relative_to(Path(r['location']).resolve()) for r in subject['repositories'].values()),'Evidence artifacts must remain outside reviewed scope.')
         stdout=put_object(logs,'execution-log',result.stdout.encode());stderr=put_object(logs,'execution-log',result.stderr.encode())

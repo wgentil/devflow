@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 
 from .store import WorkflowError
+from .subprocess_env import minimal_env
 
 ORG_SLICES = (
     "platform", "coding-standards", "architecture", "test-strategy", "release-process", "design-system"
@@ -65,7 +66,7 @@ def literal_repo_path(location) -> Path:
 def _require_git_worktree(path: Path, location: str) -> None:
     try:
         result = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True,
-                                text=True, encoding="utf-8", timeout=10, check=False)
+                                text=True, encoding="utf-8", timeout=10, check=False, env=minimal_env())
     except (OSError, subprocess.SubprocessError):
         result = None
     if result is None or result.returncode != 0:

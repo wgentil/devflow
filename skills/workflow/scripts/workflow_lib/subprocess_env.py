@@ -16,6 +16,11 @@ WORKER_WINDOWS_NAMES = ('SYSTEMROOT', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 
 WORKER_CLAUDE_NAMES = ('CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
                        'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy',
                        'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE')
+# The Codex app-server's additions to the minimal environment (ruling R31): its home, OpenAI auth and endpoint,
+# proxy and CA settings, passed when set. GitHub credentials are never among them.
+WORKER_CODEX_NAMES = ('CODEX_HOME', 'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_ORG_ID',
+                      'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy',
+                      'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE')
 BASE_NAMES = (*WORKER_BASE_NAMES, 'LC_ALL', 'TMPDIR')
 WINDOWS_NAMES = (*WORKER_WINDOWS_NAMES, 'COMSPEC', 'PATHEXT', 'WINDIR', 'SystemDrive', 'ProgramData', 'ProgramFiles')
 _NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*\Z')

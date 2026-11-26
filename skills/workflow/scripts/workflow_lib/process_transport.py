@@ -266,8 +266,8 @@ def bounded_capture(argv: list[str], cwd: str | Path, timeout: float, limit: int
 
 
 class JsonLineProcess:
-    def __init__(self, argv: list[str], cwd: str | Path, limit: int):
-        self.process = spawn(argv, cwd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    def __init__(self, argv: list[str], cwd: str | Path, limit: int, *, env: dict | None = None):
+        self.process = spawn(argv, cwd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
         self.limit = limit
         self.incoming = queue.Queue(maxsize=16)
         self._closed = threading.Event()

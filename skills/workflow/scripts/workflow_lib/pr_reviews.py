@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+from .subprocess_env import minimal_env
 from urllib.parse import quote
 
 
@@ -18,7 +19,7 @@ def _hash(value: object) -> str:
 
 
 def _git(repo: Path, *args: str) -> bytes:
-    result = subprocess.run(['git', *args], cwd=repo, capture_output=True, check=False)
+    result = subprocess.run(['git', *args], cwd=repo, capture_output=True, check=False, env=minimal_env())
     if result.returncode:
         raise ValueError('PR base or fork head is not locally available; fetch the exact commits before review')
     return result.stdout

@@ -7,6 +7,7 @@ import stat
 import subprocess
 
 from .store import WorkflowError
+from .subprocess_env import minimal_env
 
 STORAGE_FORMAT = 2
 DATABASE_SCHEMA = 1
@@ -62,7 +63,7 @@ def _assert_control_root_safe(project_root: Path | None, control_root: Path) -> 
         return
     try:
         listed = subprocess.run(['git', 'ls-files', '--', _tracked_pathspec(project, control_root)], cwd=project,
-                                capture_output=True, text=True, encoding='utf-8', timeout=30)
+                                capture_output=True, text=True, encoding='utf-8', timeout=30, env=minimal_env())
     except (OSError, subprocess.SubprocessError) as exc:
         raise WorkflowError('CONTROL_ROOT_UNVERIFIED', 'Could not verify the control root is untracked: ' + str(exc)) from exc
     if listed.returncode != 0:

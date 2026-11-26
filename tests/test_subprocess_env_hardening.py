@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import json
 import os
@@ -362,6 +363,158 @@ class EvidenceEnvAllowTests(unittest.TestCase):
         self.assertEqual(allowed["env_allow"], ["JAVA_HOME"])
         proofs = read_state(case.root)["data"]["runs"]["run-1"]["verification_proofs"]
         self.assertEqual([p.get("env_allow") for p in proofs.values()], [["JAVA_HOME"]])
+
+
+SECRETS = {"GITHUB_TOKEN": "planted-secret", "GH_TOKEN": "planted-gh", "SECRET_X": "planted-x"}
+SCRIPTS = Path(__file__).resolve().parents[1] / "skills/workflow/scripts"
+
+
+class InternalSubprocessEnvTests(unittest.TestCase):
+    """SEC-6 / R31: internal git, gh and the Codex app-server get explicit, narrowed environments."""
+
+    def setUp(self):
+        patch = mock.patch.dict(os.environ, SECRETS)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_internal_git_calls_get_the_minimal_environment(self):
+        from workflow_lib import gates, governing_docs
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        repo = git_repo(Path(temp.name) / "repo")
+        calls = []
+        with mock.patch("subprocess.run", recording(calls)):
+            gates._git_text(repo, "rev-parse", "HEAD")
+            governing_docs._git(repo, "rev-parse", "HEAD")
+        self.assertEqual(len(calls), 2)
+        for kwargs in calls:
+            self.assertIn("env", kwargs)
+            self.assertFalse(set(kwargs["env"]) & set(SECRETS), sorted(kwargs["env"]))
+        self.assertEqual(calls[1]["env"].get("GIT_TERMINAL_PROMPT"), "0")
+
+    def test_gh_gets_its_token_but_no_unrelated_variable(self):
+        from workflow_lib.github_pr import GithubClient
+        calls = []
+
+        def fake(argv, **kwargs):
+            calls.append(kwargs)
+            return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
+        with mock.patch("subprocess.run", fake):
+            GithubClient().api("GET", "/x")
+        env = calls[0]["env"]
+        self.assertEqual(env.get("GH_TOKEN"), "planted-gh")
+        self.assertNotIn("SECRET_X", env)
+
+    def codex_spawn_env(self):
+        from workflow_lib import native_models
+        calls = []
+
+        def fake(argv, **kwargs):
+            calls.append(kwargs)
+            raise OSError("no codex")
+        with mock.patch.object(native_models.subprocess, "Popen", fake), \
+                self.assertRaises(native_models.NativeError):
+            native_models.RPC("/nonexistent", ["codex", "app-server"])
+        self.assertEqual(len(calls), 1)
+        self.assertIn("env", calls[0])
+        return calls[0]["env"]
+
+    @unittest.skipIf(os.name == "nt", "the POSIX spawn path")
+    def test_codex_app_server_gets_the_worker_environment(self):
+        names = {"CODEX_HOME": "/c", "OPENAI_API_KEY": "k", "OPENAI_BASE_URL": "u", "OPENAI_ORG_ID": "o",
+                 "HTTPS_PROXY": "p", "https_proxy": "p", "NO_PROXY": "n", "NODE_EXTRA_CA_CERTS": "ca", "SSL_CERT_FILE": "s"}
+        with mock.patch.dict(os.environ, names):
+            env = self.codex_spawn_env()
+        for name, value in names.items():
+            self.assertEqual(env.get(name), value, name)
+        self.assertFalse(set(env) & set(SECRETS), sorted(env))
+        self.assertEqual(env.get("PATH"), os.environ.get("PATH"))
+
+    @unittest.skipIf(os.name == "nt", "the POSIX spawn path")
+    def test_codex_app_server_omits_unset_names(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("OPENAI_API_KEY", None)
+            env = self.codex_spawn_env()
+        self.assertNotIn("OPENAI_API_KEY", env)
+        self.assertFalse(set(env) & set(SECRETS))
+
+    def test_codex_names_are_defined_once_beside_the_claude_names(self):
+        from workflow_lib import subprocess_env
+        names = getattr(subprocess_env, "WORKER_CODEX_NAMES", ())
+        self.assertTrue({"CODEX_HOME", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "HTTPS_PROXY", "HTTP_PROXY",
+                         "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"}
+                        <= set(names), names)
+        self.assertFalse({"GITHUB_TOKEN", "GH_TOKEN"} & set(names))
+
+
+# Spawning functions whose call sites must pass env=: subprocess's, and DevFlow's own wrappers around them.
+SUBPROCESS_FUNCTIONS = {"run", "Popen", "check_output", "check_call", "call", "getoutput", "getstatusoutput"}
+WRAPPERS = {"JsonLineProcess", "spawn", "bounded_capture", "run_bounded"}
+# Justified exceptions: (path relative to scripts/, function, line text fragment) -> reason. Keep empty unless needed.
+ENV_ALLOW_LIST: dict = {}
+
+
+def spawn_calls_without_env():
+    missing = []
+    files = [*sorted((SCRIPTS / "workflow_lib").rglob("*.py")), *sorted((SCRIPTS / "commands").rglob("*.py")), SCRIPTS / "run.py"]
+    for path in files:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            spawning = ((isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+                         and func.value.id == "subprocess" and func.attr in SUBPROCESS_FUNCTIONS)
+                        or (isinstance(func, ast.Name) and func.id in WRAPPERS)
+                        or (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+                            and func.value.id == "process_transport" and func.attr in WRAPPERS))
+            if spawning and not any(k.arg == "env" for k in node.keywords):
+                key = f"{path.relative_to(SCRIPTS).as_posix()}:{ast.unparse(func)}"
+                if key not in ENV_ALLOW_LIST:
+                    missing.append(f"{path.relative_to(SCRIPTS).as_posix()}:{node.lineno} {ast.unparse(func)}")
+    return missing
+
+
+class StaticSpawnEnvTests(unittest.TestCase):
+    def test_every_spawn_call_site_passes_env(self):
+        self.assertEqual(spawn_calls_without_env(), [])
+
+    def test_allow_list_entries_carry_a_reason(self):
+        for key, reason in ENV_ALLOW_LIST.items():
+            self.assertTrue(isinstance(reason, str) and reason.strip(), key)
+
+    def test_scan_detects_a_call_without_env(self):
+        tree = ast.parse("import subprocess\nsubprocess.run(['git'])\n")
+        call = next(n for n in ast.walk(tree) if isinstance(n, ast.Call))
+        self.assertFalse(any(k.arg == "env" for k in call.keywords))
+
+
+class RunnerStdinTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = git_repo(Path(temp.name) / "repo")
+        self.marker = Path(temp.name) / "inline-ran"
+        self.code = f"open({str(self.marker)!r}, 'w').write('x')\n"
+
+    def test_improvement_case_does_not_read_inline_code_from_stdin(self):
+        from workflow_lib import improvement_eval
+        case = {"approved_by": "x", "command": [sys.executable, "-", "t.py"], "expected": {},
+                "case_id": "c", "case_hash": "h", "scoring_version": "1"}
+        with inline_code_on_stdin(self.code):
+            improvement_eval.run_candidate_cases({"artifact_hash": "a"}, [case], self.repo)
+        self.assertFalse(self.marker.exists(), "the improvement case ran inline code read from stdin")
+
+    def test_parity_pilot_does_not_read_inline_code_from_stdin(self):
+        from workflow_lib import parity_runner
+        (self.repo / "f.txt").write_text("x")
+        pilot = {"fixtures": [{"path": "f.txt", "sha256": hashlib.sha256(b"x").hexdigest()}],
+                 "comparator": {"kind": "exact-bytes", "version": 1},
+                 "legacy_argv": [sys.executable, "-", "t.py"], "legacy_output_path": "o",
+                 "replacement_argv": [sys.executable, "-", "t.py"], "replacement_output_path": "o"}
+        with inline_code_on_stdin(self.code):
+            parity_runner.verify_pilot(pilot, self.repo, 10)
+        self.assertFalse(self.marker.exists(), "the parity pilot ran inline code read from stdin")
 
 
 if __name__ == "__main__":

@@ -145,6 +145,8 @@ the control root's `context-artifacts` and the repositories a review package cit
 ANTHROPIC_API_KEY/AUTH_TOKEN/BASE_URL, proxy and CA settings; never GITHUB_TOKEN or GH_TOKEN) and no Bash unless an
 allowlist is given. Receipts record the host `backend` (path, sha256, version); a
 different executable within a run is refused with `WORKER_BACKEND_CHANGED`.
+The Codex app-server gets the minimal environment plus, when set, CODEX_HOME,
+OPENAI_API_KEY/BASE_URL/ORG_ID, proxy and CA settings; never GITHUB_TOKEN or GH_TOKEN.
 See [native usage and recovery](native-models.md).
 The default validated route blocks when mapping, configuration or effective identity is unavailable. A separately selected [workflow reviewer authorization](reference/adversarial-review.md#human-authorized-observed-reviewer-route) may permit an observed named model with explicitly unvalidated suitability; it does not promote a mapping. For Claude, whose effort is not observable, that authorization discloses declared effort and receipts record `observation_source: declared`.
 CLI input cannot manufacture trusted observation receipts.

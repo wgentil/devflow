@@ -11,6 +11,7 @@ from .store import WorkflowError
 from .document_units import digest
 from .review_policy import bounded
 from .test_integrity import parse_test_evidence,validate_test_pair
+from .subprocess_env import minimal_env
 
 
 def need(ok,message):
@@ -69,7 +70,7 @@ def execute_challenge(repository:Path,request:dict,artifact_dir:Path)->dict:
             for name,data in files.items():
                 target=copy/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
             try:
-                process=run_bounded(argv,copy,timeout,raw=True)
+                process=run_bounded(argv,copy,timeout,raw=True, env=minimal_env())
                 stdout=process.stdout;stderr=process.stderr
                 try:parsed=parse_test_evidence(stdout.decode('utf-8','strict'),stderr.decode('utf-8','replace'),request.get('report_format','json'))
                 except (WorkflowError,ValueError,KeyError,TypeError,UnicodeError):parsed={'outcomes':{},'classification':{}}

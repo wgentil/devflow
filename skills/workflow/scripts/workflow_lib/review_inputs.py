@@ -4,10 +4,11 @@ from pathlib import Path
 import subprocess
 from .document_units import digest
 from .git_paths import resolve_repo_path, git_paths
+from .subprocess_env import minimal_env
 
 
 def _git_bytes(repo, *args):
-    result=subprocess.run(['git','--literal-pathspecs',*args],cwd=repo,capture_output=True,timeout=10,check=False)
+    result=subprocess.run(['git','--literal-pathspecs',*args],cwd=repo,capture_output=True,timeout=10,check=False, env=minimal_env())
     if result.returncode: raise ValueError('Cannot capture scoped Git input: '+result.stderr.decode('utf-8',errors='replace')[:200])
     return result.stdout
 
@@ -82,7 +83,7 @@ def item_scope_complete(run, item_id, repo_id, paths, commits, repo):
 def scoped_repository_current(repo: Path, record: dict) -> dict:
     if record.get('head_verified') is not True:
         return {'current':False,'changed_paths':[],'omitted_count':0,'reason':'PACKAGE_HEAD_NOT_VERIFIED'}
-    result=subprocess.run(['git','merge-base','--is-ancestor',record['head'],'HEAD'],cwd=repo,capture_output=True,timeout=10,check=False)
+    result=subprocess.run(['git','merge-base','--is-ancestor',record['head'],'HEAD'],cwd=repo,capture_output=True,timeout=10,check=False, env=minimal_env())
     if result.returncode:
         return {'current':False,'changed_paths':[],'omitted_count':0,'reason':'PACKAGE_HISTORY_CHANGED'}
     return compare_review_inputs(repo,record['input_scope'])

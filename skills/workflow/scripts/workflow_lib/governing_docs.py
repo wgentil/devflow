@@ -9,6 +9,7 @@ import subprocess
 from .bounded_io import read_capped
 from .git_ignore import ignored_paths, prefetch
 from .store import WorkflowError
+from .subprocess_env import minimal_env
 
 CATEGORIES = {'platform', 'coding-standards', 'architecture', 'test-strategy', 'release-process', 'design-system', 'application-contracts'}
 
@@ -25,7 +26,7 @@ def canonical_document_bytes(raw: bytes, *, windows: bool | None = None, baselin
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True, timeout=30,
-                              env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'}, encoding='utf-8')
+                              env=minimal_env({'GIT_TERMINAL_PROMPT': '0'}), encoding='utf-8')
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise WorkflowError('GOVERNING_SOURCE_UNAVAILABLE', 'Git source cannot be reached') from exc
 
@@ -104,7 +105,7 @@ def _rules(repo: Path, manifest: dict, source: str) -> dict:
             baseline = None
             if os.name == 'nt':
                 previous = subprocess.run(['git', '-C', str(repo), 'show', f"HEAD:{entry['path']}"],
-                                          capture_output=True, timeout=30)
+                                          capture_output=True, timeout=30, env=minimal_env())
                 if previous.returncode == 0:
                     baseline = previous.stdout
             data, omitted = read_capped(target)

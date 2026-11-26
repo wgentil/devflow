@@ -18,7 +18,7 @@ from .model_discovery import discovery_key, cached_discovery, store_discovery
 from .host_models import delegated_configuration
 from .host_route_controls import execution_path_capabilities, collect_claude_overrides, CLAUDE_OVERRIDES
 from .releases import PACKAGE_ROOT
-from .subprocess_env import pick, WORKER_BASE_NAMES, WORKER_CLAUDE_NAMES, WORKER_WINDOWS_NAMES
+from .subprocess_env import minimal_env, pick, WORKER_BASE_NAMES, WORKER_CLAUDE_NAMES, WORKER_CODEX_NAMES, WORKER_WINDOWS_NAMES
 from .process_transport import JsonLineProcess, bounded_capture, stop_tree
 from .native_executables import resolve_native_argv
 
@@ -63,6 +63,11 @@ def worker_environment(environment=None):
     names=[*WORKER_BASE_NAMES,*WORKER_CLAUDE_NAMES]
     if os.name=='nt':names+=WORKER_WINDOWS_NAMES
     return pick((*names,*CLAUDE_OVERRIDES),environment)
+
+
+def codex_environment(environment=None):
+    """The Codex app-server's environment: the minimal base plus its own auth, endpoint, proxy and CA names."""
+    return minimal_env(pick(WORKER_CODEX_NAMES, environment), environment=environment)
 
 
 class NativeError(WorkflowError):
@@ -141,7 +146,7 @@ class RPC:
     def __init__(self,cwd,argv=None):
         self.transport = None
         if os.name == 'nt':
-            try: self.transport = JsonLineProcess(argv if argv is not None else resolve_native_argv(['codex','app-server']), cwd, MAX_OUTPUT)
+            try: self.transport = JsonLineProcess(argv if argv is not None else resolve_native_argv(['codex','app-server']), cwd, MAX_OUTPUT, env=codex_environment())
             except OSError as exc: raise NativeError('unavailable','Codex app-server is unavailable.') from exc
             self.process = self.transport.process
             self.sequence=0;self.notifications=[];self.total=0
@@ -151,7 +156,7 @@ class RPC:
                 self.send({'method':'initialized','params':{}})
             except BaseException:self.close();raise
             return
-        try:self.process=subprocess.Popen(argv or ['codex','app-server'],cwd=cwd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
+        try:self.process=subprocess.Popen(argv or ['codex','app-server'],cwd=cwd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,env=codex_environment())
         except OSError as exc:raise NativeError('unavailable','Codex app-server is unavailable.') from exc
         os.set_blocking(self.process.stdin.fileno(),False)
         self.selector=selectors.DefaultSelector();self.selector.register(self.process.stdout,selectors.EVENT_READ)

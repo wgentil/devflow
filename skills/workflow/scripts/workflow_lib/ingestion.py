@@ -8,6 +8,7 @@ from .context import literal_repo_path
 from .git_ignore import ignored_paths
 from .storage_format import _is_link
 from .store import WorkflowError
+from .subprocess_env import minimal_env
 
 VERSION = '1'
 DEFAULT_MAX_FILE_BYTES = 1_048_576
@@ -78,7 +79,7 @@ def ingest_sources(repo: dict, scope: list[str], profile: dict, cache: dict, *, 
         if too_large: omissions.append({'path':rel,'reason':'INGEST_FILE_TOO_LARGE','bytes':too_large['bytes']}); continue
         kept.append((path, data))
     records=[]; hits=[]
-    commit=subprocess.run(['git','rev-parse','HEAD'],cwd=root,capture_output=True,text=True,check=False, encoding='utf-8')
+    commit=subprocess.run(['git','rev-parse','HEAD'],cwd=root,capture_output=True,text=True,check=False, encoding='utf-8', env=minimal_env())
     commit_id=commit.stdout.strip() if commit.returncode==0 else None
     for path, data in kept:
         rel=path.relative_to(root).as_posix(); text=data.decode('utf-8')

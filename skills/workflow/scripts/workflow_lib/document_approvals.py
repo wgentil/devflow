@@ -10,6 +10,7 @@ from uuid import uuid4
 from .governing_docs import _git, _path, resolve_governing_docs, canonical_document_bytes
 from .store import WorkflowError, transact
 from .storage_access import read_current, document_diff_approved
+from .subprocess_env import minimal_env
 
 
 def _digest(value):
@@ -27,7 +28,7 @@ def _snapshot(repo, paths, data=None, repo_id=None):
     records = {}
     for path in sorted(set(paths)):
         target = _path(repo, path)
-        previous = subprocess.run(['git', '-C', str(repo), 'show', f'HEAD:{path}'], capture_output=True, timeout=30)
+        previous = subprocess.run(['git', '-C', str(repo), 'show', f'HEAD:{path}'], capture_output=True, timeout=30, env=minimal_env())
         before = previous.stdout if previous.returncode == 0 else b''
         accepted = (data or {}).get('governing_input_receipt', {}).get('files', {}).get(str(repo_id) + ':' + path)
         before_exists = previous.returncode == 0

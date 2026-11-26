@@ -7,10 +7,11 @@ import stat
 import subprocess
 from .document_units import digest
 from .store import WorkflowError
+from .subprocess_env import minimal_env
 
 
 def _git(repo, *args):
-    result = subprocess.run(['git', '--literal-pathspecs','-c','core.fsmonitor=false', *args], cwd=repo, capture_output=True, check=False)
+    result = subprocess.run(['git', '--literal-pathspecs','-c','core.fsmonitor=false', *args], cwd=repo, capture_output=True, check=False, env=minimal_env())
     if result.returncode: raise WorkflowError('PROTECTION_OBSERVATION_FAILED', result.stderr.decode('utf-8', 'replace'))
     return result.stdout
 

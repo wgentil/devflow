@@ -3,6 +3,7 @@ from pathlib import Path
 import difflib,hashlib,json,os,stat,subprocess
 from .document_units import digest
 from .store import WorkflowError
+from .subprocess_env import minimal_env
 
 MAX_SOURCE_BYTES=32*1024*1024
 
@@ -12,7 +13,7 @@ def need(ok,message):
 
 
 def git(repo,*args,input=None):
-    result=subprocess.run(['git','--no-optional-locks','-c','core.fsmonitor=false',*args],cwd=repo,capture_output=True,input=input)
+    result=subprocess.run(['git','--no-optional-locks','-c','core.fsmonitor=false',*args],cwd=repo,capture_output=True,input=input, env=minimal_env())
     need(result.returncode==0,'Git selection is unavailable; supply explicit existing commits or working-tree mode.')
     need(len(result.stdout)<=MAX_SOURCE_BYTES,'Selected Git material exceeds the supported bound; narrow the scope.')
     return result.stdout

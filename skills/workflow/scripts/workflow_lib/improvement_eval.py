@@ -27,7 +27,7 @@ def run_candidate_cases(candidate: dict, cases: list[dict], cwd: Path) -> dict:
             argv = resolve_command(command, Path(cwd), env)
             if argv is None:
                 raise OSError('command not found')
-            result = subprocess.run(argv, cwd=Path(cwd), capture_output=True, env=env,
+            result = subprocess.run(argv, cwd=Path(cwd), capture_output=True, env=env, stdin=subprocess.DEVNULL,
                                     timeout=case.get('timeout_seconds', 60), check=False)
             observed = json.loads(result.stdout.decode("utf-8"))
             passed = result.returncode == 0 and isinstance(observed, dict) and all(
