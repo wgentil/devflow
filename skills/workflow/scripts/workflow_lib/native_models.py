@@ -160,6 +160,9 @@ def refuse_indirect_host(host,launch):
                               +_INDIRECT_REMEDY)
         return
     names={os.path.basename(name) for name in (interpreter,form['named'])}
+    if 'env' in names:
+        raise NativeError('unavailable','Native host executable '+host+' runs under env ('+interpreter+'), which runs '
+                          'whatever PATH names; '+_INDIRECT_REMEDY)
     if any(_SHELL.fullmatch(name) for name in names):
         raise NativeError('unavailable','Native host executable '+host+' is a shell wrapper ('+interpreter+'), which can run '
                           'any program PATH names; '+_INDIRECT_REMEDY)

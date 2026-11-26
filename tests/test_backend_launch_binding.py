@@ -507,11 +507,24 @@ def script_host(path, shebang, version='0.0.0', label='host'):
 
 
 def interpreter(path, tamper=b''):
-    # A native interpreter (a copy of this Python), replaced by a new file so a running copy is never rewritten.
+    # A native interpreter (a copy of this Python) at `<dir>/bin/<name>`, replaced by a new file so a running copy
+    # is never rewritten. `<dir>/lib` links to this Python's own `lib`, so a relocatable Python (uv, conda, an
+    # `$ORIGIN/../lib` rpath) still finds libpython and its stdlib from the copy.
     path.parent.mkdir(parents=True, exist_ok=True)
+    lib = path.parent.parent / 'lib'
+    if not lib.is_symlink() and not lib.exists():
+        lib.symlink_to(Path(NATIVE).parent.parent / 'lib', target_is_directory=True)
     staged = path.with_name(path.name + '.new'); staged.write_bytes(Path(NATIVE).read_bytes() + tamper)
     staged.chmod(0o755); os.replace(staged, path)
     return path
+
+
+def require_runnable_copy(case, base):
+    # A copy that cannot start would look like a backend failure; report the fixture problem as one instead.
+    from workflow_lib.subprocess_env import minimal_env
+    copy = interpreter(base / 'probe/bin/python')
+    result = subprocess.run([str(copy), '-c', 'pass'], env=minimal_env(), capture_output=True, text=True, timeout=60)
+    case.assertEqual(result.returncode, 0, 'fixture interpreter copy is not runnable on this Python: ' + result.stderr[-2000:])
 
 
 @unittest.skipIf(os.name == 'nt', 'POSIX shebang hosts')
@@ -520,6 +533,7 @@ class ShebangInterpreterTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name).resolve(); self.project = self.base / 'project'; self.project.mkdir()
         native_models._BACKEND_CACHE.clear(); self.addCleanup(native_models._BACKEND_CACHE.clear)
+        require_runnable_copy(self, self.base)
 
     def test_project_interpreter_for_a_trusted_script_host_is_refused(self):
         node = interpreter(self.project / 'node_modules/.bin/node')
@@ -538,7 +552,7 @@ class ShebangInterpreterTests(unittest.TestCase):
 
     def test_interpreter_swap_within_a_run_is_a_changed_backend(self):
         from workflow_lib.native_runtime import require_stable_backend
-        tool = interpreter(self.base / 'tools/fakenode')
+        tool = interpreter(self.base / 'tools/bin/fakenode')
         host = script_host(self.base / 'trusted/bin/claude', '#!/usr/bin/env fakenode', '2.0.0', 'fake')
         value = os.pathsep.join([str(tool.parent), str(host.parent), '/usr/bin:/bin'])
         with patch.dict(os.environ, {'PATH': value}):
@@ -591,6 +605,7 @@ class IndirectHostTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name).resolve(); self.project = self.base / 'project'; self.project.mkdir()
         native_models._BACKEND_CACHE.clear(); self.addCleanup(native_models._BACKEND_CACHE.clear)
+        require_runnable_copy(self, self.base)
 
     def identify(self, *entries):
         native_models._BACKEND_CACHE.clear()
@@ -631,7 +646,7 @@ class IndirectHostTests(unittest.TestCase):
                 self.assertRefused(result, spy, 'a script interpreter is refused')
 
     def test_env_split_assignment_naming_path_is_refused(self):
-        node = interpreter(self.base / 'tools/node')
+        node = interpreter(self.base / 'tools/bin/node')
         for shebang in ('#!/usr/bin/env -S PATH=/opt/elsewhere node', '#!/usr/bin/env -S LANG=C PATH=/x node --flag'):
             with self.subTest(shebang=shebang):
                 host = script_host(self.base / 'trusted/bin/claude', shebang, '1.0.0')
@@ -645,6 +660,16 @@ class IndirectHostTests(unittest.TestCase):
         result, _ = self.identify(node.parent, host.parent)
         self.assertEqual(result.get('version') if isinstance(result, dict) else result, '1.0.0')
 
+    def test_env_as_the_interpreter_is_refused(self):
+        # `env` is native but only delegates: a second `env` would pick `node` from PATH past what is hashed.
+        node = interpreter(self.base / 'tools/bin/node')
+        for shebang in ('#!/usr/bin/env env node', '#!/usr/bin/env -S env node'):
+            with self.subTest(shebang=shebang):
+                host = script_host(self.base / 'trusted/bin/claude', shebang, '1.0.0')
+                result, spy = self.identify(node.parent, host.parent)
+                self.assertRefused(result, spy, 'an `env` interpreter is refused')
+                self.assertIn('env', str(result))
+
     def test_native_binary_host_is_accepted_and_other_files_are_refused(self):
         native = {'elf': b'\x7fELF\x02\x01\x01fixture', 'mach-o': b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01fixture',
                   'fat mach-o': b'\xca\xfe\xba\xbe\x00\x00\x00\x02fixture'}
@@ -656,7 +681,7 @@ class IndirectHostTests(unittest.TestCase):
                     result, _ = self.identify(binary.parent)
                 self.assertEqual(result, {'path': str(binary), 'sha256': sha(binary), 'version': '3.0.0'})
         # A real native binary runs as the host under the same rule.
-        real = interpreter(self.base / 'real/claude')
+        real = interpreter(self.base / 'real/bin/claude')
         with patch.object(native_models, '_cli_version', return_value='3.1.0'):
             result, _ = self.identify(real.parent)
         self.assertEqual(result, {'path': str(real), 'sha256': sha(real), 'version': '3.1.0'})
