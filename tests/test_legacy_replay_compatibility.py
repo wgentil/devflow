@@ -53,6 +53,10 @@ LEGACY_ODD_TAGS = {
           ('69347a40b08bbcbf15470fb1e5bba077dad6aac77891158faf420d60ab37bfa7',
            'ebb8c3b3a105d399160e46c984426d53d075af93069e328d8d6155516fbc17ba')),
 }
+# Repair claim on a pre-envelope finding with reviewer source_tags ['external'] under 2482b13:
+# (delta_hash, run digest after the claim).
+LEGACY_CLAIM = ('da5a337b8c2fca1b7ae838e6f9141252e1dc4fe39df0ca0734da8ee885d0d9d7',
+                '30adf762925c7a9a49866299dcac4edec05da940984ab5fa62fddf964c42f9be')
 # Owner decision on a human-decision-required finding with non-list tags, under 2482b13.
 LEGACY_OWNER_DECISION = 'f01fde2a74bece4e40123163a5589f337efa6501356b167a7223650618865a36'
 # Pre-envelope PR reports (verdict, source_tags JSON) -> review_id under 2482b13.
@@ -112,6 +116,25 @@ class LegacyFindingIdentityTests(unittest.TestCase):
         decided = self.ingest('pr', EXTRAS['human_decision'], envelope=True)['unresolved_findings'][0]
         self.assertNotIn('human_decision', decided)
         self.assertEqual(decided['definition_hash'], plain['definition_hash'])
+
+    def test_enveloped_rereport_of_legacy_tagged_finding_is_refused(self):
+        """A pre-envelope finding's identity covers its human_decision/source_tags, so an enveloped
+        re-report of that ID differs and is refused (fail closed); the reviewer must use a new ID."""
+        from workflow_lib.adversarial_reviews import ingest_report_findings
+        for label in ('human_decision', 'source_tags'):
+            with self.subTest(finding=label):
+                subject = {'plan': {'work_items': [{'id': 'W1'}]}, 'source_identity': 's', 'review_packages': {
+                    'OLD': {'role': 'pr', 'package_hash': 'OLD'},
+                    'NEW': {'role': 'pr', 'package_hash': 'NEW', 'untrusted_envelope': 1}}}
+                def review(package, finding):
+                    return {'review_id': 'R-' + package, 'package_hash': package, 'actor_id': 'a', 'invocation_ref': 'i',
+                            'role': 'pr', 'perspective': 'code', 'verdict': 'changes-requested', 'findings': [finding]}
+                subject = ingest_report_findings(subject, review('OLD', {**FINDING, **EXTRAS[label]}))
+                sealed = {**FINDING, **({'source_tags': ['external']} if label == 'source_tags' else {})}
+                with self.assertRaisesRegex(WorkflowError, 'Finding IDs cannot replace another obligation'):
+                    ingest_report_findings(subject, review('NEW', sealed))
+                renamed = ingest_report_findings(subject, review('NEW', {**sealed, 'id': 'F2'}))
+                self.assertEqual(sorted(f['id'] for f in renamed['unresolved_findings']), ['F1', 'F2'])
 
     def legacy_pr_stream(self, tags=('external',), expected=(PR_SEED, PR_EVENTS)):
         from test_adversarial_reviews import AdversarialReviewTests
@@ -346,8 +369,9 @@ class LegacyProtectedProposalTests(unittest.TestCase):
             self.assertTrue(result['valid'], result)
 
 class LegacySourceTagConsumerTests(unittest.TestCase):
-    """Pre-envelope findings may carry any reviewer source_tags value; only a DevFlow list tag is external."""
-    TAGS = ('external', 5)
+    """Pre-envelope findings may carry any reviewer source_tags value, including the list ['external'].
+    Only DevFlow's own marking (enveloped package or external_finding_packages) makes a finding external."""
+    TAGS = ('external', 5, ['external'])
 
     def decision_run(self, verdict, tags):
         package = {'role': 'pr', 'pr_id': 'pr', 'head_sha': 'head'}
@@ -372,8 +396,31 @@ class LegacySourceTagConsumerTests(unittest.TestCase):
                                                 'provenance': {'package_hash': 'pkg'}}]}
                 self.assertEqual(self.call(external_undecided, run), [])
                 self.assertNotEqual(self.call(repair_decision, run, 1)['reason_code'], 'EXTERNAL_FINDING_HUMAN_DECISION')
+        # DevFlow-marked findings still need a human decision: listed in the run map, or from an enveloped package.
         run['unresolved_findings'][0]['source_tags'] = ['external']
-        self.assertEqual(external_undecided(run), ['f1'])
+        self.assertEqual(external_undecided({**run, 'external_finding_packages': {'f1': 'pkg'}}), ['f1'])
+        self.assertEqual(external_undecided({**run, 'review_packages': {'pkg': {'role': 'pr', 'untrusted_envelope': 1}}}), ['f1'])
+        self.assertEqual(external_undecided({**run, 'review_packages': {'pkg': {'role': 'pr'}}}), [])
+
+    def test_legacy_repair_claim_replays_ready(self):
+        from workflow_lib.store import _apply_event, _empty
+        run = {'id': 'r', 'status': 'active', 'actors': {'implementer': 'dev'},
+               'repair_policy': {'enabled': True, 'max_attempts': 3, 'max_elapsed_ms': 10**9, 'max_estimated_cost': 10,
+                                 'no_progress_window': 2},
+               'unresolved_findings': [{'id': 'f1', 'severity': 'important', 'status': 'open', 'source_tags': ['external'],
+                                        'provenance': {'package_hash': 'pkg'}}]}
+        events = stored([{'id': 'seed', 'kind': 'fixture', 'payload': {'runs': {'r': run}}},
+                         {'id': 'claim', 'kind': 'domain.repair.claim', 'payload': {'request': {
+                             'run_id': 'r', 'cycle_id': 'c1', 'delta_hash': LEGACY_CLAIM[0], 'claimed_at_ms': 1,
+                             'estimated_cost': 1}}}])
+        state = _empty()
+        for event in events:
+            try:
+                _apply_event(state, copy.deepcopy(event), replay=True)
+            except WorkflowError as exc:
+                self.fail('2482b13 repair claim no longer replays: ' + exc.code + ': ' + str(exc))
+        self.assertEqual(state['data']['runs']['r']['repair_cycles'][0]['status'], 'claimed')
+        self.assertEqual(digest(state['data']['runs']['r']), LEGACY_CLAIM[1])
 
     def test_external_only_decision_refuses_non_list_legacy_tags(self):
         from workflow_lib.pr_reviews import record_pr_human_decision
@@ -399,14 +446,42 @@ class LegacySourceTagConsumerTests(unittest.TestCase):
                     self.call(record_pr_human_decision, run, 'pkg', 'someone', 'f', 'reject', 'explicit choice')
 
     def test_every_new_pr_package_carries_the_envelope(self):
-        # prepare_pr_review is the only PR package builder (commands/review.py `review pr-prepare`).
+        """Every runtime writer of a review.package.prepared event takes its package from a builder; only
+        prepare_pr_review builds PR packages, and it always sets the envelope marker."""
+        import ast
         from test_untrusted_text_hardening import UntrustedEnvelopeTests
         from workflow_lib.pr_reviews import prepare_pr_review
-        source = (ROOT / 'skills/workflow/scripts').rglob('*.py')
-        builders = sorted(str(path.relative_to(ROOT)) for path in source
-                          if 'prepare_pr_review(' in path.read_text(encoding='utf-8'))
-        self.assertEqual(builders, ['skills/workflow/scripts/commands/review.py',
-                                    'skills/workflow/scripts/workflow_lib/pr_reviews.py'])
+        from workflow_lib.reviews import prepare_review
+        builders = {'prepare_pr_review', 'prepare_review', 'prepare'}  # prepare: standalone session packages
+        writers = []
+        for path in sorted((ROOT / 'skills/workflow/scripts').rglob('*.py')):
+            if 'review.package.prepared' not in path.read_text(encoding='utf-8'):
+                continue
+            tree = ast.parse(path.read_text(encoding='utf-8'))
+            for function in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+                emits = [n for n in ast.walk(function) if isinstance(n, ast.Dict) and any(
+                    isinstance(k, ast.Constant) and k.value == 'kind' and isinstance(v, ast.Constant)
+                    and v.value == 'review.package.prepared' for k, v in zip(n.keys, n.values))]
+                emits += [n for n in ast.walk(function) if isinstance(n, ast.Call) and n.args
+                          and isinstance(n.args[0], ast.Constant) and n.args[0].value == 'review.package.prepared']
+                if not emits:
+                    continue
+                assignments = sorted(((n.lineno, n.value) for n in ast.walk(function) if isinstance(n, ast.Assign)
+                                      and any(isinstance(t, ast.Name) and t.id == 'package' for t in n.targets)),
+                                     key=lambda row: row[0])
+                for emit in emits:
+                    where = f'{path.relative_to(ROOT)}:{emit.lineno}'
+                    writers.append(where)
+                    prior = [value for line, value in assignments if line < emit.lineno]
+                    self.assertTrue(prior, where + ' writes a package with no builder assignment')
+                    value = prior[-1]
+                    name = (value.func.attr if isinstance(value.func, ast.Attribute) else getattr(value.func, 'id', None)) \
+                        if isinstance(value, ast.Call) else None
+                    self.assertIn(name, builders, where + ' writes a package not produced by a known builder')
+        self.assertEqual(len(writers), 3, writers)  # pr-package, package, review driver
+        for role in ('pr', 'PR'):
+            with self.assertRaises(ValueError):
+                prepare_review({'id': 'r'}, role, {'repo': {'base': 'a', 'head': 'b'}})
         fixture = UntrustedEnvelopeTests('test_pr_comment_fake_report_contract_enveloped')
         fixture.setUp(); self.addCleanup(fixture.doCleanups)
         package = prepare_pr_review(fixture.run, fixture.snapshot, fixture.repo)

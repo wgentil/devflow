@@ -45,7 +45,7 @@ def external_undecided(run: dict, finding_ids=None) -> list[str]:
     packages = run.get('external_finding_packages', {})
     decided = {(row.get('package_hash'), row.get('finding_id')) for row in run.get('pr_human_decisions', [])}
     return sorted(row['id'] for row in run.get('unresolved_findings', [])
-                  if isinstance(row.get('id'), str) and is_external(row.get('source_tags'))
+                  if isinstance(row.get('id'), str) and is_external(run, row)
                   and (packages.get(row['id']) or (row.get('provenance') or {}).get('package_hash'), row['id']) not in decided
                   and row.get('status', 'open') not in {'resolved', 'waived', 'rejected', 'deferred'}
                   and (finding_ids is None or row['id'] in finding_ids))

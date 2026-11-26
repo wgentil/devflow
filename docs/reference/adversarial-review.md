@@ -184,7 +184,14 @@ failure scenario, impact and requested correction or actual question. Critical
 and important findings remain durable obligations after a later passing report;
 only an authorized independent disposition can resolve them. Deferred minors need
 a visible reason. Reports cannot resolve/waive their own findings or replace an
-existing identity with another obligation. Newly reported findings are outputs;
+existing identity with another obligation. A finding's identity covers every
+reported key except `status`; on a PR package with the hosted-text envelope it also
+excludes DevFlow's `source_tags`, and the reviewer's `human_decision` is dropped.
+Findings first recorded on an earlier package keep their original identity, so
+re-reporting such an ID from an enveloped package is refused when the earlier
+report carried `human_decision` or `source_tags` (fail closed); report it under a
+new ID. A finding is external only when DevFlow marked it: its package carries the
+envelope, or its ID is in the run's `external_finding_packages`. Newly reported findings are outputs;
 unchanged packaged input obligations remain valid, while changed/deleted inputs
 invalidate the assessment. Business questions become actual pending clarification
 records. A claimed corrected defect requires different bound baseline/correction
