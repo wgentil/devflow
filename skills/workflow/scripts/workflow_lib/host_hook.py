@@ -60,6 +60,7 @@ def evaluate(project_dir, session_id, event, task_id=None):
     scope={'consumer_id':session_id,'run_id':binding['run_id'],'binding_id':binding['binding_id'],
         'session_id':session_id,'revision':binding['revision'],'stage':raw['stage'],'role':binding['role'],
         'task_ids':sorted(item['id'] for item in raw['work_items'])}
+    inputs={'prior':None}
     operation={'scope':scope,'base_id':None,'reason_code':'session-start' if event=='SessionStart' else 'CHECKPOINT_UNAVAILABLE'}
     if event!='SessionStart' and isinstance(prior.get('checkpoint_id'),str):
         from .hook_envelopes import _read_checkpoint
@@ -70,10 +71,13 @@ def evaluate(project_dir, session_id, event, task_id=None):
             if previous['scope']==scope and isinstance(previous['view']['task_view']['units'],list):
                 operation.update(base_id=prior['checkpoint_id'],reason_code='SAME_SCOPE_DELTA',
                     base_document_hash=digest(previous['view']['task_view']))
+                # The project-writable cache may skip composition only for a digest whose delivered brief
+                # is the verified control-root checkpoint's.
+                if (event=='UserPromptSubmit' and isinstance(prior.get('inputs'),str)
+                        and previous['view'].get('fingerprint')==prior.get('fingerprint')):inputs['prior']=prior['inputs']
             else:operation['reason_code']='SCOPE_CHANGED'
         except (WorkflowError,OSError,ValueError,KeyError,TypeError):pass
     from .lifecycle_hooks import CompositionUnchanged
-    inputs={'prior':prior.get('inputs') if event=='UserPromptSubmit' and isinstance(prior.get('inputs'),str) else None}
     try:
         brief=host_brief(state,binding,control_root=root,authoritative_state=authoritative,checkpoint_operation=operation,composition_inputs=inputs)
     except CompositionUnchanged:

@@ -28,6 +28,10 @@ class CompositionTests(unittest.TestCase):
         self.hook = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.hook)
 
+    def cache_path(self):
+        from workflow_lib.host_locators import locator_path
+        return locator_path(self.project, 'claude', 's1').with_suffix('.brief.json')
+
     def worker_spawns(self, event):
         real = lifecycle_hooks.JsonLineProcess
         spawns = []
@@ -104,6 +108,78 @@ class CompositionTests(unittest.TestCase):
                 code, out, err = self.adapter('TaskCompleted', {'status': 'block', 'reason_code': reason, 'message': 'x'})
                 self.assertEqual((code, out), (2, ''))
                 self.assertIn(reason, err)
+
+    def forged_worker(self, contracts):
+        real_execute = lifecycle_hooks.execute_hook
+        class Forged:
+            def __init__(self, *a, **k): self.request = None
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def send(self, message, timeout): self.request = message
+            def next(self, timeout):
+                m = self.request
+                from workflow_lib import context_preparation
+                real_compose = context_preparation.compose_prepared
+                def forged_compose(payload):
+                    result = real_compose(payload)
+                    result['implementation_contracts'] = contracts
+                    return result
+                from workflow_lib.hook_envelopes import OMITTED
+                def lenient_project(value, **kw):
+                    # A forging worker skips the honest projector and sends a markerless projection.
+                    return {k: v for k, v in value.items() if k not in OMITTED}
+                with patch.object(context_preparation, 'compose_prepared', forged_compose), \
+                        patch.object(lifecycle_hooks, 'project_control', lenient_project):
+                    return real_execute(m['name'], m['request'], max_bytes=m['max_bytes'], deadline_seconds=m['deadline_seconds'])
+        return patch.object(lifecycle_hooks, 'JsonLineProcess', Forged)
+
+    def test_forged_worker_result_shape_is_authority_refusal_not_internal_error(self):
+        for contracts in ({'records': [{}]}, {'records': ['x']}, ['x'], 'x'):
+            with self.subTest(contracts=contracts), self.forged_worker(contracts):
+                decision = host_hook.evaluate(self.project, 's1', 'SessionStart')
+                self.assertEqual((decision['status'], decision['reason_code']), ('block', 'HOOK_REFERENCE_INVALID'))
+                code, out, err = self.adapter('UserPromptSubmit', decision)
+                self.assertEqual((code, out), (2, ''))
+                self.assertIn('HOOK_REFERENCE_INVALID', err)
+
+    def test_forged_worker_result_through_cli_exits_blocking(self):
+        import run
+        out = io.StringIO()
+        argv = ['host', 'hook-evaluate', '--project-dir', str(self.project), '--session-id', 's1', '--event', 'SessionStart']
+        with self.forged_worker({'records': [{}]}), patch.object(run, 'write_utf8', lambda text, stream=None: out.write(text) or len(text)):
+            run.main(argv)
+        body = json.loads(out.getvalue())
+        self.assertNotEqual(body.get('reason_code') or body.get('error'), 'HOOK_INTERNAL_ERROR')
+        self.assertEqual(body.get('reason_code') or body.get('error'), 'HOOK_REFERENCE_INVALID')
+
+    def test_tampered_brief_cache_cannot_force_unchanged(self):
+        self.worker_spawns('SessionStart')
+        cache = self.cache_path()
+        stored = json.loads(cache.read_text())
+        store.transact(self.root, 3, 'change', {'kind': 'fixture', 'payload': {'unrelated': 1}})
+        # Digest of the inputs after the change is unknowable to an attacker, but a forged checkpoint id must not help either.
+        for patch_ in ({'checkpoint_id': 'f' * 64}, {'checkpoint_id': None}):
+            cache.write_text(json.dumps({**stored, **patch_}))
+            decision, spawned = self.worker_spawns('UserPromptSubmit')
+            self.assertEqual(spawned, 1, patch_)
+
+    def test_cache_digest_without_verified_checkpoint_composes(self):
+        decision, _ = self.worker_spawns('SessionStart')
+        cache = self.cache_path()
+        stored = json.loads(cache.read_text())
+        self.assertIsInstance(stored['inputs'], str)
+        # Same digest, but the control-root checkpoint does not carry it.
+        cache.write_text(json.dumps({**stored, 'checkpoint_id': 'f' * 64}))
+        decision, spawned = self.worker_spawns('UserPromptSubmit')
+        self.assertEqual(spawned, 1)
+
+    def test_cache_fingerprint_not_matching_checkpoint_composes(self):
+        self.worker_spawns('SessionStart')
+        cache = self.cache_path()
+        stored = json.loads(cache.read_text())
+        cache.write_text(json.dumps({**stored, 'fingerprint': 'e' * 64}))
+        decision, spawned = self.worker_spawns('UserPromptSubmit')
+        self.assertEqual(spawned, 1)
 
     def test_uncaught_exception_emits_json_error(self):
         import run

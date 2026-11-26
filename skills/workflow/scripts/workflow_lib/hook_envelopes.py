@@ -357,6 +357,13 @@ def _verify_generated(root,p,full,*,finished,checkpoint_pending=False):
 
 
 def load_control(root,envelope,*,expected=None,prepared=None,finished=False,required_scope=None):
+    """Hydrate exactly; a malformed worker shape is an authority failure, never an internal error."""
+    try:return _load_control(root,envelope,expected=expected,prepared=prepared,finished=finished,required_scope=required_scope)
+    except (KeyError,TypeError,AttributeError,IndexError,ValueError) as exc:
+        raise HookReferenceError(('worker_result',)) from exc
+
+
+def _load_control(root,envelope,*,expected=None,prepared=None,finished=False,required_scope=None):
     """Hydrate exactly; workflow consumers additionally require parent authority."""
     _require(isinstance(envelope,dict),('envelope',))
     full,host=_inspect_control(root,envelope)

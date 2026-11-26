@@ -138,25 +138,33 @@ class PromptHookLatencyTests(unittest.TestCase):
                 raise
             observed.append((data, kwargs.get('authoritative_state'), view))
             return view
-        for event in ('SessionStart', 'UserPromptSubmit'):
-            with self.subTest(event=event), patch.object(store, '_read_journal', wraps=store._read_journal) as replay, patch.object(host_hook, 'host_brief', side_effect=capture):
+        # SessionStart and a changed-input UserPromptSubmit compose; an unchanged one skips.
+        for event, change, composed in (('SessionStart', False, True), ('UserPromptSubmit', False, False), ('UserPromptSubmit', True, True)):
+            if change:
+                data = store.read_state(self.root)['data']
+                data['runs']['run']['plan']['work_items'][0]['title'] = 'changed before the prompt'
+                store.transact(self.root, 3, 'change-plan', {'kind': 'fixture', 'payload': {'runs': data['runs']}})
+            version = store.read_state(self.root)['version']
+            with self.subTest(event=event, change=change), patch.object(store, '_read_journal', wraps=store._read_journal) as replay, patch.object(host_hook, 'host_brief', side_effect=capture):
                 decision = host_hook.evaluate(self.project, 's1', event)
                 self.assertIn(decision['status'], ('allow', 'inactive'))
                 self.assertEqual(replay.call_count, 1, 'attached refresh must not replay again inside context preparation')
                 data, authoritative, view = observed[-1]
                 self.assertIsNotNone(authoritative)
                 self.assertIs(authoritative['data'], data)
-                self.assertEqual(authoritative['version'], 3)
+                self.assertEqual(authoritative['version'], version)
                 self.assertGreaterEqual(authoritative['_context_read_ms'], 0)
-                if view is None:
-                    self.assertEqual((event, decision['reason_code']), ('UserPromptSubmit', 'BRIEF_UNCHANGED'))
+                if not composed:
+                    self.assertIsNone(view)
+                    self.assertEqual(decision['reason_code'], 'BRIEF_UNCHANGED')
                     continue
+                self.assertIsNotNone(view)
                 self.assertGreaterEqual(view['preparation']['preflight_ms'], authoritative['_context_read_ms'])
                 self.assertIn('R1', view['task_view']['required_ids'])
                 self.assertEqual(view['task_view']['coverage']['missing_ids'], [])
                 self.assertEqual(view['active_attempt']['token'], 't')
         state = store.read_state(self.root)
-        self.assertEqual(state['version'], 3)
+        self.assertEqual(state['version'], 4)
         self.assertEqual(state['data']['runs']['run']['active_attempt']['token'], 't')
 
     def test_cached_brief_cannot_waive_revoked_binding_completion(self):

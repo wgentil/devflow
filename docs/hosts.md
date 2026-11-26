@@ -273,7 +273,11 @@ exit 0 with the diagnostic on stderr. Any other returned policy, authority or
 context block (for example `HOOK_REFERENCE_INVALID`, `CONTEXT_SCOPE_CHANGED`,
 `SPEC_NOT_APPROVED`, `CONTEXT_BUDGET_EXCEEDED`) still blocks the prompt;
 helper/launcher failures and malformed mandatory input still block. An uncaught
-exception inside `host hook-evaluate` returns a JSON `HOOK_INTERNAL_ERROR` block.
+exception inside `host hook-evaluate` returns a JSON `HOOK_INTERNAL_ERROR` block,
+but a malformed worker result is an authority failure (`HOOK_REFERENCE_INVALID`), and
+`OSError`/`ValueError` raised outside the hook pipeline still block (a conservative
+boundary). The unchanged-input skip also requires the cached brief to match the
+verified control-root checkpoint.
 When the parent-verified composition inputs equal those of the last delivered
 brief, UserPromptSubmit reports `BRIEF_UNCHANGED` without spawning the
 composition worker; SessionStart always composes.
