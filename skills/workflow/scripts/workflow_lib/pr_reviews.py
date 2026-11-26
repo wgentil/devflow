@@ -366,6 +366,12 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
     return body
 
 
+def is_external(tags) -> bool:
+    """A finding is external only when it carries DevFlow's list tag. Findings from packages that
+    predate the envelope may hold any reviewer value (string, number), which is never the tag."""
+    return isinstance(tags, list) and 'external' in tags
+
+
 def reviewer_findings(package: dict, findings):
     """Recover the reviewer's untagged findings from a stored PR review record.
 
@@ -395,7 +401,7 @@ def record_pr_human_decision(run: dict, package_hash: str, actor_id: str,
     external_only = bool(review and finding and review.get('verdict') != 'human-decision-required')
     if external_only:
         # Any recorded review's external-tagged finding takes a human decision with fixed effects.
-        finding = finding if 'external' in (finding.get('source_tags') or []) else None
+        finding = finding if is_external(finding.get('source_tags')) else None
         options = [{'choice': effect, 'effect': effect} for effect in ('accept', 'request-changes', 'reject')]
     else:
         options = finding.get('options', []) if finding else []
@@ -404,7 +410,7 @@ def record_pr_human_decision(run: dict, package_hash: str, actor_id: str,
         raise ValueError('human choice must answer a current review finding option')
     actors = set(run.get('actors', {}).values()) | set(run.get('implementer_actors', []))
     actors.update(row.get('actor_id') for row in run.get('reviews', {}).get('pr', []))
-    external = 'external' in (finding.get('source_tags') or [])
+    external = is_external(finding.get('source_tags'))
     if external:
         from .finding_closure import validate_user_authority
         validate_user_authority({**run, 'reviewer_actors': [*run.get('reviewer_actors', []), *actors]},

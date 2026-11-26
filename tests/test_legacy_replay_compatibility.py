@@ -53,6 +53,8 @@ LEGACY_ODD_TAGS = {
           ('69347a40b08bbcbf15470fb1e5bba077dad6aac77891158faf420d60ab37bfa7',
            'ebb8c3b3a105d399160e46c984426d53d075af93069e328d8d6155516fbc17ba')),
 }
+# Owner decision on a human-decision-required finding with non-list tags, under 2482b13.
+LEGACY_OWNER_DECISION = 'f01fde2a74bece4e40123163a5589f337efa6501356b167a7223650618865a36'
 # Pre-envelope PR reports (verdict, source_tags JSON) -> review_id under 2482b13.
 LEGACY_RECORDS = {
     ('changes-requested', '"external"'): '5393d94ed96898ccba036d04ea3e2f2b22c71ec4c415f5d0a42839ce5b0e3ad7',
@@ -342,6 +344,75 @@ class LegacyProtectedProposalTests(unittest.TestCase):
             self.assertNotIn('repo_ids', next(iter(proposals.values())))
             result = verify_store(root, full=True)
             self.assertTrue(result['valid'], result)
+
+class LegacySourceTagConsumerTests(unittest.TestCase):
+    """Pre-envelope findings may carry any reviewer source_tags value; only a DevFlow list tag is external."""
+    TAGS = ('external', 5)
+
+    def decision_run(self, verdict, tags):
+        package = {'role': 'pr', 'pr_id': 'pr', 'head_sha': 'head'}
+        finding = {'id': 'f', 'owner': 'owner', 'source_tags': tags, 'options': [{'choice': 'reject', 'effect': 'reject'}]}
+        return {'id': 'r', 'pending_pr': {'pr_id': 'pr', 'head_sha': 'head'}, 'review_packages': {'pkg': package},
+                'reviews': {'pr': [{'review_id': 'review', 'package_hash': 'pkg', 'verdict': verdict,
+                                    'actor_id': 'reviewer', 'findings': [finding]}]}}
+
+    def call(self, function, *args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except TypeError as exc:
+            self.fail('legacy source_tags crashed instead of refusing cleanly: ' + str(exc))
+
+    def test_repair_ignores_non_list_legacy_tags(self):
+        from workflow_lib.repair import external_undecided, repair_decision
+        for tags in self.TAGS:
+            with self.subTest(source_tags=tags):
+                run = {'status': 'active', 'actors': {'implementer': 'dev'},
+                       'repair_policy': {'enabled': True, 'max_attempts': 3, 'max_elapsed_ms': 10**9, 'max_estimated_cost': 10},
+                       'unresolved_findings': [{'id': 'f1', 'severity': 'minor', 'status': 'open', 'source_tags': tags,
+                                                'provenance': {'package_hash': 'pkg'}}]}
+                self.assertEqual(self.call(external_undecided, run), [])
+                self.assertNotEqual(self.call(repair_decision, run, 1)['reason_code'], 'EXTERNAL_FINDING_HUMAN_DECISION')
+        run['unresolved_findings'][0]['source_tags'] = ['external']
+        self.assertEqual(external_undecided(run), ['f1'])
+
+    def test_external_only_decision_refuses_non_list_legacy_tags(self):
+        from workflow_lib.pr_reviews import record_pr_human_decision
+        for tags in self.TAGS:
+            with self.subTest(source_tags=tags):
+                run = self.decision_run('changes-requested', tags)
+                with self.assertRaisesRegex(ValueError, 'current review finding option'):
+                    self.call(record_pr_human_decision, run, 'pkg', 'owner', 'f', 'accept', 'why',
+                              provenance={'kind': 'user-message', 'ref': 'm'})
+
+    def test_owner_decision_with_non_list_legacy_tags_matches_2482b13(self):
+        from workflow_lib.pr_reviews import record_pr_human_decision
+        for tags in self.TAGS:
+            with self.subTest(source_tags=tags):
+                run = self.decision_run('human-decision-required', tags)
+                try:
+                    decision = self.call(record_pr_human_decision, run, 'pkg', 'owner', 'f', 'reject', 'explicit choice')
+                except WorkflowError as exc:
+                    self.fail('2482b13 accepted this owner decision: ' + exc.code)
+                self.assertEqual(decision['id'], LEGACY_OWNER_DECISION)
+                self.assertNotIn('provenance', decision)
+                with self.assertRaisesRegex(ValueError, 'named owner'):
+                    self.call(record_pr_human_decision, run, 'pkg', 'someone', 'f', 'reject', 'explicit choice')
+
+    def test_every_new_pr_package_carries_the_envelope(self):
+        # prepare_pr_review is the only PR package builder (commands/review.py `review pr-prepare`).
+        from test_untrusted_text_hardening import UntrustedEnvelopeTests
+        from workflow_lib.pr_reviews import prepare_pr_review
+        source = (ROOT / 'skills/workflow/scripts').rglob('*.py')
+        builders = sorted(str(path.relative_to(ROOT)) for path in source
+                          if 'prepare_pr_review(' in path.read_text(encoding='utf-8'))
+        self.assertEqual(builders, ['skills/workflow/scripts/commands/review.py',
+                                    'skills/workflow/scripts/workflow_lib/pr_reviews.py'])
+        fixture = UntrustedEnvelopeTests('test_pr_comment_fake_report_contract_enveloped')
+        fixture.setUp(); self.addCleanup(fixture.doCleanups)
+        package = prepare_pr_review(fixture.run, fixture.snapshot, fixture.repo)
+        self.assertEqual(package['untrusted_envelope'], 1)
+        self.assertEqual(package['package_hash'], digest({k: v for k, v in package.items() if k != 'package_hash'}))
+
 
 if __name__ == '__main__':
     unittest.main()
