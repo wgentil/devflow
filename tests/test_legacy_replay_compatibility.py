@@ -402,6 +402,29 @@ class LegacySourceTagConsumerTests(unittest.TestCase):
         self.assertEqual(external_undecided({**run, 'review_packages': {'pkg': {'role': 'pr', 'untrusted_envelope': 1}}}), ['f1'])
         self.assertEqual(external_undecided({**run, 'review_packages': {'pkg': {'role': 'pr'}}}), [])
 
+    def test_enveloped_rereport_of_untagged_finding_gates_repair(self):
+        from workflow_lib.adversarial_reviews import ingest_report_findings
+        from workflow_lib.pr_reviews import is_external
+        from workflow_lib.repair import external_undecided
+        finding = {'id': 'F1', 'severity': 'important', 'path': 'a.py', 'line': 3, 'evidence_refs': ['a.py:3'],
+                   'failure_scenario': 'x', 'impact': 'y', 'requested_correction': 'z'}
+        run = {'plan': {'work_items': [{'id': 'W1'}]}, 'source_identity': 's',
+               'review_packages': {'B': {'role': 'branch', 'package_hash': 'B'},
+                                   'NEW': {'role': 'pr', 'package_hash': 'NEW', 'untrusted_envelope': 1}}}
+
+        def review(package, role, row, verdict):
+            return {'review_id': 'R-' + package, 'package_hash': package, 'actor_id': 'a', 'invocation_ref': 'i',
+                    'role': role, 'perspective': 'code', 'verdict': verdict, 'findings': [row]}
+        run = ingest_report_findings(run, review('B', 'branch', finding, 'request-changes'))
+        self.assertEqual(external_undecided(run), [])
+        run = ingest_report_findings(run, review('NEW', 'pr', {**finding, 'source_tags': ['external']}, 'changes-requested'))
+        self.assertEqual(run['external_finding_packages'], {'F1': 'NEW'})
+        self.assertIsNone(run['unresolved_findings'][0].get('source_tags'))
+        self.assertTrue(is_external(run, run['unresolved_findings'][0]))
+        self.assertEqual(external_undecided(run), ['F1'])
+        decided = {**run, 'pr_human_decisions': [{'package_hash': 'NEW', 'finding_id': 'F1'}]}
+        self.assertEqual(external_undecided(decided), [])
+
     def test_legacy_repair_claim_replays_ready(self):
         from workflow_lib.store import _apply_event, _empty
         run = {'id': 'r', 'status': 'active', 'actors': {'implementer': 'dev'},

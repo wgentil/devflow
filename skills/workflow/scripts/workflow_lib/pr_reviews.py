@@ -367,17 +367,18 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
 
 
 def is_external(run: dict, finding: dict, package=None) -> bool:
-    """True only for a finding DevFlow itself marked external: it carries the list tag and either
-    its id is in the run's external_finding_packages map (populated only for enveloped packages)
-    or its package (given, or named by its provenance) carries untrusted_envelope: 1.
+    """True only for a finding DevFlow itself marked external: either its id is in the run's
+    external_finding_packages map (populated only for enveloped packages), whatever the stored
+    row's tags (an enveloped package may re-report an earlier untagged finding), or it carries
+    the list tag and its package (given, or named by its provenance) carries untrusted_envelope: 1.
 
     Findings from packages that predate the envelope keep whatever source_tags the reviewer
     wrote, including the list ['external']; that value is opaque and never makes them external."""
+    if finding.get('id') in run.get('external_finding_packages', {}):
+        return True
     tags = finding.get('source_tags')
     if not (isinstance(tags, list) and 'external' in tags):
         return False
-    if finding.get('id') in run.get('external_finding_packages', {}):
-        return True
     if package is None:
         package = run.get('review_packages', {}).get((finding.get('provenance') or {}).get('package_hash'))
     return bool(package is not None and package.get('untrusted_envelope'))
