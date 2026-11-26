@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib, json, subprocess
 from fnmatch import fnmatchcase
 from pathlib import Path
+from .context import literal_repo_path
 
 VERSION = '1'
 
@@ -10,7 +11,7 @@ def _canonical(value): return json.dumps(value, sort_keys=True, ensure_ascii=Fal
 def _sha(data): return hashlib.sha256(data).hexdigest()
 
 def ingest_sources(repo: dict, scope: list[str], profile: dict, cache: dict, *, selection_policy: dict | None = None, cache_lookup=None) -> dict:
-    root=Path(repo.get('location','')).expanduser().resolve()
+    root=literal_repo_path(repo.get('location',''))
     if not root.is_dir() or not isinstance(scope,list) or not isinstance(profile,dict) or not isinstance(cache,dict): raise ValueError('invalid repository, scope, profile, or cache')
     extensions=set(profile.get('extensions',[]))
     selected=[]; excluded=[]

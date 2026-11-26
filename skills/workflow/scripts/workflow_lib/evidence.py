@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from .context import literal_repo_path
 import subprocess
 import time
 import uuid
@@ -49,7 +50,7 @@ def _blob(root: Path, text: str | bytes) -> str:
 
 
 def repository_fingerprint(location: Path) -> dict:
-    repo = Path(location).expanduser().resolve()
+    repo = Path(location).resolve()
     try:
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True,
                               capture_output=True, text=True, encoding="utf-8", timeout=10).stdout.strip()
@@ -158,7 +159,7 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
     repository = state["data"].get("repositories", {}).get(repo_id) if repo_id else None
     if not repository or not repository.get("location"):
         raise WorkflowError("REPOSITORY_NOT_REGISTERED", "active work item requires a registered repo_id")
-    repo = Path(repository["location"]).expanduser().resolve()
+    repo = literal_repo_path(repository["location"])
     resolved_paths = {}
     for name in test_paths:
         source = (repo / name).resolve()

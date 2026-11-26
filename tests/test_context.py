@@ -1,3 +1,4 @@
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,6 +44,7 @@ class ContextTests(unittest.TestCase):
     def test_repo_relocation_keeps_id_and_artifact_references_with_spaced_path(self):
         state = {"repositories": {"backend": {"location": "/old/path", "artifact_refs": ["src/a.py"]}}}
         with tempfile.TemporaryDirectory(prefix="repo with spaces ") as folder:
+            subprocess.run(["git", "init", "-q", folder], check=True)
             result = register_repo(state, "backend", folder)
             self.assertEqual(result["repositories"]["backend"]["location"], str(Path(folder).resolve()))
             self.assertEqual(result["repositories"]["backend"]["artifact_refs"], ["src/a.py"])

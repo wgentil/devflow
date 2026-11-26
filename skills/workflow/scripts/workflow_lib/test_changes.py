@@ -56,7 +56,7 @@ def propose_test_change(run: dict, item_id: str, patch: str, reason: str, repo_p
     item = next((entry for entry in run.get("plan", {}).get("work_items", []) if entry.get("id") == item_id), None)
     if item is None:
         raise ValueError("unknown work item")
-    repo = Path(repo_path).expanduser().resolve()
+    repo = Path(repo_path).resolve()
     locked = {}
     for proof in run.get("verification_proofs", {}).values():
         if proof.get("phase") == "RED" and proof.get("passed") is True and proof.get("item_id") == item_id:
@@ -91,7 +91,7 @@ def apply_approved_patch(repo_path: Path, proposal: dict, approval: dict) -> dic
     if (approval.get("approved") is not True or approval.get("proposal_id") != proposal.get("id")
             or approval.get("proposal_hash") != proposal.get("proposal_hash")):
         raise ValueError("the exact test-change proposal has not been approved")
-    repo = Path(repo_path).expanduser().resolve()
+    repo = Path(repo_path).resolve()
     preimage_matches = True
     for path, expected in proposal["before_hashes"].items():
         current = (repo / path).resolve()

@@ -6,6 +6,7 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 
 from .store import WorkflowError
 
@@ -52,16 +53,34 @@ def org_slices_to_interview(org: dict) -> list[str]:
     return [name for name in ORG_SLICES if slices.get(name, {}).get("status") not in {"answered", "declined"}]
 
 
+def literal_repo_path(location) -> Path:
+    """Return a stored repository location literally; never expand `~` or relative paths."""
+    if not isinstance(location, str) or not location or location.startswith("~") or not Path(location).is_absolute():
+        raise WorkflowError("REPO_LOCATION_INVALID", f"repository location must be an absolute path: {location!r}")
+    return Path(location).resolve()
+
+
+def _require_git_worktree(path: Path, location: str) -> None:
+    try:
+        result = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True,
+                                text=True, encoding="utf-8", timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        result = None
+    if result is None or result.returncode != 0:
+        raise WorkflowError("REPO_LOCATION_INVALID", f"repository location is not a Git working tree: {location}")
+
+
 def register_repo(state: dict, repo_id: str, location: str) -> dict:
     """Register or relocate a stable repository ID without changing its references."""
     if not isinstance(repo_id, str) or not repo_id.strip():
         raise WorkflowError("INVALID_REPO_ID", "repo_id must be non-empty")
-    path = Path(location).expanduser()
+    path = literal_repo_path(location)
     if not path.exists() or not path.is_dir():
         raise WorkflowError("REPO_LOCATION_NOT_FOUND", f"repository location is not an existing directory: {location}")
+    _require_git_worktree(path, location)
     result = {**state, "repositories": {**state.get("repositories", {})}}
     previous = result["repositories"].get(repo_id, {})
-    result["repositories"][repo_id] = {**previous, "location": str(path.resolve())}
+    result["repositories"][repo_id] = {**previous, "location": str(path)}
     return result
 
 

@@ -23,6 +23,7 @@ class UTF8ProtocolTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='devflow-é東京-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
         self.environment = {**os.environ, 'PYTHONIOENCODING': 'cp1252'}
         self.environment.pop('PYTHONUTF8', None)
 

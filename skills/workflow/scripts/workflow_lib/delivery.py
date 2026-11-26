@@ -6,6 +6,7 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+from .context import literal_repo_path
 import subprocess
 
 from .evidence import repository_fingerprint
@@ -30,7 +31,7 @@ def _repo_fingerprint(repo_id: str, source: dict) -> dict:
     if not isinstance(source, dict) or any(not isinstance(source.get(key), str) or not source[key]
                                            for key in ("location", "base", "head")):
         raise ValueError(f"repository {repo_id} needs location, base, and head")
-    location = Path(source["location"]).expanduser().resolve()
+    location = literal_repo_path(source["location"])
     head = _git(location, "rev-parse", "HEAD")
     if head != source["head"]:
         raise ValueError(f"repository {repo_id} HEAD changed from the requested manifest head")

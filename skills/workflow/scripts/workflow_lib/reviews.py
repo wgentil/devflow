@@ -8,6 +8,7 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+from .context import literal_repo_path
 import re
 import subprocess
 from .git_paths import git_paths, resolve_repo_path
@@ -94,7 +95,7 @@ def prepare_review(run: dict, role: str, repo_heads: dict,
         if not isinstance(source, dict) or not all(isinstance(source.get(k), str) and source[k]
                                                    for k in ("location", "base", "head")):
             raise ValueError("each review repository requires location, base, and head")
-        repo = Path(source["location"]).expanduser().resolve()
+        repo = literal_repo_path(source["location"])
         commits, unattributed = _commit_records(repo, source["base"], source["head"])
         status = _git(repo, "status", "--porcelain", "--untracked-files=all")
         diff = _git(repo, "diff", "--binary", "HEAD")

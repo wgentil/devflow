@@ -8,6 +8,7 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+from .context import literal_repo_path
 import subprocess
 from pathlib import Path
 
@@ -341,7 +342,7 @@ def _citation_valid(citation: dict, snapshots: dict) -> bool:
     if (not isinstance(snapshot, dict) or not isinstance(name, str) or type(line) is not int or line < 1
             or name not in snapshot.get("changed_paths", [])):
         return False
-    repo = Path(snapshot.get("location", "")).expanduser().resolve()
+    repo = literal_repo_path(snapshot.get("location", ""))
     path = (repo / name).resolve()
     if not path.is_relative_to(repo) or not path.is_file():
         return False
@@ -400,7 +401,7 @@ def accept_requirements(run: dict, report: dict, repository_snapshots: dict, *, 
     verified_snapshots = {}
     for repo_id, value in package.get("repositories", {}).items():
         supplied = repository_snapshots.get(repo_id, {})
-        if supplied.get("head") != value.get("head") or Path(supplied.get("location", "")).expanduser().resolve() != Path(value["location"]).resolve():
+        if supplied.get("head") != value.get("head") or literal_repo_path(supplied.get("location", "")) != literal_repo_path(value["location"]):
             raise ValueError("acceptance repository snapshots differ from the reviewed heads")
         location = Path(value["location"])
         from .git_paths import git_paths

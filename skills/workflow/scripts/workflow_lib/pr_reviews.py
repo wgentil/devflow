@@ -59,7 +59,7 @@ def prepare_pr_review(run: dict, pr_snapshot: dict, repo: Path,
     for key in ('pr_id', 'pr_number', 'owner', 'repo', 'base_branch', 'base_sha', 'head_sha'):
         if str(pending.get(key)) != str(snapshot[key]):
             raise ValueError('PR snapshot changed from the pending delivery identity')
-    repo = Path(repo).expanduser().resolve()
+    repo = Path(repo).resolve()
     base, head = snapshot['base_sha'], snapshot['head_sha']
     _git(repo, 'cat-file', '-e', f'{base}^{{commit}}')
     _git(repo, 'cat-file', '-e', f'{head}^{{commit}}')
