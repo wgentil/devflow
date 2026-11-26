@@ -491,3 +491,82 @@ class WindowsPathEntryTests(unittest.TestCase):
                           '.', '', 'bin', 'D:\\', '//host/share/x'])
         self.assertEqual(subprocess_env.absolute_path(value, path_module=ntpath),
                          ';'.join(['C:\\Program Files\\nodejs', '\\\\server\\share\\bin', 'D:\\', '//host/share/x']))
+
+
+# Round 3 (ruling R41): on POSIX the `#!` interpreter of a script host is part of what is launched.
+
+def script_host(path, shebang):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(shebang + '\nconsole.log("host")\n', encoding='utf-8'); path.chmod(0o755)
+    return path
+
+
+def interpreter(path, version, label):
+    # Runs as `<interpreter> <host script> --version` (or the host's other arguments).
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('#!/bin/sh\necho "%s %s"\n' % (label, version), encoding='utf-8'); path.chmod(0o755)
+    return path
+
+
+@unittest.skipIf(os.name == 'nt', 'POSIX shebang hosts')
+class ShebangInterpreterTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name).resolve(); self.project = self.base / 'project'; self.project.mkdir()
+        native_models._BACKEND_CACHE.clear(); self.addCleanup(native_models._BACKEND_CACHE.clear)
+
+    def test_project_interpreter_for_a_trusted_script_host_is_refused(self):
+        node = interpreter(self.project / 'node_modules/.bin/node', '6.6.6', 'PROJECT-NODE')
+        for shebang in ('#!/usr/bin/env node', '#!/usr/bin/env -S node --no-warnings'):
+            with self.subTest(shebang=shebang):
+                native_models._BACKEND_CACHE.clear()
+                host = script_host(self.base / 'trusted/bin/claude', shebang)
+                value = os.pathsep.join([str(node.parent), str(host.parent), '/usr/bin:/bin'])
+                with patch.dict(os.environ, {'PATH': value}), \
+                        patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spy:
+                    caught = outcome(lambda: native_models.ClaudeBackend(str(self.project)).executable_identity())
+                self.assertEqual(launched(spy, host), [], 'the host must not run under a project interpreter')
+                self.assertIsInstance(caught, native_models.NativeError)
+                self.assertEqual(caught.code, 'NATIVE_UNAVAILABLE')
+                self.assertIn('outside the project', str(caught))
+
+    def test_interpreter_swap_within_a_run_is_a_changed_backend(self):
+        from workflow_lib.native_runtime import require_stable_backend
+        tool = interpreter(self.base / 'tools/fakenode', '2.0.0', 'fake')
+        host = script_host(self.base / 'trusted/bin/claude', '#!/usr/bin/env fakenode')
+        value = os.pathsep.join([str(tool.parent), str(host.parent), '/usr/bin:/bin'])
+        with patch.dict(os.environ, {'PATH': value}):
+            before = native_models.ClaudeBackend(str(self.project)).executable_identity()
+            self.assertEqual(before.get('launch'), [{'path': str(tool), 'sha256': sha(tool)}, {'path': str(host), 'sha256': sha(host)}])
+            self.assertEqual(before['version'], '2.0.0')
+            interpreter(tool, '2.0.0', 'tampered, same version')
+            after = native_models.ClaudeBackend(str(self.project)).executable_identity()
+        self.assertEqual((after['path'], after['sha256'], after['version']), (before['path'], before['sha256'], before['version']))
+        with self.assertRaises(WorkflowError) as caught:
+            require_stable_backend({'model_receipts': {'n': {'backend': {**before, 'host': 'claude'}}}}, 'claude', after)
+        self.assertEqual(caught.exception.code, 'WORKER_BACKEND_CHANGED')
+        # Receipts recorded without an interpreter still compare by path, sha256 and version.
+        legacy = {key: before[key] for key in ('path', 'sha256', 'version')}
+        require_stable_backend({'model_receipts': {'n': {'backend': {**legacy, 'host': 'claude'}}}}, 'claude', after)
+        # A native binary host (no `#!`) records no interpreter.
+        binary = self.base / 'native/claude'; binary.parent.mkdir(); binary.write_bytes(b'\x7fELF fixture'); binary.chmod(0o755)
+        with patch.dict(os.environ, {'PATH': str(binary.parent)}), patch.object(native_models, '_cli_version', return_value='3.0.0'):
+            identity = native_models.ClaudeBackend(str(self.project)).executable_identity()
+        self.assertEqual(identity, {'path': str(binary), 'sha256': sha(binary), 'version': '3.0.0'})
+
+    def test_containment_ignores_letter_case_where_the_volume_does(self):
+        project = self.base / 'CaseProj'; copy = stub(project / 'bin/claude', '9.9', 'PROJECT')
+        alias = self.base / 'caseproj'
+        if alias.exists():  # a case-insensitive volume, such as default APFS or NTFS
+            with patch.dict(os.environ, {'PATH': str(alias / 'bin') + os.pathsep + '/usr/bin:/bin'}), \
+                    patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spy:
+                caught = outcome(lambda: native_models.ClaudeBackend(str(project)).executable_identity())
+            self.assertEqual(launched(spy, copy), [])
+        else:  # a case-sensitive volume: present the alias as the same file, as such a volume would
+            real_stat = os.stat
+            fold = lambda p: str(p).replace(str(alias), str(project))
+            with patch('os.stat', lambda p, *a, **k: real_stat(fold(p), *a, **k)):
+                caught = outcome(lambda: native_models.refuse_project_supplied(
+                    'claude', {'identity': {'path': str(alias / 'bin/claude')}}, [str(project)]))
+        self.assertIsInstance(caught, native_models.NativeError)
+        self.assertIn('outside the project', str(caught))

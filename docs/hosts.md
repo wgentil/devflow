@@ -148,7 +148,11 @@ uses, and starts that absolute path; relative and empty PATH entries (and, on Wi
 directory) are never searched and are dropped from the worker and Codex launch PATH, so a project cannot
 supply its own host or `node`. A host whose real path, or any file it launches, is inside the project, the
 control root or a registered repository is refused (`NATIVE_UNAVAILABLE`) even through an absolute entry:
-install the backend outside the project. Such absolute entries stay on the worker PATH for its tooling. Receipts record the host `backend` (path, sha256, version); a different
+install the backend outside the project. Such absolute entries stay on the worker PATH for its tooling. For a
+`#!` script host on POSIX, the interpreter (an absolute `#!` path, or `env <name>` found on the launch PATH) is
+held to the same rule and hashed into the receipt's `launch`, so a same-version interpreter swap within a run is
+`WORKER_BACKEND_CHANGED`; an interpreter that cannot be determined is unavailable. Containment compares file
+identity, so letter case and links do not matter. Receipts record the host `backend` (path, sha256, version); a different
 executable within a run is refused with `WORKER_BACKEND_CHANGED` before a native invocation or run
 model probe starts any host process, the Codex app-server included.
 The Codex app-server gets the minimal environment plus, when set, CODEX_HOME,

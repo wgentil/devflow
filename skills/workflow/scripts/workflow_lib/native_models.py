@@ -60,7 +60,8 @@ def _sha256(path):
 def launch_identity(host,located,*,platform_name=None,path_value):
     """The argv that runs `located` and the identity of each file it executes. Starts no process.
 
-    POSIX runs the resolved file itself. On Windows `path`/`sha256` stay the resolved file (an npm
+    POSIX runs the resolved file itself; for a `#!` script, `launch` hashes the interpreter (an absolute
+    `#!` path, or `env <name>` found on the launch PATH) and the script (ruling R41). On Windows `path`/`sha256` stay the resolved file (an npm
     `.cmd`/`.ps1` shim or an `.exe`); `launch` hashes the node.exe and package entry actually started, and
     `shim` hashes the entry the shim names when its text can be read statically, else marks it `shim-only`
     with a `reason`. `path_value` is the launch PATH, on whose absolute entries node.exe is found.
@@ -68,7 +69,11 @@ def launch_identity(host,located,*,platform_name=None,path_value):
     platform_name=os.name if platform_name is None else platform_name
     path=Path(located).resolve()
     identity={'path':str(path),'sha256':_sha256(path)}
-    if platform_name!='nt':return {'argv':[str(path)],'identity':identity}
+    if platform_name!='nt':
+        interpreter,launchers=shebang_interpreter(path,path_value)
+        if interpreter is not None:
+            identity['launch']=[{'path':item,'sha256':_sha256(item)} for item in (interpreter,str(path))]
+        return {'argv':[str(path)],'identity':identity,'launchers':launchers}
     try:argv=resolve_native_argv([str(path)],platform_name='nt',path=path_value)
     except OSError as exc:raise NativeError('unavailable',str(exc)) from exc
     if argv!=[str(path)]:identity['launch']=[{'path':item,'sha256':_sha256(item)} for item in argv]
@@ -82,6 +87,38 @@ def launch_identity(host,located,*,platform_name=None,path_value):
                           'target':{'path':str(target),'sha256':_sha256(target)} if target is not None else None,
                           **({} if target is not None else {'reason':reason})}
     return {'argv':argv,'identity':identity}
+
+
+_ENV_SPLIT=('-S','--split-string')
+
+
+def shebang_interpreter(path,path_value):
+    """The interpreter a POSIX `#!` host runs under, as its real path, plus the launcher (`env`) on the way.
+
+    (None, []) for a file without `#!` (a native binary). `#!/usr/bin/env [-S] [NAME=value ...] <name> ...`
+    finds `<name>` on the launch PATH's absolute entries, as the child's env will. Any other form that does not
+    name an absolute interpreter is unavailable: an interpreter DevFlow cannot determine cannot be checked.
+    """
+    try:
+        with open(path,'rb') as handle:head=handle.read(512)
+    except OSError as exc:raise NativeError('unavailable','Native host executable is unavailable.') from exc
+    if not head.startswith(b'#!'):return None,[]
+    try:tokens=head[2:].split(b'\n',1)[0].decode('utf-8').split()
+    except UnicodeError:tokens=[]
+    unknown=NativeError('unavailable','The native host\'s #! interpreter could not be determined; install a host whose '
+                        'interpreter is an absolute path or `env <name>`.')
+    if not tokens or not os.path.isabs(tokens[0]):raise unknown
+    if os.path.basename(tokens[0])!='env':return os.path.realpath(tokens[0]),[]
+    arguments=tokens[1:]
+    if arguments and arguments[0] in _ENV_SPLIT:arguments=arguments[1:]
+    elif arguments and arguments[0].startswith('-S'):arguments=[arguments[0][2:],*arguments[1:]]
+    while arguments and '=' in arguments[0] and not arguments[0].startswith('-'):arguments=arguments[1:]
+    if not arguments or arguments[0].startswith('-'):raise unknown
+    found=find_executable(arguments[0],path_value)
+    if found is None:
+        raise NativeError('unavailable','The native host\'s interpreter '+arguments[0]+' is not on an absolute PATH entry; '
+                          'add its directory as an absolute PATH entry.')
+    return os.path.realpath(found),[tokens[0]]
 
 
 def resolve_backend(host,project,environment=None,*,platform_name=None,protected_roots=()):
@@ -111,13 +148,30 @@ def _launched_files(identity):
     if target:yield target['path']
 
 
+def _file_identity(path):
+    """(device, inode), so differently cased or linked spellings of one directory compare equal."""
+    try:stat=os.stat(path)
+    except OSError:return None
+    return (stat.st_dev,stat.st_ino) if stat.st_ino else ('path',os.path.normcase(os.path.realpath(path)))
+
+
+def _within(path,roots):
+    current=os.path.realpath(path)
+    while True:
+        if _file_identity(current) in roots:return True
+        parent=os.path.dirname(current)
+        if parent==current:return False
+        current=parent
+
+
 def refuse_project_supplied(host,launch,roots):
-    """Refuse a host whose real path, or any file it launches, is inside a project, control root or registered
-    repository (ruling R40): that tree is what the host judges, so it cannot supply the host."""
-    real_roots=[os.path.normcase(os.path.realpath(root)) for root in roots if root]
-    for path in _launched_files(launch['identity']):
-        real=os.path.normcase(os.path.realpath(path))
-        if any(real==root or real.startswith(root.rstrip(os.sep)+os.sep) for root in real_roots):
+    """Refuse a host whose real path, or any file it launches (shim target, node.exe, `#!` interpreter or its
+    `env`), is inside a project, control root or registered repository (rulings R40, R41): that tree is what
+    the host judges, so it cannot supply the host. Containment compares file identity, not spelling."""
+    identities={_file_identity(root) for root in roots if root}-{None}
+    for path in [*_launched_files(launch['identity']),*launch.get('launchers',())]:
+        real=os.path.realpath(path)
+        if _within(path,identities):
             raise NativeError('unavailable','Native host executable '+host+' resolves to '+real+', inside the project, its '
                               'control root or a registered repository; the backend must be installed outside the project.')
 

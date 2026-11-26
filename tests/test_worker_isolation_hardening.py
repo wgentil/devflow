@@ -103,6 +103,10 @@ class WorkerIsolationTests(unittest.TestCase):
                 # The project is a sibling: a host inside the project is refused (ruling R40).
                 identity = ClaudeBackend(str(Path(temp) / 'project')).executable_identity()
             expected = {'path': str(exe.resolve()), 'sha256': hashlib.sha256(exe.read_bytes()).hexdigest(), 'version': '1.2.3'}
+            # The `#!/bin/sh` interpreter and the script are the launched files (ruling R41).
+            shell = os.path.realpath('/bin/sh')
+            with open(shell, 'rb') as handle: shell_sha = hashlib.sha256(handle.read()).hexdigest()
+            expected['launch'] = [{'path': shell, 'sha256': shell_sha}, {'path': expected['path'], 'sha256': expected['sha256']}]
         self.assertEqual(identity, expected)
         state = host_state(); apply_host_event(state, 'attach', attachment())
         apply_host_event(state, 'native-start', {'binding_id': 'b1', 'revision': 1, 'invocation_id': 'n', 'stage': 'implementation', 'decision': {'status': 'allow', 'mode': 'advisory', 'resolved': {'model': 'candidate', 'effort': 'medium'}}, 'request_hash': 'r', 'policy_revision': 0})

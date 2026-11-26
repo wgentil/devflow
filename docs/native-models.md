@@ -198,7 +198,8 @@ A shim naming an entry outside its `node_modules`, or another entry than the pac
 blocks startup. The host and node.exe are searched on drive-letter or UNC PATH entries
 (quotes removed) in PATHEXT order, never the current directory, and are refused with
 `NATIVE_UNAVAILABLE` when their real path, the shim target or node.exe lies inside the
-project, control root or a registered repository; install the backend outside the project. Installed-host evidence and remaining acceptance
+project, control root or a registered repository; install the backend outside the project.
+On POSIX a `#!` host's interpreter gets the same check and its own `launch` hash. Installed-host evidence and remaining acceptance
 gates are listed in [Windows validation](windows-validation.md).
 
 ```mermaid
