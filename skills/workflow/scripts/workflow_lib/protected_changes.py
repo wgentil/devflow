@@ -89,6 +89,12 @@ def observe_protected_changes(repo: Path, inventory: dict, baseline: dict) -> di
     return observation
 
 
+def proposal_repo_ids(proposal: dict) -> set:
+    """Repositories that proposed this exact observation (one unless baselines coincide)."""
+    ids = proposal.get('repo_ids')
+    return set(ids) if isinstance(ids, list) else {proposal.get('repo_id')} - {None}
+
+
 def validate_protected_changes(observation: dict, authorizations: list[dict], reviews: list[dict]) -> dict:
     expected = digest({k:v for k,v in observation.items() if k != 'observation_hash'})
     if expected != observation.get('observation_hash'):

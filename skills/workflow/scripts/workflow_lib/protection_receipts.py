@@ -76,7 +76,8 @@ def validate_receipts(subject: dict, receipts: dict) -> None:
         observation = _unchanged(row['inventory'], row['baseline'])
         if receipt.get('observation_hash') != observation['observation_hash']:
             proposal = subject.get('protected_change_proposals', {}).get(receipt.get('observation_hash'), {})
-            _require(proposal.get('repo_id') == repo_id, 'Exact retained protected-change proposal required.')
+            from .protected_changes import proposal_repo_ids
+            _require(repo_id in proposal_repo_ids(proposal), 'Exact retained protected-change proposal required.')
             observation = proposal.get('observation', {})
             _require(observation.get('before') == row['baseline'], 'Proposal must retain the current baseline.')
         _require(receipt.get('observation_hash') == observation.get('observation_hash')

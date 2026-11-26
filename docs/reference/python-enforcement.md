@@ -181,7 +181,12 @@ assignment covering each perspective, rather than an aggregate actor count. It d
 The helper's `enforcement` group offers `decide`, `adopt`, `question`, `answer`,
 `propose-fix`, `close-finding`, `configure-effects`, `extend-effects`, `claim`,
 `effect-transition`, `observe-source`, `protect-inventory`, `reconcile-tool`,
-`propose-protected-change` and `approve-protected-change`.
+`propose-protected-change` and `approve-protected-change`. When another registered
+repository proposes an identical protected-change observation, its `repo_id` joins
+the retained proposal's `repo_ids`; approval must name a proposing repository, and
+a repository's receipt is accepted only when that repository is listed on the proposal.
+Membership is reducer-owned: a proposal record that supplies `repo_ids` is refused, so a
+repository joins only through its own proposal.
 
 Workflow actions take `--root` and `--input`; mutations require explicit
 `--operation-id` and may use `--expected-version`. `decide` reads persisted state;

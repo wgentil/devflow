@@ -139,11 +139,23 @@ def apply_enforcement(subject: dict, action: str, record: dict) -> dict:
                 or observation.get('observation_hash') != digest({k:v for k,v in observation.items() if k != 'observation_hash'})
                 or not (observation.get('changed_paths') or observation.get('inventory_changed'))):
             raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Exact retained protected-change observation required.')
-        updated.setdefault('protected_change_proposals', {})[observation['observation_hash']] = deepcopy(record)
+        if 'repo_ids' in record:
+            # Proposer membership is reducer-owned: it only grows from actual proposal events.
+            raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Proposal membership cannot be supplied; each repository proposes for itself.')
+        proposals = updated.setdefault('protected_change_proposals', {})
+        prior = proposals.get(observation['observation_hash'])
+        if prior and prior.get('repo_id') != record.get('repo_id'):
+            # Repositories with identical baselines share one observation hash; keep every proposer bound.
+            from .protected_changes import proposal_repo_ids
+            proposals[observation['observation_hash']] = {**deepcopy(prior),
+                'repo_ids': sorted(proposal_repo_ids(prior) | {record.get('repo_id')})}
+        elif not prior:
+            proposals[observation['observation_hash']] = deepcopy(record)
         return updated
     if action == 'approve-protected-change':
         proposal = subject.get('protected_change_proposals', {}).get(record.get('observation_hash'), {})
-        if (not proposal or record.get('repo_id') != proposal.get('repo_id')
+        from .protected_changes import proposal_repo_ids
+        if (not proposal or record.get('repo_id') not in proposal_repo_ids(proposal)
                 or record.get('approved') is not True or not record.get('actor_id') or not record.get('reason')
                 or record.get('provenance', {}).get('kind') != 'user-message'
                 or not record.get('provenance', {}).get('ref')):
