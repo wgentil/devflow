@@ -70,7 +70,8 @@ def _legacy_project_control(value, *, omitted=OMITTED):
 
 
 COLLECTIONS = ('artifacts', 'context.provenance', 'context.values',
-               'fix_rationales.records', 'unresolved_findings')
+               'fix_rationales.records', 'unresolved_findings', 'reviewer_evidence.records')
+LISTED = ('fix_rationales.records', 'unresolved_findings', 'reviewer_evidence.records')
 SEVERITIES = ('critical', 'important', 'minor', 'info', 'other')
 STATUSES = ('open', 'resolved', 'waived', 'rejected', 'deferred', 'active', 'issued',
             'verified', 'result_recorded', 'abandoned', 'expired', 'answered', 'superseded', 'other')
@@ -98,8 +99,7 @@ def project_control(value, *, omitted=OMITTED):
     result = _legacy_project_control(value, omitted=omitted)
     for path, parent, key in _collections(value):
         records = parent[key]
-        _require(isinstance(records, list if path in
-                 ('fix_rationales.records', 'unresolved_findings') else dict))
+        _require(isinstance(records, list if path in LISTED else dict))
         if not records:
             continue
         row = dict(name=path, record_count=len(records), binding_hash=digest(records))
@@ -125,7 +125,7 @@ def project_control(value, *, omitted=OMITTED):
 def _historical_collections(value, marker):
     for path, parent, key in _collections(value):
         records = parent[key]
-        listed = path in ('unresolved_findings', 'fix_rationales.records')
+        listed = path in LISTED
         _require(isinstance(records, list if listed else dict))
         for row in records if listed else (records,):
             _require(isinstance(row, dict))
@@ -134,7 +134,8 @@ def _historical_collections(value, marker):
             _require(not any(not isinstance(k, str) or k not in allowed and (k in {'name', 'record_count', 'binding_hash'}
                 or k.endswith('_counts')) for k in row))
             if listed:
-                fields = ('id', 'severity') if path == 'unresolved_findings' else ('finding_id', 'rationale_hash')
+                fields = {'unresolved_findings': ('id', 'severity'), 'fix_rationales.records': ('finding_id', 'rationale_hash'),
+                          'reviewer_evidence.records': ('invocation_id', 'evidence_class')}[path]
                 _require(all(isinstance(row.get(k), str) and row[k] for k in fields))
 
 

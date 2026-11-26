@@ -181,10 +181,13 @@ def host_brief(state: dict, binding: dict, *, control_root: Path | None = None,
             'unmapped_tasks':'unaffected','blockers':relevant['stage']['blocking_findings'],
             'budget':relevant['budget'],'work_items':work_items,'context':context,'package_hash':binding.get('package_hash'),'evidence_refs':['journal:'+binding['run_id']]}
     if run.get('unresolved_findings'):envelope['unresolved_findings']=deepcopy(run['unresolved_findings'])
-    declared=[row for row in relevant['stage'].get('reviewer_models',[]) if row.get('evidence_class')=='declared']
+    models=relevant['stage'].get('reviewer_models',[])
+    declared=[row for row in models if row.get('evidence_class')=='declared']
     if declared:
         # Declared reviewer effort is disclosed to every brief reader; observed-only runs are unchanged.
-        envelope['reviewer_evidence']=[{k:deepcopy(row.get(k)) for k in ('invocation_id','evidence_class','eligibility_basis','declared','suitability','authorization_revoked')} for row in declared]
+        # Hook control inlines only the counts and a bound records digest; rows stay in the artifact.
+        envelope['reviewer_evidence']={'declared':len(declared),'observed':len(models)-len(declared),
+            'records':[{k:deepcopy(row.get(k)) for k in ('invocation_id','evidence_class','eligibility_basis','declared','suitability','authorization_revoked')} for row in declared]}
     if run.get('review_orchestration'):
         from .review_orchestration import orchestration_next
         import time

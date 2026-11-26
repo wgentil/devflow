@@ -87,7 +87,8 @@ def summarize_review(subject:dict)->dict:
     review_receipts={key:row for key,row in receipts.items() if key in referenced or str(row.get('scope',{}).get('role','')).endswith('-reviewer')}
     reviewer_models = []
     from .review_authorizations import evidence_class
-    reviewer_evidence = {'observed': 0, 'declared': 0, 'unknown': 0}
+    from .review_authorizations import EVIDENCE_CLASSES
+    reviewer_evidence = dict.fromkeys(EVIDENCE_CLASSES, 0)
     for key, row in sorted(review_receipts.items()):
         evidence = evidence_class(row)
         reviewer_evidence[evidence] += 1

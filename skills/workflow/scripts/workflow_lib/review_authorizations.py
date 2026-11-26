@@ -80,8 +80,9 @@ def _proposal_current(subject, proposal):
     keys = {'schema_version', 'run_id', 'spec_hash', 'review_policy_hash', 'selection', 'suitability',
             'restrictions_hash', 'proposal_hash', 'sequence'}
     declared = isinstance(proposal, dict) and declared_effort(proposal.get('selection'))
-    need(isinstance(proposal, dict) and set(proposal) == (keys | set(DISCLOSURE) if declared else keys)
-         and (not declared or all(proposal[k] is v for k, v in DISCLOSURE.items())),
+    # 0.3.20 recorded Claude proposals without the disclosure; they still replay but never admit.
+    need(isinstance(proposal, dict) and (set(proposal) == keys or declared and set(proposal) == keys | set(DISCLOSURE)
+         and all(proposal[k] is v for k, v in DISCLOSURE.items())),
          'Known exact authorization proposal schema required; declared effort must be disclosed.')
     need(proposal['schema_version'] == 1 and type(proposal['schema_version']) is int
          and type(proposal['sequence']) is int and proposal['sequence'] > 0
@@ -138,6 +139,8 @@ def current_authorization(subject: dict, authorization_hash: str, scope: dict) -
     _human(subject, record)
     need(record.get('confirmed_hash') == authorization_hash == record['proposal']['proposal_hash'],
          'Recorded consent does not bind this authorization.')
+    need(not declared_effort(record['proposal']['selection']) or all(k in record['proposal'] for k in DISCLOSURE),
+         'This consent predates the declared-effort disclosure; prepare a new proposal and obtain fresh approval.')
     selected = record['proposal']['selection']
     need(scope.get('role') in selected['roles']
          and (scope['role'] == 'acceptance' or scope.get('perspective') in selected['perspectives']),
@@ -226,12 +229,20 @@ def require_declared_effort(subject, receipt):
                             + str(required) + '; it cannot satisfy a substantive perspective.')
 
 
+EVIDENCE_CLASSES = ('observed', 'declared', 'unobserved', 'unknown')
+
+
 def evidence_class(receipt):
-    """Observed, declared or unknown settings evidence of one model receipt."""
-    if receipt.get('observation_source') == 'declared' and receipt.get('evidence_class') == 'declared':
+    """Settings evidence of one model receipt, shared by review summary and stats trace.
+
+    declared: the host reported no effort and the launch value was recorded as declared.
+    unobserved: a trusted source label whose effort was never observed (pre-GATE-8 Claude)."""
+    source = receipt.get('observation_source')
+    if source == 'declared':
         return 'declared'
-    if receipt.get('observation_source') in {'host-effective-configuration', 'host-invocation-metadata'}:
-        return 'observed'
+    if source in {'host-effective-configuration', 'host-invocation-metadata'}:
+        observed = receipt.get('observed')
+        return 'observed' if isinstance(observed, dict) and observed.get('effort') is not None else 'unobserved'
     return 'unknown'
 
 

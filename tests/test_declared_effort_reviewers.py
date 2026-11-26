@@ -170,6 +170,9 @@ class DeclaredEffortReviewerTests(unittest.TestCase):
                     'actor_id': actor, 'provenance': provenance})
 
     def test_declared_below_high_refused_for_code_and_test(self):
+        # propose_authorization only admits deep-reasoning/high, so no genuine flow produces a
+        # lower declared effort. This test forges the journaled receipt and its native lineage to
+        # prove admission itself refuses a declared effort below substantive_effort.
         from workflow_lib.review_dispatch import validate_review_model
         walk = claude_walkthrough(2)
         run = walk['run']
@@ -271,20 +274,127 @@ class DeclaredEffortReviewerTests(unittest.TestCase):
         self.assertEqual(summary['reviewer_evidence']['observed'], 0)
         data = read_state(walk['root'])['data']
         brief = host_brief(data, data['host_bindings']['review-code'])
-        self.assertEqual(sorted(row['invocation_id'] for row in brief['reviewer_evidence']), sorted(review_receipts(run)))
-        self.assertTrue(all(row['evidence_class'] == 'declared' for row in brief['reviewer_evidence']))
+        records = brief['reviewer_evidence']['records']
+        self.assertEqual(sorted(row['invocation_id'] for row in records), sorted(review_receipts(run)))
+        self.assertTrue(all(row['evidence_class'] == 'declared' for row in records))
+        self.assertEqual((brief['reviewer_evidence']['declared'], brief['reviewer_evidence']['observed']), (4, 0))
         traced = copy.deepcopy(data)
         traced['runs']['run']['improvement_trace_enabled'] = True
         trace = project_run_trace(traced, 'run', False)
         # Every Claude receipt is declared: four reviewers at high plus the implementer at its medium profile.
         declared_ids = sorted(k for k, r in run['model_receipts'].items() if r.get('observation_source') == 'declared')
         self.assertEqual(len(declared_ids), 5)
-        self.assertEqual(trace['model_evidence'], {'declared': 5, 'observed': len(run['model_receipts']) - 5})
+        from workflow_lib.review_authorizations import evidence_class
+        classes = [evidence_class(r) for r in run['model_receipts'].values()]
+        self.assertEqual(trace['model_evidence'], {c: classes.count(c) for c in ('observed', 'declared', 'unobserved', 'unknown')})
+        self.assertEqual(trace['model_evidence']['declared'], 5)
         declared_rows = {row['invocation_id']: row for row in trace['model_observations'] if row.get('evidence_class') == 'declared'}
         self.assertEqual(sorted(declared_rows), declared_ids)
         self.assertTrue(all(row['effort'] is None for row in declared_rows.values()))
         self.assertEqual({declared_rows[k]['declared_effort'] for k in review_receipts(run)}, {'high'})
         self.assertEqual(declared_rows['claude-walkthrough:2:effect:worker']['declared_effort'], 'medium')
+
+    def test_legacy_undisclosed_claude_authorization_replays_but_never_admits(self):
+        """A 0.3.20 journal may hold a Claude proposal recorded before the disclosure existed."""
+        from control_store_fixtures import legacy_root
+        import test_review_dispatch as fixtures
+        from workflow_lib import store
+        for legacy in (True, False):
+            with self.subTest(legacy=legacy):
+                case = fixtures.ReviewDispatchTests(); self.addCleanup(case.doCleanups)
+                original, repo, request, backend = case.native_fixture()
+                data = store.read_state(original)['data']
+                root = legacy_root(original.parent / 'legacy') if legacy else original.parent / 'v2'
+                store.transact(root, 0, 'seed', {'kind': 'fixture', 'payload': data})
+                run = data['runs']['run']
+                proposal = auth.propose_authorization(run, claude_selection())
+                # Exactly the 0.3.20 body: no effort_declared/mapping_validated keys.
+                for key in ('effort_declared', 'mapping_validated', 'proposal_hash'): proposal.pop(key)
+                proposal['proposal_hash'] = auth.digest(proposal)
+                record = {'proposal': proposal, 'confirmed_hash': proposal['proposal_hash'], 'actor_id': 'fixture-human',
+                          'provenance': {'kind': 'user-message', 'ref': 'synthetic:legacy-claude-consent'}}
+                try:
+                    store.transact(root, 1, 'legacy-claude-consent', {'kind': 'domain.enforcement.review-model-authorize',
+                        'payload': {'request': {'run_id': 'run', 'record': record}}})
+                except WorkflowError as exc:
+                    self.fail('Historical undisclosed Claude consent must replay: ' + exc.code)
+                replayed = store.read_state(root)['data']['runs']['run']
+                key = proposal['proposal_hash']
+                self.assertEqual(replayed['review_model_authorizations'][key], record)
+                scope = {'role': 'item', 'perspective': 'code', 'host': 'claude'}
+                with self.assertRaises(WorkflowError) as raised:
+                    auth.current_authorization(replayed, key, scope)
+                self.assertIn('new proposal', str(raised.exception))
+                decision = auth.resolve_authorized_review(replayed, {'host': 'claude', 'stage': 'review'}, {'role': 'item', 'perspective': 'code'},
+                    {'configure': True, 'observe': False, 'models': [], 'efforts': ['high'], 'model_efforts': {}},
+                    {'models': {}, 'model_revisions': {}}, None, key, {'version': '3', 'profiles': {'deep-reasoning': {'effort': 'high'}}, 'hosts': {'claude': {}}})
+                self.assertEqual(decision['status'], 'block')
+                # Revocation of the historical consent stays possible.
+                revoked = auth.revoke_authorization(replayed, {'authorization_hash': key, 'actor_id': 'fixture-human',
+                    'reason': 'Superseded', 'provenance': {'kind': 'user-message', 'ref': 'synthetic:legacy-revoke'}})
+                self.assertIn(key, revoked['review_model_revocations'])
+
+    def test_many_declared_reviews_keep_hook_control_bounded(self):
+        from workflow_lib.host_completion import host_brief
+        from workflow_lib.hook_envelopes import project_control, HOST_OMITTED, has_body_collections
+        from workflow_lib.context_budget import reserved_wire_bytes
+        from workflow_lib.document_units import digest
+        from workflow_lib.store import read_state
+        walk = claude_walkthrough(2)
+        base = read_state(walk['root'])['data']
+
+        def scaled(copies):
+            data = copy.deepcopy(base); run = data['runs']['run']
+            originals = [r for r in run['reviews']['item'] if r.get('fresh') is not False and r.get('verdict') == 'pass']
+            for index in range(1, copies):
+                for review in originals:
+                    identifier = review['model_invocation_id'] + ':copy-' + str(index)
+                    run['model_receipts'][identifier] = {**copy.deepcopy(run['model_receipts'][review['model_invocation_id']]), 'invocation_id': identifier}
+                    run['reviews']['item'].append({**copy.deepcopy(review), 'review_id': review['review_id'] + ':' + str(index),
+                                                   'model_invocation_id': identifier})
+            return data
+
+        sizes = {}
+        for copies in (1, 5):
+            data = scaled(copies)
+            full = host_brief(data, data['host_bindings']['review-code'])
+            evidence = full['reviewer_evidence']
+            self.assertIsInstance(evidence, dict, 'Inline rows must become aggregate counts plus a bound collection.')
+            self.assertEqual(evidence['declared'], 4 * copies)
+            self.assertEqual(len(evidence['records']), 4 * copies, 'Full rows stay in the artifact body.')
+            self.assertTrue(has_body_collections(full))
+            inline = project_control(full, omitted=HOST_OMITTED)
+            projected = inline['reviewer_evidence']
+            self.assertEqual(projected['declared'], 4 * copies)
+            self.assertEqual(projected['records']['record_count'], 4 * copies)
+            self.assertEqual(projected['records']['binding_hash'], digest(evidence['records']))
+            inline.update(reason_code='FULL_CONTEXT_REFERENCE', context_complete=False,
+                          artifact_ref={'artifact_id': '0' * 64, 'artifact_ref': '/fixture/artifact.json', 'content_bytes': 1})
+            self.assertLess(reserved_wire_bytes(inline, 262144), 8192)
+            sizes[copies] = len(json.dumps(projected, sort_keys=True))
+        self.assertLessEqual(abs(sizes[5] - sizes[1]), 4, 'Inline reviewer evidence must not grow per review.')
+
+    def test_evidence_class_labels_agree_in_summary_and_trace(self):
+        from workflow_lib.review_summary import summarize_review
+        from workflow_lib.improvement_traces import project_run_trace
+        from workflow_lib.store import read_state
+        walk = claude_walkthrough(2)
+        data = copy.deepcopy(read_state(walk['root'])['data']); run = data['runs']['run']
+        run['improvement_trace_enabled'] = True
+        sample = next(iter(review_receipts(run).values()))
+        # A declared-source reviewer receipt outside the authorized route.
+        loose = {k: copy.deepcopy(v) for k, v in sample.items() if k not in {'review_authorization_hash', 'eligibility', 'evidence_class'}}
+        loose['invocation_id'] = 'loose-declared'
+        # A pre-GATE-8 Claude receipt: trusted source label, effort never observed.
+        old = {**copy.deepcopy(loose), 'invocation_id': 'pre-gate8', 'observation_source': 'host-invocation-metadata'}
+        old.pop('declared')
+        run['model_receipts'].update({'loose-declared': loose, 'pre-gate8': old})
+        summary = {row['invocation_id']: row['evidence_class'] for row in summarize_review(run)['reviewer_models']}
+        trace = {row['invocation_id']: row.get('evidence_class') for row in project_run_trace(data, 'run', False)['model_observations']}
+        self.assertEqual(summary['loose-declared'], 'declared')
+        self.assertEqual(summary['pre-gate8'], 'unobserved')
+        for identifier in ('loose-declared', 'pre-gate8', *review_receipts(run)):
+            self.assertEqual(trace[identifier], summary[identifier], identifier)
 
     def test_codex_observed_receipts_unchanged(self):
         from storage_event_cases import captured_event_streams

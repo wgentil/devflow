@@ -14,18 +14,24 @@ def project_run_trace(state: dict, run_id: str, include_usage: bool) -> dict:
         raise WorkflowError('TRACE_OPT_IN_REQUIRED', 'this run has not opted into improvement traces')
     from .gates import gate_status
     stage = gate_status(run, live=False)
+    from .review_authorizations import EVIDENCE_CLASSES, evidence_class
     observations = []
-    declared_count = 0
-    for invocation_id, row in sorted(run.get('model_receipts', {}).items()):
+    receipts = sorted(run.get('model_receipts', {}).items())
+    # Runs without declared receipts keep their exact historical trace (and journaled trace hashes).
+    labelled = any(evidence_class(row) == 'declared' for _, row in receipts)
+    counts = dict.fromkeys(EVIDENCE_CLASSES, 0)
+    for invocation_id, row in receipts:
         observed = row.get('observed') or {}
         observation = {'invocation_id': invocation_id,
                        'model': observed.get('model'), 'effort': observed.get('effort'),
                        'provider': observed.get('provider'),
                        'status': row.get('status')}
-        if row.get('observation_source') == 'declared':
-            # Declared effort is counted apart from observations; observed rows (and trace hashes) are unchanged.
-            declared_count += 1
-            observation.update(evidence_class='declared', declared_effort=(row.get('declared') or {}).get('effort'))
+        if labelled:
+            label = evidence_class(row)
+            counts[label] += 1
+            observation['evidence_class'] = label
+            if label == 'declared':
+                observation['declared_effort'] = (row.get('declared') or {}).get('effort')
         observations.append(observation)
     gates = [{'gate_id': gate_id, 'passed': proof.get('passed') is True,
               'failure_code': proof.get('failure')}
@@ -47,8 +53,7 @@ def project_run_trace(state: dict, run_id: str, include_usage: bool) -> dict:
                      'event_count': len(events)}
         else:
             usage_status = 'unknown'
-    evidence = {'model_evidence': {'declared': declared_count,
-                                   'observed': len(observations) - declared_count}} if declared_count else {}
+    evidence = {'model_evidence': counts} if labelled else {}
     return {**evidence, 'version': 1, 'run_id': run_id, 'stage': stage.get('stage'),
             'status': run.get('status'), 'finding_ids': sorted({row.get('id') for row in
             run.get('unresolved_findings', []) if isinstance(row.get('id'), str)}),

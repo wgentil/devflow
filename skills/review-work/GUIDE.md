@@ -435,7 +435,7 @@ invent changes. See the [selection safeguards](../../docs/reference/adversarial-
 
 If no released reviewer mapping is eligible, explain the blocker. Offer a named permitted Codex or Claude model at deep-reasoning/high with suitability explicitly unvalidated, for this workflow run only. Prepare the exact content-bound proposal and obtain actual human approval before recording it. Existing spending and effect limits remain. The agent handles the helpers; plugin users do not edit policy files or run setup commands.
 
-Each actual invocation names its authorization hash. The native adapter must observe the approved provider/model/effort, bind the complete package and record the real independent output. Claude reports no effort, so its proposal discloses declared effort and receipts record `observation_source: declared`. Consent and the shared live guard are rechecked at use. Revocation prevents dependent coverage and reuse while preserving output and usage. A new authorization cannot revive an earlier revoked invocation.
+Each actual invocation names its authorization hash. The adapter must observe the approved provider/model, and effort where reported, bind the complete package and record the real output. Claude reports no effort: its proposal discloses declared effort and receipts record `observation_source: declared`. Consent and the shared live guard are rechecked at use. Revocation prevents dependent coverage and reuse while preserving output and usage. A new authorization cannot revive an earlier revoked invocation.
 
 Acceptance retains its ordinary requirements-review role. Architecture/security coverage, test-quality checks and independent actors remain required where already selected. Declared receipts count only at `substantive_effort` and are reported separately. This route does not apply to standalone review or repair. The unchanged v0.3.19 installation lacks it; a compatible released upgrade and explicit host refresh are required.
 
@@ -443,7 +443,7 @@ Acceptance retains its ordinary requirements-review role. Architecture/security 
 flowchart LR
     Blocked[No released reviewer mapping] --> Proposal[Exact run and model proposal]
     Proposal --> Human[Actual human confirmation]
-    Human --> Native[Independent native reviewer at observed high effort]
+    Human --> Native[Independent native reviewer at observed or declared high effort]
     Native --> Check[Consent, inputs and shared live guard]
     Check --> Coverage[Ordinary independent review coverage]
     Revoke[Human revocation] --> Reject[Reject affected coverage; retain evidence]
