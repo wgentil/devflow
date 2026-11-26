@@ -24,6 +24,18 @@ class CompletionTests(unittest.TestCase):
         self.green();self.assertEqual(check_completion(self.state,self.binding,'task',False)['status'],'allow')
         self.state['runs']['run']['items']['W1']['attempts'].append({'token':'new'})
         self.assertEqual(check_completion(self.state,self.binding,'task',False)['status'],'block')
+    def test_policy_denial_blocks_otherwise_complete_task_with_diagnostics(self):
+        from unittest import mock
+        self.green()
+        self.assertEqual(check_completion(self.state,self.binding,'task',False)['status'],'allow')
+        denial={'status':'block','reason_codes':['REQUIRED_EVIDENCE_MISSING'],'blocker_ids':['acceptance'],'recovery':['Supply acceptance.']}
+        with mock.patch('workflow_lib.action_policy.subject_decision',return_value=denial):
+            decision=check_completion(self.state,self.binding,'task',False)
+        self.assertEqual((decision['status'],decision['reason_code']),('block','ACTION_BLOCKED'))
+        self.assertEqual(decision.get('blocker_ids'),['acceptance'])
+        self.assertEqual(decision.get('recovery'),['Supply acceptance.'])
+        self.assertEqual(decision.get('message'),'REQUIRED_EVIDENCE_MISSING: acceptance\nSupply acceptance.')
+        self.assertEqual(decision['policy_decision'],denial)
     def test_live_proof_without_repo_evidence_blocks(self):
         self.green();self.assertEqual(check_completion(self.state,self.binding,'task',True)['status'],'block')
     def test_stale_binding_and_strict_model_blocks(self):

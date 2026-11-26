@@ -19,6 +19,26 @@ class ActionPolicyTests(unittest.TestCase):
     def test_legacy_remains_inactive(self):
         self.assertEqual(self.policy().evaluate_action('delivery', {}, {})['status'], 'not-applicable')
 
+    def test_require_action_passes_allowed_and_legacy_decisions(self):
+        p = self.policy()
+        for context in ({}, {'policy_version': 1, 'state_version': 1}):
+            decision = p.evaluate_action('delivery', {}, context)
+            self.assertIn(decision['status'], {'allow', 'not-applicable'})
+            self.assertIsNone(p.require_action(decision))
+
+    def test_require_action_blocks_with_blockers_and_recovery(self):
+        from workflow_lib.store import WorkflowError
+        p = self.policy()
+        decision = p.evaluate_action('delivery', {'run_id': 'r'},
+            {'policy_version': 1, 'state_version': 4, 'required_evidence': ['acceptance'], 'evidence': {}})
+        with self.assertRaises(WorkflowError) as caught:
+            p.require_action(decision)
+        error = caught.exception
+        self.assertEqual(error.code, 'ACTION_BLOCKED')
+        self.assertEqual(str(error), 'REQUIRED_EVIDENCE_MISSING: acceptance\n' + decision['recovery'][0])
+        self.assertEqual(error.details.get('blocker_ids'), ['acceptance'])
+        self.assertEqual(error.details.get('recovery'), decision['recovery'])
+
     def test_unknown_policy_or_action_blocks(self):
         for action, version in [('delivery', 99), ('typo', 1)]:
             self.assertEqual(self.policy().evaluate_action(action, {}, {'policy_version': version})['status'], 'block')
