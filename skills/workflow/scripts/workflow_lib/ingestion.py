@@ -5,6 +5,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from .context import literal_repo_path
 from .git_ignore import ignored_paths
+from .store import WorkflowError
 
 VERSION = '1'
 DEFAULT_MAX_FILE_BYTES = 1_048_576
@@ -22,7 +23,9 @@ def ingest_sources(repo: dict, scope: list[str], profile: dict, cache: dict, *, 
     root=literal_repo_path(repo.get('location',''))
     if not root.is_dir() or not isinstance(scope,list) or not isinstance(profile,dict) or not isinstance(cache,dict): raise ValueError('invalid repository, scope, profile, or cache')
     extensions=set(profile.get('extensions',[]))
-    selected=[]; excluded=[]
+    max_bytes=profile.get('max_file_bytes', DEFAULT_MAX_FILE_BYTES)
+    if isinstance(max_bytes,bool) or not isinstance(max_bytes,int) or max_bytes<1: raise WorkflowError('INVALID_INPUT','max_file_bytes must be a positive integer')
+    selected=[]; excluded=[]; forced_paths=set(); symlinks={}
     policy = selection_policy or {}
     required = set(policy.get('required_paths', []))
     history = policy.get('history', [])
@@ -36,10 +39,9 @@ def ingest_sources(repo: dict, scope: list[str], profile: dict, cache: dict, *, 
         candidates=[path] if path.is_file() else sorted(path.rglob('*')) if path.is_dir() else []
         for candidate in candidates:
             if '.devflow' in candidate.relative_to(root).parts or '.git' in candidate.relative_to(root).parts: continue
-            resolved=candidate.resolve()
-            if not resolved.is_relative_to(root): raise ValueError('symlink escapes registered repository')
-            if '.devflow' in resolved.relative_to(root).parts or '.git' in resolved.relative_to(root).parts: continue
-            _refuse_symlinks(root, candidate)
+            if candidate.is_symlink():
+                symlinks[candidate.relative_to(root).as_posix()]={'path':candidate.relative_to(root).as_posix(),'reason':'INGEST_SYMLINK_REFUSED'}
+                continue
             if candidate.is_file():
                 relative = candidate.relative_to(root).as_posix()
                 forced = relative in required or any(relative == p or relative.startswith(p.rstrip('/') + '/') for p in explicit_history)
@@ -48,13 +50,14 @@ def ingest_sources(repo: dict, scope: list[str], profile: dict, cache: dict, *, 
                     continue
                 if forced or not extensions or candidate.suffix.lower() in extensions:
                     selected.append(candidate)
-    max_bytes=profile.get('max_file_bytes', DEFAULT_MAX_FILE_BYTES)
+                    if forced: forced_paths.add(relative)
     unique=sorted(set(selected))
-    ignored=ignored_paths(root, [p.relative_to(root).as_posix() for p in unique])
-    omissions=[]; kept=[]
+    relatives=[p.relative_to(root).as_posix() for p in unique]
+    ignored=ignored_paths(root, relatives) if (root/'.git').exists() else set()
+    omissions=list(symlinks.values()); kept=[]
     for path in unique:
         rel=path.relative_to(root).as_posix()
-        if rel in ignored: continue
+        if rel in ignored and rel not in forced_paths: continue
         size=path.stat().st_size
         if size>max_bytes: omissions.append({'path':rel,'reason':'INGEST_FILE_TOO_LARGE','bytes':size}); continue
         kept.append(path)
@@ -82,7 +85,7 @@ def ingest_sources(repo: dict, scope: list[str], profile: dict, cache: dict, *, 
         identity.update(version='2', selection_policy=policy)
     key=_sha(_canonical(identity).encode())
     result = {'schema_version':1,'fingerprint':key,'sources':records,'cache_hit':bool(records) and all(hits)}
-    if omissions: result['omissions']=omissions
+    if omissions: result['omissions']=sorted(omissions,key=lambda o:o['path'])
     if selection_policy is not None:
         result['selection'] = {'policy_hash': _sha(_canonical(policy).encode()), 'excluded_paths': sorted(set(excluded)),
             'excluded_count': len(set(excluded)), 'history_patterns': history, 'include_history': policy.get('include_history', False),
