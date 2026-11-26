@@ -8,6 +8,7 @@ import subprocess
 import time
 
 from .store import WorkflowError
+from .subprocess_env import minimal_env, resolve_command
 
 
 def run_candidate_cases(candidate: dict, cases: list[dict], cwd: Path) -> dict:
@@ -22,7 +23,11 @@ def run_candidate_cases(candidate: dict, cases: list[dict], cwd: Path) -> dict:
             raise WorkflowError('INVALID_CASE', 'case argv required')
         started = time.monotonic()
         try:
-            result = subprocess.run(command, cwd=Path(cwd), capture_output=True,
+            env = minimal_env()
+            argv = resolve_command(command, Path(cwd), env)
+            if argv is None:
+                raise OSError('command not found')
+            result = subprocess.run(argv, cwd=Path(cwd), capture_output=True, env=env,
                                     timeout=case.get('timeout_seconds', 60), check=False)
             observed = json.loads(result.stdout.decode("utf-8"))
             passed = result.returncode == 0 and isinstance(observed, dict) and all(

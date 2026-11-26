@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 
 from .store import WorkflowError
+from .subprocess_env import minimal_env
 
 
 class GithubClient:
     def __init__(self, timeout_seconds: int = 30):
         self.timeout_seconds = timeout_seconds
+
+    @staticmethod
+    def _token() -> dict[str, str]:
+        for name in ('GH_TOKEN', 'GITHUB_TOKEN'):
+            if os.environ.get(name):
+                return {name: os.environ[name]}
+        return {}
 
     def api(self, method: str, path: str, body: dict | None = None) -> dict | list:
         if method not in {'GET', 'POST', 'PUT', 'PATCH', 'DELETE'} or not path.startswith('/') or '://' in path:
@@ -23,7 +32,7 @@ class GithubClient:
         try:
             result = subprocess.run(argv, input=json.dumps(body) if body is not None else None,
                                     capture_output=True, text=True, check=False,
-                                    timeout=self.timeout_seconds, encoding='utf-8')
+                                    timeout=self.timeout_seconds, encoding='utf-8', env=minimal_env(self._token()))
         except FileNotFoundError as exc:
             raise WorkflowError('GITHUB_CLI_MISSING', 'GitHub CLI is required for PR mode') from exc
         except subprocess.TimeoutExpired as exc:

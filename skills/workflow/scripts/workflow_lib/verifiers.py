@@ -9,17 +9,22 @@ import subprocess
 import uuid
 
 from .context import literal_repo_path
+from .subprocess_env import minimal_env, resolve_command, validate_env_allow
 from .store import WorkflowError, transact
 from .storage_access import read_current
 
-def _run(argv: list[str], cwd: Path, timeout: int, *, structured: bool = False) -> dict:
+def _run(argv: list[str], cwd: Path, timeout: int, *, structured: bool = False, env_allow=None) -> dict:
     if not isinstance(argv, list) or not argv or any(not isinstance(value, str) for value in argv):
         return {"passed": False, "failure": "INVALID_COMMAND"}
     try:
         from .tool_execution import started,ended,before_command
         before_command()
         started()
-        result = subprocess.run(argv, cwd=cwd, capture_output=True, timeout=timeout, check=False)
+        env = minimal_env(allow=env_allow)
+        resolved = resolve_command(argv, cwd, env)
+        if resolved is None:
+            return {"passed": False, "failure": "COMMAND_FAILED", "detail": "command not found"}
+        result = subprocess.run(resolved, cwd=cwd, capture_output=True, timeout=timeout, check=False, env=env)
     except subprocess.TimeoutExpired:
         return {"passed": False, "failure": "TIMEOUT"}
     except OSError as exc:
@@ -33,8 +38,8 @@ def _run(argv: list[str], cwd: Path, timeout: int, *, structured: bool = False) 
             "passed": result.returncode == 0}
 
 
-def _policy(argv: list[str], cwd: Path, timeout: int) -> dict:
-    result = _run(argv, cwd, timeout, structured=True)
+def _policy(argv: list[str], cwd: Path, timeout: int, env_allow=None) -> dict:
+    result = _run(argv, cwd, timeout, structured=True, env_allow=env_allow)
     if not result["passed"]:
         return result
     try:
@@ -50,13 +55,14 @@ def _policy(argv: list[str], cwd: Path, timeout: int) -> dict:
     return result
 
 
-def verify_iac_plan(plan_command: list[str], policy_command: list[str], cwd: Path, timeout: int) -> dict:
+def verify_iac_plan(plan_command: list[str], policy_command: list[str], cwd: Path, timeout: int,
+                    env_allow: list[str] | None = None) -> dict:
     directory = literal_repo_path(cwd)
-    plan = _run(plan_command, directory, timeout)
+    plan = _run(plan_command, directory, timeout, env_allow=env_allow)
     if not plan["passed"]:
         return {"passed": False, "kind": "iac-plan", "failure": plan.get("failure", "PLAN_FAILED"),
                 "exit_code": plan.get("exit_code")}
-    policy = _policy(policy_command, directory, timeout)
+    policy = _policy(policy_command, directory, timeout, env_allow)
     if not policy["passed"]:
         return {"passed": False, "kind": "iac-plan", "failure": policy.get("failure"),
                 "violations": policy.get("violations", []), "exit_code": policy.get("exit_code")}
@@ -66,17 +72,17 @@ def verify_iac_plan(plan_command: list[str], policy_command: list[str], cwd: Pat
 
 
 def verify_iac_apply(apply_command: list[str], policy_command: list[str], cwd: Path,
-                     authorization: dict | None, timeout: int) -> dict:
+                     authorization: dict | None, timeout: int, env_allow: list[str] | None = None) -> dict:
     directory = literal_repo_path(cwd)
     expected = {"approved": True, "action": "infrastructure.apply", "cwd": str(directory),
                 "argv": [apply_command, policy_command]}
     if authorization != expected:
         return {"passed": False, "kind": "iac-apply", "failure": "AUTHORIZATION_SCOPE_MISMATCH"}
-    applied = _run(apply_command, directory, timeout)
+    applied = _run(apply_command, directory, timeout, env_allow=env_allow)
     if not applied["passed"]:
         return {"passed": False, "kind": "iac-apply", "failure": applied.get("failure", "APPLY_FAILED"),
                 "exit_code": applied.get("exit_code")}
-    policy = _policy(policy_command, directory, timeout)
+    policy = _policy(policy_command, directory, timeout, env_allow)
     if not policy["passed"]:
         return {"passed": False, "kind": "iac-apply", "failure": policy.get("failure"),
                 "violations": policy.get("violations", []), "exit_code": policy.get("exit_code")}
@@ -86,8 +92,8 @@ def verify_iac_apply(apply_command: list[str], policy_command: list[str], cwd: P
                 separators=(",", ":")).encode()).hexdigest()}
 
 
-def _cases(command: list[str], cwd: Path, timeout: int) -> tuple[dict | None, dict]:
-    result = _run(command, cwd, timeout, structured=True)
+def _cases(command: list[str], cwd: Path, timeout: int, env_allow=None) -> tuple[dict | None, dict]:
+    result = _run(command, cwd, timeout, structured=True, env_allow=env_allow)
     if not result["passed"]:
         return None, result
     try:
@@ -107,10 +113,10 @@ def _cases(command: list[str], cwd: Path, timeout: int) -> tuple[dict | None, di
 
 
 def verify_eval_set(command: list[str], cwd: Path, phase: str, baseline: dict | None,
-                    threshold: float, timeout: int) -> dict:
+                    threshold: float, timeout: int, env_allow: list[str] | None = None) -> dict:
     if phase not in {"baseline", "post"} or isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0 <= threshold <= 1:
         return {"passed": False, "kind": "agent-evaluation", "failure": "INVALID_EVAL_REQUEST"}
-    cases, result = _cases(command, literal_repo_path(cwd), timeout)
+    cases, result = _cases(command, literal_repo_path(cwd), timeout, env_allow)
     if not result["passed"]:
         return {"passed": False, "kind": "agent-evaluation", "failure": result.get("failure", "EVAL_FAILED"),
                 "exit_code": result.get("exit_code")}

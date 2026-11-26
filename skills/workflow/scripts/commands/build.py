@@ -42,10 +42,12 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
     verify.add_argument("--red-run-id")
     verify.add_argument("--operation-id")
     verify.add_argument("--report-format", choices=("json", "junit", "unittest"), default="json")
+    verify.add_argument("--env-allow-json", help="JSON array of host variable names the test command may read")
     iac_plan = subcommands.add_parser("verify-iac-plan")
     iac_plan.add_argument("--root", required=True)
     iac_plan.add_argument("--run-id", required=True)
     iac_plan.add_argument("--attempt-id", required=True)
+    iac_plan.add_argument("--env-allow-json", help="JSON array of host variable names the command may read")
     iac_plan.add_argument("--plan-argv-json", required=True)
     iac_plan.add_argument("--policy-argv-json", required=True)
     iac_plan.add_argument("--timeout", type=int, default=900)
@@ -53,6 +55,7 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
     iac_apply.add_argument("--root", required=True)
     iac_apply.add_argument("--run-id", required=True)
     iac_apply.add_argument("--attempt-id", required=True)
+    iac_apply.add_argument("--env-allow-json", help="JSON array of host variable names the command may read")
     iac_apply.add_argument("--apply-argv-json", required=True)
     iac_apply.add_argument("--policy-argv-json", required=True)
     iac_apply.add_argument("--authorization-id", required=True)
@@ -61,6 +64,7 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
     evaluation.add_argument("--root", required=True)
     evaluation.add_argument("--run-id", required=True)
     evaluation.add_argument("--attempt-id", required=True)
+    evaluation.add_argument("--env-allow-json", help="JSON array of host variable names the command may read")
     evaluation.add_argument("--eval-argv-json", required=True)
     evaluation.add_argument("--phase", choices=("baseline", "post"), required=True)
     evaluation.add_argument("--baseline-id")
@@ -180,11 +184,12 @@ def _dispatch(parsed: argparse.Namespace) -> dict:
             with execution(root,parsed.run_id,parsed.attempt_id,parsed.operation_id,client_hash,
                            getattr(parsed,'authorization_id',None)) as tool:
                 result=_dispatch(parsed);tool['result']=result;return result
+        env_allow = cli_json(parsed.env_allow_json) if getattr(parsed, "env_allow_json", None) else None
         if parsed.build_command == "verify-iac-plan":
             from workflow_lib.evidence import repository_fingerprint
             before = repository_fingerprint(cwd)
             proof = verify_iac_plan(cli_json(parsed.plan_argv_json), cli_json(parsed.policy_argv_json),
-                                    cwd, parsed.timeout)
+                                    cwd, parsed.timeout, env_allow)
             if proof.get("passed") and repository_fingerprint(cwd) != before:
                 return {"passed": False, "failure": "REPOSITORY_CHANGED_DURING_VERIFICATION"}
             if proof.get("passed"):
@@ -202,13 +207,13 @@ def _dispatch(parsed: argparse.Namespace) -> dict:
                 raise WorkflowError("PLAN_STALE", "repository changed after the authorized plan")
             proof = verify_iac_apply(apply_argv, policy_argv, cwd,
                 {"approved": True, "action": authorization["action"], "cwd": authorization["cwd"],
-                 "argv": authorization["argv"]}, parsed.timeout)
+                 "argv": authorization["argv"]}, parsed.timeout, env_allow)
             proof["plan_proof_id"] = authorization["plan_proof_id"]
             proof["authorization_id"] = authorization["id"]
         else:
             baseline = run.get("verification_proofs", {}).get(parsed.baseline_id) if parsed.baseline_id else None
             proof = verify_eval_set(cli_json(parsed.eval_argv_json), cwd, parsed.phase, baseline,
-                                    parsed.pass_rate_threshold, parsed.timeout)
+                                    parsed.pass_rate_threshold, parsed.timeout, env_allow)
         if proof.get("passed"):
             proof["cwd"]=str(cwd.resolve())
             return record_typed_proof(root, parsed.run_id, parsed.attempt_id, proof)
@@ -281,4 +286,5 @@ def _dispatch(parsed: argparse.Namespace) -> dict:
         raise ValueError("--argv-json must be a non-empty JSON array")
     return capture_evidence(Path(parsed.root), parsed.run_id, parsed.attempt_id, parsed.phase.upper(),
                             command, parsed.test_path, parsed.target_id, parsed.timeout, parsed.report_format,
-                            parsed.red_proof_id, parsed.red_run_id)
+                            parsed.red_proof_id, parsed.red_run_id,
+                            env_allow=cli_json(parsed.env_allow_json) if parsed.env_allow_json else None)

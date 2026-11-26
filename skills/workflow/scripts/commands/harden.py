@@ -71,7 +71,7 @@ def _dispatch(parsed):
                     'repository_fingerprint': fingerprint})
     if started['replayed']:
         raise WorkflowError('EXECUTION_INTERRUPTED', 'another process reserved this gate execution')
-    proof = verify_gate(repo, request['run_id'], request['gate_id'], config['command'], contract, artifacts_root=Path(parsed.root), timeout_seconds=config.get('timeout_seconds'))
+    proof = verify_gate(repo, request['run_id'], request['gate_id'], config['command'], contract, artifacts_root=Path(parsed.root), timeout_seconds=config.get('timeout_seconds'), env_allow=config.get('env_allow'))
     proof['argv'] = config['command']
     proof['contract_hash'] = contract_hash
     if review_version(run)==1:

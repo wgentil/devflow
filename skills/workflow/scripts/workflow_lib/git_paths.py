@@ -2,12 +2,14 @@
 from pathlib import Path, PureWindowsPath
 import subprocess
 
+from .subprocess_env import minimal_env
+
 
 def git_paths(repo: Path, *args: str) -> list[str]:
     if not args or args[0] not in {'ls-files', 'diff-tree', 'diff'}:
         raise ValueError('unsupported Git pathname command')
     result = subprocess.run(['git', args[0], '-z', *args[1:]], cwd=repo,
-                            capture_output=True, check=True, timeout=10)
+                            capture_output=True, check=True, timeout=10, env=minimal_env())
     if not result.stdout:
         return []
     if not result.stdout.endswith(b'\0'):

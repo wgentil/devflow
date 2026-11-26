@@ -97,7 +97,9 @@ a new ID. Exact successful retries return committed proof without running again.
 
 Gates default to `exit-status`: exit zero passes; output stays raw. Optional
 `timeout_seconds` is an integer 1–1200 (default 900), capped by remaining run time.
-Invalid values refuse with `INVALID_GATE_TIMEOUT`. For structured scanners, use
+Invalid values refuse with `INVALID_GATE_TIMEOUT`. Gate and test commands run with a minimal
+environment (PATH, HOME, LANG, LC_ALL, TMPDIR); add project variables with `"env_allow":["JAVA_HOME"]`
+(`--env-allow-json` on `build verify*`). For structured scanners, use
 `"contract":{"kind":"json-report","version":1}`; see
 [structured-gate.json](../../docs/examples/structured-gate.json). Version 1 needs
 one JSON object with a `findings` array of nonempty string `id` objects. Only an

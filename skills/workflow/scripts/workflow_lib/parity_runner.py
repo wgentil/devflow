@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from .subprocess_env import minimal_env, resolve_command
+
 
 def _hash(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -21,8 +23,7 @@ def _relative(value: str) -> Path | None:
 def verify_pilot(pilot: dict, repository: Path, timeout: int) -> dict:
     """Run trusted commands in separate directories with matching fixture bytes.
 
-    This is comparison setup, not a process sandbox: commands inherit the host
-    environment and may access paths outside their working directory.
+    This is comparison setup, not a process sandbox: commands receive a minimal environment but may access paths outside their working directory.
     """
     base = {'passed': False, 'failure': None, 'input_hashes': {},
             'output_hashes': {}, 'differences': [],
@@ -77,7 +78,11 @@ def verify_pilot(pilot: dict, repository: Path, timeout: int) -> dict:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
             try:
-                result = subprocess.run(pilot[name + '_argv'], cwd=cwd, capture_output=True,
+                env = minimal_env()
+                argv = resolve_command(pilot[name + '_argv'], cwd, env)
+                if argv is None:
+                    return {**base, 'failure': 'COMMAND_UNAVAILABLE'}
+                result = subprocess.run(argv, cwd=cwd, capture_output=True, env=env,
                                         timeout=timeout, check=False)
             except subprocess.TimeoutExpired:
                 return {**base, 'failure': 'TIMEOUT'}

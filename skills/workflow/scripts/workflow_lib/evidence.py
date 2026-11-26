@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .action_policy import enforcement_version
+from .subprocess_env import minimal_env, resolve_command, validate_env_allow
 
 from datetime import datetime, timezone
 import hashlib
@@ -52,11 +53,12 @@ def _blob(root: Path, text: str | bytes) -> str:
 def repository_fingerprint(location: Path) -> dict:
     repo = Path(location).resolve()
     try:
-        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True,
+        env = minimal_env()
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, env=env,
                               capture_output=True, text=True, encoding="utf-8", timeout=10).stdout.strip()
-        status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=repo,
+        status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=repo, env=env,
                                 check=True, capture_output=True, text=True, encoding="utf-8", timeout=10).stdout
-        changed = subprocess.run(["git", "diff", "--binary", "HEAD"], cwd=repo, check=True,
+        changed = subprocess.run(["git", "diff", "--binary", "HEAD"], cwd=repo, check=True, env=env,
                                  capture_output=True, timeout=10).stdout
         from .git_paths import git_paths, resolve_repo_path
         untracked = git_paths(repo, "ls-files", "--others", "--exclude-standard")
@@ -67,6 +69,11 @@ def repository_fingerprint(location: Path) -> dict:
                 raise WorkflowError("INVALID_REPOSITORY_PATH", "untracked path leaves the repository")
             digest.update(name.encode("utf-8"))
             digest.update(path.read_bytes())
+    except FileNotFoundError as exc:
+        if exc.filename == "git":
+            raise WorkflowError("REPOSITORY_FINGERPRINT_FAILED",
+                                "git was not found on PATH; install git to fingerprint the repository") from exc
+        raise WorkflowError("REPOSITORY_FINGERPRINT_FAILED", str(exc)) from exc
     except (OSError, subprocess.SubprocessError) as exc:
         raise WorkflowError("REPOSITORY_FINGERPRINT_FAILED", str(exc)) from exc
     return {"head": head, "worktree_digest": digest.hexdigest()}
@@ -125,7 +132,8 @@ def _report(stdout: str, stderr: str = "", report_format: str = "json", red_proo
 def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: list[str],
                      test_paths: list[str], target_ids: list[str], timeout: int,
                      report_format: str = "json", red_proof_id: str | None = None,
-                     red_run_id: str | None = None, operation_id: str | None = None, expected_source_identity: str | None = None) -> dict:
+                     red_run_id: str | None = None, operation_id: str | None = None, expected_source_identity: str | None = None,
+                     env_allow: list[str] | None = None) -> dict:
     if phase not in {"RED", "GREEN"} or not isinstance(command, list) or not command or any(not isinstance(arg, str) for arg in command):
         raise WorkflowError("INVALID_EVIDENCE_REQUEST", "phase and argv are invalid")
     if (type(timeout) is not int or timeout <= 0 or not isinstance(test_paths, list)
@@ -133,6 +141,8 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
             or not isinstance(target_ids, list) or not target_ids
             or any(not isinstance(name, str) or not name for name in target_ids)):
         raise WorkflowError("INVALID_EVIDENCE_REQUEST", "timeout, test paths, and target IDs are required")
+    if env_allow is not None:
+        validate_env_allow(env_allow)
     root = Path(root).expanduser().resolve()
     from .tool_execution import cached,execution,CURRENT_TOOL
     client_material=[run_id,token,phase,command,test_paths,target_ids,timeout,report_format,red_proof_id,red_run_id]
@@ -145,7 +155,7 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
     run = state["data"].get("runs", {}).get(run_id)
     if run and enforcement_version(run) is not None and CURRENT_TOOL.get() is None:
         with execution(root,run_id,token,operation_id,client_hash) as tool:
-            result=capture_evidence(root,run_id,token,phase,command,test_paths,target_ids,timeout,report_format,red_proof_id,red_run_id,operation_id,expected_source_identity)
+            result=capture_evidence(root,run_id,token,phase,command,test_paths,target_ids,timeout,report_format,red_proof_id,red_run_id,operation_id,expected_source_identity,env_allow)
             tool['result']=result
             return result
     active = run.get("active_attempt") if run else None
@@ -203,7 +213,11 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         remaining=remaining_seconds(read_current(root,run_id=run_id)['data']['runs'][run_id],int(time.time()*1000))
         if remaining is not None:timeout=min(timeout,remaining)
         mark_tool_started()
-        completed = subprocess.run(command, cwd=repo, capture_output=True,
+        env = minimal_env(allow=env_allow)
+        argv = resolve_command(command, repo, env)
+        if argv is None:
+            return {"passed": False, "failure": "COMMAND_FAILED", "message": "command not found", "exit_code": None}
+        completed = subprocess.run(argv, cwd=repo, capture_output=True, env=env,
                                    timeout=timeout, check=False)
         mark_tool_ended()
         exit_code, stdout_raw, stderr_raw = completed.returncode, completed.stdout, completed.stderr

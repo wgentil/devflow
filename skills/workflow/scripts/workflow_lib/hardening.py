@@ -3,14 +3,16 @@ from __future__ import annotations
 from pathlib import Path
 import hashlib,subprocess
 import base64,time
-import shutil
 from .context import literal_repo_path
+from .subprocess_env import minimal_env,resolve_command
 from .gate_reports import parse_gate_report
 
-def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict|None=None,*,artifacts_root:Path|None=None,timeout_seconds:int|None=None)->dict:
+def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict|None=None,*,artifacts_root:Path|None=None,timeout_seconds:int|None=None,env_allow:list[str]|None=None)->dict:
  root=literal_repo_path(root)
  if not command:return {'passed':False,'failure':'COMMAND_UNAVAILABLE'}
- if not Path(command[0]).is_absolute() and shutil.which(command[0]) is None:return {'passed':False,'failure':'COMMAND_UNAVAILABLE'}
+ env=minimal_env(allow=env_allow)
+ argv=resolve_command(command,root,env)
+ if argv is None:return {'passed':False,'failure':'COMMAND_UNAVAILABLE'}
  try:
   from .evidence import repository_fingerprint
   before=repository_fingerprint(root)
@@ -43,7 +45,7 @@ def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict
    details.update(stdout_base64=base64.b64encode(stdout).decode("ascii"),stderr_base64=base64.b64encode(stderr).decode("ascii"),stdout_bytes=len(stdout),stderr_bytes=len(stderr))
   return details
  try:
-  started();result=subprocess.run(command,cwd=root,capture_output=True,timeout=timeout,check=False);ended()
+  started();result=subprocess.run(argv,cwd=root,capture_output=True,timeout=timeout,check=False,env=env);ended()
  except subprocess.TimeoutExpired as exc:return failed_command(exc,True)
  except OSError as exc:return failed_command(exc,False)
  digest=hashlib.sha256(result.stdout+result.stderr).hexdigest()
