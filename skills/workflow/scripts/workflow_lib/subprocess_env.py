@@ -80,7 +80,7 @@ def _inline_option(arguments, inline, consumes) -> bool:
             continue
         if argument in ('-m', '--', '-') or not argument.startswith('-'):
             return False
-        if argument in inline:
+        if argument in inline or (argument.startswith('--') and argument.split('=', 1)[0] in inline):
             return True
         if argument in consumes:
             skip = True
@@ -95,16 +95,66 @@ def _inline_option(arguments, inline, consumes) -> bool:
     return False
 
 
-def forbidden_interpreter(command: list[str]) -> str | None:
-    """The INLINE_INTERPRETERS entry that argv[0] is, or None; a script or module run by an interpreter is allowed."""
+# Transparent launchers: (options that take a value, leading positionals before the wrapped command).
+_LAUNCHERS = {'env': (('-u', '--unset', '-C', '--chdir', '-S', '--split-string'), 0),
+              'npx': (('-p', '--package', '-c', '--call'), 0),
+              'timeout': (('-s', '--signal', '-k', '--kill-after'), 1),
+              'nice': (('-n', '--adjustment'), 0), 'command': ((), 0), 'exec': (('-a',), 0)}
+_UV_RUN_VALUES = ('--with', '--with-requirements', '--python', '-p', '--project', '--directory', '--package',
+                  '--extra', '--group', '--env-file', '--index', '--default-index', '--script')
+
+
+def _wrapped(command: list[str]) -> list[str] | None:
+    """The argv a transparent launcher (env, uv run, npx, timeout, nice, command, exec) runs, or None."""
     name = _program(command)
-    if name in SHELL_NAMES:
-        return name
-    if _PYTHON.match(name) and _inline_option(command[1:], ('-c',), ('-W', '-X')):
-        return 'python -c'
-    if _NODE.match(name) and _inline_option(command[1:], ('-e', '-p', '--eval', '--print'),
-                                            ('-r', '--require', '--import', '--loader')):
-        return 'node -e'
+    if name == 'uv':
+        if len(command) < 2 or command[1] != 'run':
+            return None
+        values, positionals, rest = _UV_RUN_VALUES, 0, command[2:]
+    elif name in _LAUNCHERS:
+        (values, positionals), rest = _LAUNCHERS[name], command[1:]
+    else:
+        return None
+    index = 0
+    while index < len(rest):
+        argument = rest[index]
+        if argument == '--':
+            index += 1
+            break
+        if argument.startswith('-') and argument != '-':
+            index += 2 if argument in values else 1
+        elif name == 'env' and '=' in argument:
+            index += 1
+        elif name == 'nice' and argument.lstrip('-').isdigit():
+            index += 1
+        else:
+            break
+    rest = rest[index + positionals:]
+    return rest or None
+
+
+def forbidden_interpreter(command: list[str], resolve=None) -> str | None:
+    """The INLINE_INTERPRETERS entry the command runs, or None; a script or module run by an interpreter is allowed.
+
+    Transparent launchers are looked through, and with ``resolve`` (name -> executable path or None) the
+    real file's name is checked too, so a renamed symlink to a shell is still a shell.
+    """
+    for _ in range(len(command)):
+        names = {_program(command)}
+        resolved = resolve(command[0]) if resolve else None
+        if resolved:
+            names.add(_program([os.path.realpath(resolved)]))
+        if names & set(SHELL_NAMES):
+            return sorted(names & set(SHELL_NAMES))[0]
+        if any(_PYTHON.match(name) for name in names) and _inline_option(command[1:], ('-c',), ('-W', '-X')):
+            return 'python -c'
+        if any(_NODE.match(name) for name in names) and _inline_option(
+                command[1:], ('-e', '-p', '--eval', '--print'), ('-r', '--require', '--import', '--loader')):
+            return 'node -e'
+        inner = _wrapped(command)
+        if inner is None:
+            return None
+        command = inner
     return None
 
 

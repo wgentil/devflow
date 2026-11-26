@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from .bounded_io import update_from_file
 from .context import literal_repo_path
@@ -151,23 +152,41 @@ def bind_argv_inputs(command: list[str], test_paths: list[str], contents: dict[s
         return os.path.normpath(value) if value else value
     tokens = set()
     for token in command[1:]:
-        tokens.add(normal(token))
-        if token.startswith('-') and '=' in token:
-            tokens.add(normal(token.split('=', 1)[1]))
+        values = [token, token.split('=', 1)[1]] if token.startswith('-') and '=' in token else [token]
+        for value in values:
+            tokens.add(normal(value))
+            if '::' in value:  # A pytest node ID binds its path.
+                tokens.add(normal(value.split('::', 1)[0]))
     named = [name for name in test_paths if normal(name) in tokens]
+
+    def mentioned(name: str, data: bytes) -> bool:
+        boundary = rb'[\w./\\-]'
+        return re.search(rb'(?<!' + boundary + rb')' + re.escape(name.encode('utf-8')) + rb'(?!' + boundary + rb')',
+                         data) is not None
     unbound = [name for name in test_paths if name not in named
-               and not any(name.encode('utf-8') in contents[config] for config in named)]
+               and not any(mentioned(name, contents[config]) for config in named)]
     if unbound:
         raise WorkflowError('VERIFY_ARGV_UNBOUND',
                             'Name each declared test path as an argv token or inside a declared runner configuration named in argv.',
                             {'unbound_test_paths': unbound})
 
 
-def refuse_inline_interpreter(command: list[str], allowed) -> None:
-    interpreter = forbidden_interpreter(command)
+def refuse_inline_interpreter(command: list[str], allowed, resolve=None) -> str | None:
+    """The allow-list entry that permits this command's inline interpreter, or None when it runs none."""
+    interpreter = forbidden_interpreter(command, resolve)
     if interpreter is not None and interpreter not in (allowed or ()):
         raise WorkflowError('VERIFY_INTERPRETER_FORBIDDEN',
                             f'{interpreter} as argv[0] needs the hardening configuration interpreter_allow list.',
+                            {'interpreter': interpreter})
+    return interpreter
+
+
+def refuse_unpaired_interpreter(interpreter: str | None, baselines: list[dict]) -> None:
+    """GREEN uses the permitted inline interpreter its RED used, or neither uses one; pre-GATE-3 RED is not compared."""
+    current = [proof for proof in baselines if isinstance(proof.get('runner'), dict)]
+    if current and not any(proof.get('interpreter_allowed') == interpreter for proof in current):
+        raise WorkflowError('VERIFY_INTERPRETER_FORBIDDEN',
+                            'GREEN must use the same permitted inline interpreter as its RED proof, or none.',
                             {'interpreter': interpreter})
 
 
@@ -232,7 +251,10 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
     contents = {name: path.read_bytes() for name, path in resolved_paths.items()}
     before_tests = {name: _sha(data) for name, data in contents.items()}
     bind_argv_inputs(command, test_paths, contents)
-    refuse_inline_interpreter(command, run.get('verify_interpreter_allow'))
+    env = minimal_env(allow=env_allow)
+    argv = resolve_command(command, repo, env)
+    interpreter = refuse_inline_interpreter(command, run.get('verify_interpreter_allow'),
+                                            lambda name: (resolve_command([name], repo, env) or [None])[0])
     integrity_contract = None
     if enforcement_version(run) is not None:
         from .action_policy import subject_decision, require_action
@@ -251,22 +273,22 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         raise WorkflowError('RED_REUSE_MISMATCH', 'Explicit RED source is valid only for GREEN verification.')
     if red_proof_id:
         red_source = select_red_source(state['data'],run_id,item_id,contract,red_proof_id,red_run_id)
-    env = minimal_env(allow=env_allow)
-    argv = resolve_command(command, repo, env)
     if argv is None:
         return {"passed": False, "failure": "COMMAND_FAILED", "message": "command not found", "exit_code": None}
     try:
         runner = runner_identity(argv[0])
     except OSError as exc:
         return {"passed": False, "failure": "COMMAND_FAILED", "message": str(exc), "exit_code": None}
+    red = [proof for proof in run.get("verification_proofs", {}).values()
+           if proof.get("phase") == "RED" and proof.get("token") == token
+           and proof.get("item_id") == item_id and proof.get("passed") is True]
     if phase == 'GREEN':
         if red_source is not None:
             baselines = [state['data']['runs'][red_source['run_id']]['verification_proofs'][red_source['proof_id']]]
         else:
-            baselines = [proof for proof in run.get("verification_proofs", {}).values()
-                         if proof.get("phase") == "RED" and proof.get("token") == token and proof.get("item_id") == item_id
-                         and proof.get("passed") is True and proof.get("test_hashes") == before_tests]
+            baselines = [proof for proof in red if proof.get("test_hashes") == before_tests]
         refuse_changed_runner(runner, baselines)
+        refuse_unpaired_interpreter(interpreter, baselines)
     before_repo = repository_fingerprint(repo)
     before_observation = None
     if integrity_contract is not None:
@@ -324,9 +346,6 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         passed = exit_code != 0 and any(outcome == "failed" for outcome in target_outcomes.values())
         failure = None if passed else "TARGET_FAILURE_NOT_PROVEN"
     else:
-        red = [proof for proof in run.get("verification_proofs", {}).values()
-               if proof.get("phase") == "RED" and proof.get("token") == token
-               and proof.get("item_id") == item_id and proof.get("passed") is True]
         same_baseline = red_source is not None or any(proof.get("test_hashes") == before_tests for proof in red)
         after_tests = {name: _sha(path.read_bytes()) for name, path in resolved_paths.items()}
         passed = (exit_code == 0 and all(target_outcomes.get(name) == "passed" for name in target_ids)
@@ -354,6 +373,8 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
     if env_allow is not None:
         proof["env_allow"] = list(env_allow)
     proof["runner"] = runner
+    if interpreter is not None:
+        proof["interpreter_allowed"] = interpreter
     if integrity_contract is not None:
         from .test_integrity import parse_test_evidence, validate_test_pair
         from .enforcement_live import source_observation

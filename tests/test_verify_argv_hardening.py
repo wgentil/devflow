@@ -141,6 +141,69 @@ class VerifyArgvTests(unittest.TestCase):
         self.assertTrue(green["passed"], green)
         self.assertIn("runner", green)
 
+    def test_wrapped_and_symlinked_interpreters_refused(self):
+        link = self.tools / "harmless-name"
+        link.symlink_to("/bin/bash")
+        for command in (["env", "bash", "-c", "exit 1"], ["/usr/bin/env", "python3", "-c", "1"],
+                        ["env", "-i", "-u", "HOME", "X=1", "sh", "-c", "1"], ["uv", "run", "python", "-c", "1"],
+                        ["npx", "node", "-e", "1"], ["timeout", "5", "sh", "-c", "1"], ["nice", "-n", "5", "bash", "x"],
+                        ["command", "bash", "x"], ["exec", "zsh", "x"], ["env", "timeout", "5", "env", "bash", "x"],
+                        [str(link), "-c", "exit 1"], ["env", str(link), "-c", "exit 1"]):
+            with self.subTest(command=command):
+                self.refused("VERIFY_INTERPRETER_FORBIDDEN", "RED", [*command, "test_target.py"])
+        from workflow_lib.subprocess_env import forbidden_interpreter
+        for command in (["env", "python3", "script.py", "-c"], ["timeout", "5", "python3", "-m", "unittest"],
+                        ["uv", "run", "pytest", "-c", "cfg"]):
+            self.assertIsNone(forbidden_interpreter(command), command)
+
+    def test_node_option_value_forms_refused(self):
+        for command in (["node", "--eval=1", "test_target.py"], ["node", "--print=1", "test_target.py"]):
+            with self.subTest(command=command):
+                self.refused("VERIFY_INTERPRETER_FORBIDDEN", "RED", command)
+
+    def test_runner_config_binding_requires_path_boundary(self):
+        (self.repo / "tests").mkdir()
+        (self.repo / "tests" / "a.py").write_text("# locked\n")
+        for index, text in enumerate(("tests/a.pyc", "tests/a.py.bak", "xtests/a.py", "attests/a.py_old")):
+            (self.repo / f"weak{index}.cfg").write_text(f"files = {text}\n")
+        (self.repo / "good.cfg").write_text('files = ["tests/a.py"]\n')
+        self.commit()
+        for index in range(4):
+            with self.subTest(config=index):
+                self.refused("VERIFY_ARGV_UNBOUND", "RED", self.runner("failed", f"weak{index}.cfg"),
+                             ("tests/a.py", f"weak{index}.cfg"))
+        self.assertTrue(self.capture("RED", self.runner("failed", "good.cfg"), ("tests/a.py", "good.cfg"))["passed"])
+
+    def test_pytest_node_id_binds_its_path(self):
+        self.refused("VERIFY_ARGV_UNBOUND", "RED", self.runner("failed", "test_target.pyx::test_target"))
+        self.assertTrue(self.capture("RED", self.runner("failed", "test_target.py::test_target"))["passed"])
+
+    def test_allowlist_entry_is_bound_from_red_to_green(self):
+        inline = lambda outcome: [sys.executable, "-c", REPORT, outcome, "test_target.py"]
+        self.update_run(verify_interpreter_allow=["python -c"])
+        red = self.capture("RED", inline("failed"))
+        self.assertEqual(red["interpreter_allowed"], "python -c")
+        self.refused("VERIFY_INTERPRETER_FORBIDDEN", "GREEN", self.runner("passed", "test_target.py"))
+        green = self.capture("GREEN", inline("passed"))
+        self.assertTrue(green["passed"], green)
+        self.assertEqual(green["interpreter_allowed"], "python -c")
+
+    def test_allowlist_widened_after_red_refuses_inline_green(self):
+        red = self.capture("RED", self.runner("failed", "test_target.py"))
+        self.assertNotIn("interpreter_allowed", red)
+        self.update_run(verify_interpreter_allow=["python -c"])
+        self.refused("VERIFY_INTERPRETER_FORBIDDEN", "GREEN", [sys.executable, "-c", REPORT, "passed", "test_target.py"])
+
+    def test_pre_gate3_red_pairs_with_allowlisted_green(self):
+        red = self.capture("RED", self.runner("failed", "test_target.py"))
+        state = read_state(self.root)
+        run = state["data"]["runs"]["run-1"]
+        del run["verification_proofs"][red["id"]]["runner"]
+        run["verify_interpreter_allow"] = ["python -c"]
+        transact(self.root, state["version"], "legacy-red", {"kind": "fixture", "payload": {"runs": {"run-1": run}}})
+        green = self.capture("GREEN", [sys.executable, "-c", REPORT, "passed", "test_target.py"])
+        self.assertTrue(green["passed"], green)
+
     def configure(self, operation, gates, **extra):
         request = self.tools / f"{operation}.json"
         request.write_text(json.dumps({"run_id": "run-1", "actor_id": "human", "gates": gates, **extra}))
