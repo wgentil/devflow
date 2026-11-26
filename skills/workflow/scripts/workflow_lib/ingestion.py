@@ -30,6 +30,8 @@ def _walk(root: Path, top: Path, symlinks: dict) -> list[Path]:
     found = []
     for dirpath, dirnames, filenames in os.walk(top):
         current = Path(dirpath)
+        # Excluded directories are skipped silently, as before; nothing beneath them is ever a candidate.
+        dirnames[:] = [name for name in dirnames if name not in _EXCLUDED_PARTS]
         for name in sorted(dirnames):
             child = current / name
             if _link(child):

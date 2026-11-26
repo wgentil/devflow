@@ -151,4 +151,11 @@ class IngestPathHardeningTests(unittest.TestCase):
         self.assertNotIn('alias/key.txt', paths); self.assertNotIn('secret/key.txt', paths)
         self.assertNotIn('topsecret', ''.join(s['text'] for s in out['sources']))
 
+    def test_links_inside_excluded_directories_leave_no_omission(self):
+        (self.repo / '.devflow').mkdir(); (self.repo / 'real').mkdir()
+        (self.repo / '.git/lk').symlink_to(self.repo / 'real'); (self.repo / '.devflow/lk2').symlink_to(self.repo / 'real')
+        (self.repo / 'docs/dirlink').symlink_to('.')
+        out, paths = self.paths()
+        self.assertEqual({o['path'] for o in out['omissions']}, {'docs/dirlink'})
+
 if __name__ == '__main__': unittest.main()
