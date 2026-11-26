@@ -41,6 +41,27 @@ class UndefinedNameCheckerTests(unittest.TestCase):
         self.assertEqual(result.stdout, '')
         self.assertEqual(result.stderr, '')
 
+    def test_ci_installs_pinned_pyflakes_before_checker(self):
+        # Every CI job that runs the checker, or the complete suite that executes these
+        # tests, must install the pinned tool in an earlier step of the same job.
+        pin = 'pip install pyflakes==3.4.0'
+        checked = []
+        for workflow in sorted((ROOT / '.github' / 'workflows').glob('*.yml')):
+            job = None
+            installed = False
+            for line in workflow.read_text(encoding='utf-8').splitlines():
+                if line.startswith('  ') and not line.startswith('   ') and line.rstrip().endswith(':'):
+                    job, installed = line.strip()[:-1], False
+                if pin in line:
+                    installed = True
+                needs_tool = ('check_undefined_names.py' in line
+                              or ('run_platform_tests.py' in line and '--pattern' not in line))
+                if job is not None and needs_tool:
+                    checked.append((workflow.name, job))
+                    self.assertTrue(installed, workflow.name + ' job ' + job + ' runs without ' + pin)
+        self.assertIn(('platform-tests.yml', 'undefined-names'), checked)
+        self.assertIn(('platform-tests.yml', 'python'), checked)
+
 
 if __name__ == '__main__':
     class RecordedResult(unittest.TextTestResult):
