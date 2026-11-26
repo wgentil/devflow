@@ -106,6 +106,61 @@ class WorkerIsolationTests(unittest.TestCase):
         self.assertFalse(probe(''))
         self.assertTrue(probe('--setting-sources --settings --disable-slash-commands'))
 
+    def test_read_scope_covers_required_review_input_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            control = Path(temp, 'control'); other = Path(temp, 'other'); control.mkdir(); other.mkdir()
+            runner, _ = launch('workspace-write', read_roots=[str(control / 'context-artifacts'), str(other)])
+        argv = runner.call_args.args[0]
+        allow = json.loads(argv[argv.index('--settings') + 1])['permissions']['allow']
+        control_root = os.path.realpath(control)
+        other_root = os.path.realpath(other)
+        project = os.path.realpath(tempfile.gettempdir())
+        self.assertIn('Read(//%s/context-artifacts/**)' % control_root.lstrip('/'), allow)
+        self.assertIn('Read(//%s/**)' % other_root.lstrip('/'), allow)
+        writes = [rule for rule in allow if rule.startswith(('Edit(', 'Write('))]
+        self.assertEqual(sorted(writes), sorted(['Edit(//%s/**)' % project.lstrip('/'), 'Write(//%s/**)' % project.lstrip('/')]))
+        self.assertNotIn('Read(//%s/**)' % control_root.lstrip('/'), allow)
+
+    def test_probes_use_the_worker_environment(self):
+        from workflow_lib.native_models import ClaudeBackend, _cli_version
+        ok = Mock(returncode=0, stdout=json.dumps({'loggedIn': True}), stderr='')
+        with patch.dict(os.environ, HOSTILE, clear=True), \
+                patch('workflow_lib.native_models.run_bounded', return_value=ok) as runner:
+            backend = ClaudeBackend('.')
+            backend.identity(); backend.discover(); _cli_version('claude', '.')
+        self.assertGreaterEqual(runner.call_count, 4)
+        for call in runner.call_args_list:
+            self.assertNotIn('GITHUB_TOKEN', call.kwargs.get('env', HOSTILE))
+            self.assertIn('env', call.kwargs)
+
+    def test_runtime_refuses_changed_backend_before_launch_and_records_it(self):
+        from workflow_lib.native_runtime import invoke
+        from workflow_lib.store import transact, read_state
+        state = host_state(); apply_host_event(state, 'attach', attachment())
+        apply_host_event(state, 'model-override', {'binding_id': 'b1', 'revision': 1, 'pin': 'candidate', 'allow_unvalidated': True})
+        state['runs']['run'].setdefault('model_receipts', {})['earlier'] = {'backend': {**IDENTITY, 'host': 'codex'}}
+        backend = Mock()
+        backend.identity.return_value = {'account_key': 'account', 'cacheable': True}
+        backend.discover.return_value = {'capabilities': {'configure': True, 'observe': True, 'models': ['candidate'], 'efforts': ['medium'], 'model_efforts': {'candidate': ['medium']}}, 'discovery': {'models': {'candidate': 'available'}}}
+        backend.configure.return_value = {'observed': {'provider': 'openai', 'model': 'candidate', 'effort': 'medium'}, 'observation_source': 'host-effective-configuration', 'invocation_ref': 'codex://actual'}
+        backend.invoke.return_value = {'status': 'completed', 'observed': {'provider': 'openai', 'model': 'candidate', 'effort': 'medium'}, 'observation_source': 'host-effective-configuration', 'invocation_ref': 'codex://actual', 'output': 'ok'}
+        backend.executable_identity.return_value = {**IDENTITY, 'sha256': 'c' * 64}
+        request = {'binding_id': 'b1', 'revision': 1, 'invocation_id': 'work', 'stage': 'implementation', 'prompt': 'Do bounded work.'}
+        with tempfile.TemporaryDirectory() as temp, patch('workflow_lib.native_runtime.CodexBackend', return_value=backend):
+            root = Path(temp); transact(root, 0, 'seed', {'kind': 'fixture', 'payload': state})
+            with self.assertRaises(WorkflowError) as caught:
+                invoke(root, request, 'first')
+            self.assertEqual(caught.exception.code, 'WORKER_BACKEND_CHANGED')
+            backend.invoke.assert_not_called()
+        backend.executable_identity.return_value = dict(IDENTITY)
+        with tempfile.TemporaryDirectory() as temp, patch('workflow_lib.native_runtime.CodexBackend', return_value=backend):
+            root = Path(temp); transact(root, 0, 'seed', {'kind': 'fixture', 'payload': state})
+            result = invoke(root, request, 'second')
+            backend.invoke.assert_called_once()
+            receipt = read_state(root)['data']['runs']['run']['model_receipts']['work']
+            self.assertEqual(receipt['backend'], {**IDENTITY, 'host': 'codex'})
+            self.assertEqual(result['status'], 'allow')
+
 
 if __name__ == '__main__':
     unittest.main()

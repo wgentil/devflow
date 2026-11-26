@@ -139,7 +139,8 @@ sourced numerical cost caps. Production discovery uses Codex app-server model/li
 or a Claude selected-model native probe. Native workers apply model/effort controls
 and journal actual host model observations; Claude effective effort is unknown.
 Claude workers launch isolated: prompt on stdin, `--setting-sources ""`, a `--settings`
-file that disables hooks and allows only the working directory, a minimal environment
+file that disables hooks and allows only the working directory (plus read-only access to
+the control root's `context-artifacts` and the repositories a review package cites), a minimal environment
 (PATH, HOME, LANG and the three Claude routing overrides) and no Bash unless an
 allowlist is given. Receipts record the host `backend` (path, sha256, version); a
 different executable within a run is refused with `WORKER_BACKEND_CHANGED`.

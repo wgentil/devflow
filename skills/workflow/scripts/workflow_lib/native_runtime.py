@@ -524,7 +524,13 @@ def invoke(root,request,operation_id):
                 backend_id=backend_id if isinstance(backend_id,dict) else None
                 if backend_id:require_stable_backend(latest,binding['host'],backend_id)
                 invoked=True
-                result=backend.invoke(decision['resolved'],prompt,binding['actor_id'],access,timeout_seconds)
+                extra={}
+                if review_package and binding['host']=='claude':
+                    # Exactly what the reviewer must read: the review input artifact and cited repositories.
+                    cited={row.get('repo_id') for row in review_package.get('review_inputs',[]) if isinstance(row,dict)}
+                    roots=[str(Path(root).resolve()/'context-artifacts')]+sorted({repo['location'] for repo_id,repo in review_package.get('repositories',{}).items() if repo_id in cited and isinstance(repo,dict) and repo.get('location')})
+                    extra['read_roots']=roots
+                result=backend.invoke(decision['resolved'],prompt,binding['actor_id'],access,timeout_seconds,**extra)
                 if backend_id:result['backend']={**backend_id,'host':binding['host']}
                 if review_package:
                     input_after=verify_review_input(root,review_package)

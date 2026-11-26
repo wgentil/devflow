@@ -26,7 +26,7 @@ MAX_OUTPUT=2*1024*1024
 
 def _cli_version(binary, project):
     try:
-        result = run_bounded([binary, '--version'], project, 5)
+        result = run_bounded([binary, '--version'], project, 5, env=worker_environment())
     except NativeError:
         return None
     match = re.search(r'\d+(?:\.\d+)+', result.stdout) if result.returncode == 0 else None
@@ -50,6 +50,10 @@ def backend_identity(host,project):
         except OSError as exc:raise NativeError('unavailable','Native host executable is unavailable.') from exc
         _BACKEND_CACHE[key]={'path':str(path),'sha256':digest.hexdigest(),'version':_cli_version(host,project)}
     return dict(_BACKEND_CACHE[key])
+
+
+def _path_rule(tool,path):
+    return tool+'(//'+os.path.realpath(path).replace('\\','/').lstrip('/')+'/**)'
 
 
 def worker_environment(environment=None):
@@ -326,7 +330,7 @@ class ClaudeBackend:
     def __init__(self,project):self.project=str(project)
     def executable_identity(self):return backend_identity('claude',self.project)
     def identity(self):
-        result=run_bounded(['claude','auth','status','--json'],self.project,15)
+        result=run_bounded(['claude','auth','status','--json'],self.project,15,env=worker_environment())
         if result.returncode:raise NativeError('auth')
         try:account=json.loads(result.stdout)
         except ValueError as exc:raise NativeError('auth','Claude auth status is unavailable.') from exc
@@ -336,17 +340,16 @@ class ClaudeBackend:
         stamp=account if stable else {'authMethod':account.get('authMethod'),'connection':uuid.uuid4().hex}
         return {'account_key':hashlib.sha256(json.dumps(stamp,sort_keys=True).encode()).hexdigest(),'cacheable':stable}
     def discover(self):
-        result=run_bounded(['claude','--help'],self.project,15)
+        result=run_bounded(['claude','--help'],self.project,15,env=worker_environment())
         supported=result.returncode==0 and all(flag in result.stdout for flag in ('--agents','--agent','--model','--effort','--tools','--output-format','--strict-mcp-config','--setting-sources','--settings','--disable-slash-commands'))
         return {'capabilities':{'configure':supported,'observe':False,'execution_paths':execution_path_capabilities(supported,False),'models':[],'efforts':['low','medium','high','xhigh','max'] if supported else [],'model_efforts':{}},'discovery':{'models':{},'model_revisions':{},'host_version':_cli_version('claude',self.project),'source':'selected-model-native-launch-required','overrides':collect_claude_overrides(os.environ)}}
-    def invoke(self,resolved,prompt,actor,access='read-only',timeout=300,bash_allowlist=()):
+    def invoke(self,resolved,prompt,actor,access='read-only',timeout=300,bash_allowlist=(),read_roots=()):
         name='devflow-'+hashlib.sha256(actor.encode()).hexdigest()[:16]
         rendered=delegated_configuration({'status':'allow','resolved':resolved},'claude',name)
         agents=rendered['agents'];agents[name]['prompt']='You are the scoped DevFlow actor '+actor+'. Preserve work identity. '+agents[name]['prompt']
         bash=[str(rule) for rule in bash_allowlist] if access=='workspace-write' else []
         tools='' if access=='none' else 'Read,Glob,Grep' if access=='read-only' else 'Read,Glob,Grep,Edit,Write'+(',Bash' if bash else '')
-        root='//'+os.path.realpath(self.project).replace('\\','/').lstrip('/')
-        permissions={'defaultMode':'dontAsk','additionalDirectories':[],'allow':[f'Read({root}/**)']+([f'Edit({root}/**)',f'Write({root}/**)'] if access=='workspace-write' else [])}
+        permissions={'defaultMode':'dontAsk','additionalDirectories':[],'allow':[_path_rule('Read',self.project)]+[_path_rule('Read',r) for r in read_roots]+([_path_rule('Edit',self.project),_path_rule('Write',self.project)] if access=='workspace-write' else [])}
         settings={'disableAllHooks':True,'permissions':permissions}
         argv=['claude','-p','--setting-sources','','--settings',json.dumps(settings,separators=(',',':')),'--agents',json.dumps(agents,separators=(',',':')),'--agent',name,'--model',resolved['model'],'--effort',resolved['effort'],'--output-format','json','--tools',tools,'--permission-mode','dontAsk','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--no-session-persistence','--disable-slash-commands']
         if bash:argv.extend(['--allowedTools',','.join(f'Bash({rule})' for rule in bash)])
