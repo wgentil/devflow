@@ -277,11 +277,10 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
                 or not finding['acceptance_condition'].strip()):
             raise ValueError('PR finding needs unique ID, severity, location, reason, and acceptance condition')
         ids.add(finding['id'])
+        # Enveloped packages refuse any reviewer source_tags; reports on earlier packages
+        # validate exactly as before the envelope (their source_tags are opaque reviewer data).
         if enveloped and 'source_tags' in finding:
             raise ValueError('PR finding source_tags are assigned by DevFlow for enveloped packages')
-        if finding.get('source_tags') is not None and (not isinstance(finding['source_tags'], list)
-                or any(not isinstance(tag, str) for tag in finding['source_tags'])):
-            raise ValueError('PR finding source_tags must be a list of strings')
         if report['verdict'] == 'human-decision-required' and not all(
                 finding.get(key) for key in ('question', 'options', 'impact', 'recommendation', 'owner')):
             raise ValueError('human decision needs question, options, impact, recommendation, and owner')
@@ -325,7 +324,7 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
         accepted = {finding_id for (decided_package, finding_id), effect in decisions.items()
                     if decided_package == package_hash and effect == 'accept'}
         external = [row['id'] for row in findings
-                    if 'external' in (row.get('source_tags') or []) and row['id'] not in accepted]
+                    if enveloped and 'external' in (row.get('source_tags') or []) and row['id'] not in accepted]
         if external:
             raise ValueError('findings sourced from external hosted text need an accepting human decision '
                              'before pass: ' + ', '.join(external))

@@ -4,6 +4,7 @@ Expected values are literals computed once by running the same inputs through th
 pre-hardening reducer (2482b13); no old code is imported at test time.
 """
 import copy
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -38,6 +39,26 @@ GOLDEN = {
 PR_SEED = '61c77c8c263a25f714e89b8cc5f76938a5f8b1b78458541f21b6aafae543fa72'
 PR_EVENTS = 'a432f6fa2034c8c3a81e8d7edd02cd5c6703b7ca98265bab2aa6871c02639c86'
 PR_RUN = 'b1d61758951bf09fe99e25ce5c639ddf2885c5d9c40502ebf398b63045e0d3b0'
+# The same stream with reviewer-emitted non-list f-tags source_tags (JSON) ->
+# (seed digest, events digest, run digest, (definition_hash, finding_hash)) under 2482b13.
+LEGACY_ODD_TAGS = {
+    '"external"': ('17ba7eca8d621409c77c32961d0beae82ebd65bae8dee37608b868dfa2640246',
+                   '201e37c8da4a622b7b7c3f5000266169d03bd80b75bf0b76ff4eee0df4ff906d',
+                   'a13abab14f7ec1b817863c0ebfe225d36f62aa51a156437662e8a3fbfd4a8e51',
+                   ('934f3895a4de903053ea41352a551d4a4e138957dedc5a695b0237f864907d6f',
+                    '7502ffa56275236ada48861d004fe0e6fac1dd941cd5140073171358cb08a4a8')),
+    '5': ('f6bf9862a4f90e607860468a0252c2c609ccbf10382ee4423c58f4d370c57777',
+          '274062a2345f9d55f6822758d0983b307e599064c366c8af1264cb6b718df338',
+          '3911c97c3740030a8911bc182ecb8d89cb99b80c3887708913c9197aeb2d6305',
+          ('69347a40b08bbcbf15470fb1e5bba077dad6aac77891158faf420d60ab37bfa7',
+           'ebb8c3b3a105d399160e46c984426d53d075af93069e328d8d6155516fbc17ba')),
+}
+# Pre-envelope PR reports (verdict, source_tags JSON) -> review_id under 2482b13.
+LEGACY_RECORDS = {
+    ('changes-requested', '"external"'): '5393d94ed96898ccba036d04ea3e2f2b22c71ec4c415f5d0a42839ce5b0e3ad7',
+    ('changes-requested', '5'): '2891819e13e602368b6677ed4513eacf8efffa039fb92172698b5cdef3d4269b',
+    ('pass', '["external"]'): 'cc7a027a6cb78ae4a49653b87a4bdb37b010a6676f4f95dc6609fe0116a6e387',
+}
 PR_FINDINGS = {  # id -> (definition_hash, finding_hash) under 2482b13
     'f-plain': ('c061ddcfb64026b15fc7793aec164f4b890be2da163e4d9647e25fcca931c081',
                 'e5ff8d5a036298744cb707ec71a8bd921ddb2eaf1ec3512dba5f4ed6758cf9d2'),
@@ -90,7 +111,7 @@ class LegacyFindingIdentityTests(unittest.TestCase):
         self.assertNotIn('human_decision', decided)
         self.assertEqual(decided['definition_hash'], plain['definition_hash'])
 
-    def legacy_pr_stream(self):
+    def legacy_pr_stream(self, tags=('external',), expected=(PR_SEED, PR_EVENTS)):
         from test_adversarial_reviews import AdversarialReviewTests
         from workflow_lib.pr_reviews import record_pr_review
         from workflow_lib.store import _apply_event, _empty
@@ -102,19 +123,22 @@ class LegacyFindingIdentityTests(unittest.TestCase):
                 'evidence_refs': ['e'], 'failure_scenario': 's', 'impact': 'i', 'requested_correction': 'fix'}
         code.update(verdict='changes-requested', findings=[
             {**base, 'id': 'f-plain'}, {**base, 'id': 'f-human', 'human_decision': {'effect': 'accept'}},
-            {**base, 'id': 'f-tags', 'source_tags': ['external']}])
+            {**base, 'id': 'f-tags', 'source_tags': list(tags) if isinstance(tags, tuple) else tags}])
         subject['model_receipts'][code['model_invocation_id']]['review_report_hash'] = fixture.api().semantic_report_hash(code)
         seed = copy.deepcopy(subject)
         state = _empty(); state['data']['runs'] = {'r': subject}; events = []
         for report in reports:
-            actual = record_pr_review(state['data']['runs']['r'], package['package_hash'], {
-                'role': 'pr', 'actor_id': report['actor_id'], 'invocation_ref': report['invocation_ref'],
-                'model_invocation_id': report['model_invocation_id'], 'tool_available': True}, report)
+            try:
+                actual = record_pr_review(state['data']['runs']['r'], package['package_hash'], {
+                    'role': 'pr', 'actor_id': report['actor_id'], 'invocation_ref': report['invocation_ref'],
+                    'model_invocation_id': report['model_invocation_id'], 'tool_available': True}, report)
+            except ValueError as exc:
+                self.fail('2482b13 accepted this pre-envelope PR report: ' + str(exc))
             event = {'kind': 'review.recorded', 'payload': {'run_id': 'r', 'review': actual}}
             _apply_event(state, copy.deepcopy(event)); events.append(event)
         # The stream is byte-identical to the one 2482b13 writes for the same reports.
-        self.assertEqual(digest(seed), PR_SEED)
-        self.assertEqual(digest(events), PR_EVENTS)
+        self.assertEqual(digest(seed), expected[0])
+        self.assertEqual(digest(events), expected[1])
         return seed, events
 
     def assert_legacy_pr_run(self, run):
@@ -136,6 +160,60 @@ class LegacyFindingIdentityTests(unittest.TestCase):
         for event in events:
             _apply_event(replay, copy.deepcopy(event), replay=True)
         self.assert_legacy_pr_run(replay['data']['runs']['r'])
+
+    def test_legacy_pr_non_list_source_tags_replay(self):
+        from workflow_lib.finding_closure import finding_hash
+        from workflow_lib.store import _apply_event, _empty
+        for tags, expected in LEGACY_ODD_TAGS.items():
+            with self.subTest(source_tags=tags):
+                stream, events_digest, run_digest, (definition, identity) = expected
+                seed, events = self.legacy_pr_stream(json.loads(tags), (stream, events_digest))
+                replay = _empty(); replay['data']['runs'] = {'r': copy.deepcopy(seed)}
+                for event in events:
+                    try:
+                        _apply_event(replay, copy.deepcopy(event), replay=True)
+                    except WorkflowError as exc:
+                        self.fail('pre-envelope PR review no longer replays: ' + exc.code + ': ' + str(exc))
+                run = replay['data']['runs']['r']
+                finding = next(f for f in run['unresolved_findings'] if f['id'] == 'f-tags')
+                self.assertEqual(finding['source_tags'], json.loads(tags))
+                self.assertEqual(finding['definition_hash'], definition)
+                self.assertEqual(finding_hash(finding), identity)
+                self.assertEqual(digest(run), run_digest)
+
+    def test_legacy_pr_report_validates_as_before(self):
+        from workflow_lib.pr_reviews import record_pr_review
+        for (verdict, tags), review_id in LEGACY_RECORDS.items():
+            with self.subTest(verdict=verdict, source_tags=tags):
+                run, reviewer, report = self.simple_pr(verdict, json.loads(tags))
+                try:
+                    review = record_pr_review(run, 'pkg', reviewer, report)
+                except ValueError as exc:
+                    self.fail('2482b13 accepted this pre-envelope PR report: ' + str(exc))
+                self.assertEqual(review['review_id'], review_id)
+                self.assertEqual(review['findings'][0]['source_tags'], json.loads(tags))
+
+    def test_enveloped_pr_report_still_refuses_reviewer_source_tags(self):
+        from workflow_lib.pr_reviews import record_pr_review
+        for tags in ('external', 5, ['external'], ['internal']):
+            with self.subTest(source_tags=tags):
+                run, reviewer, report = self.simple_pr('changes-requested', tags, envelope=True)
+                with self.assertRaisesRegex(ValueError, 'source_tags are assigned by DevFlow'):
+                    record_pr_review(run, 'pkg', reviewer, report)
+        run, reviewer, report = self.simple_pr('pass', None, envelope=True)
+        with self.assertRaisesRegex(ValueError, 'external hosted text'):
+            record_pr_review(run, 'pkg', reviewer, report)
+
+    def simple_pr(self, verdict, tags, envelope=False):
+        package = {'package_hash': 'pkg', 'role': 'pr', 'changed_files': ['a.py'], 'pr_id': '1', 'head_sha': 'a' * 40,
+                   'snapshot': {'checks': [{'name': 'u', 'status': 'completed', 'conclusion': 'success'}], 'mergeable': True},
+                   **({'untrusted_envelope': 1} if envelope else {})}
+        run = {'id': 'run', 'pending_pr': {'pr_id': '1', 'head_sha': 'a' * 40}, 'actors': {'implementer': 'dev'},
+               'review_packages': {'pkg': package}, 'reviews': {}}
+        finding = {'id': 'f1', 'severity': 'minor', 'path': 'a.py', 'line': 1, 'reason': 'r', 'acceptance_condition': 'c',
+                   **({} if tags is None else {'source_tags': tags})}
+        report = {'package_hash': 'pkg', 'verdict': verdict, 'reviewed_files': ['a.py'], 'findings': [finding]}
+        return run, {'role': 'pr', 'actor_id': 'fresh', 'invocation_ref': 'i', 'tool_available': True}, report
 
     def test_legacy_pr_review_projection_passes_full_verify(self):
         from workflow_lib import store, sqlite_store
