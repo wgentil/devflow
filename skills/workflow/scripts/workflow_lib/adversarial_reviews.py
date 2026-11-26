@@ -202,6 +202,16 @@ def seal_actual_report(output):
     except (WorkflowError,ValueError,TypeError,UnicodeError):return None
 
 
+def enveloped_pr_review(subject,review):
+    """True when SEC-5 finding normalization applies: a PR review whose package carries the
+    untrusted envelope marker. A stored package without it predates the marker, so its findings
+    keep the original hashing. The store always holds the package of a recorded review; a PR
+    review of an unknown package is not a replayed record and gets the current rules."""
+    if review.get('role')!='pr':return False
+    package=subject.get('review_packages',{}).get(review.get('package_hash'))
+    return package is None or bool(package.get('untrusted_envelope'))
+
+
 def ingest_report_findings(subject,review):
     """Keep every reported obligation until a distinct authorized disposition."""
     updated=deepcopy(subject);known={i['id'] for i in subject.get('plan',{}).get('work_items',[])}
@@ -215,15 +225,19 @@ def ingest_report_findings(subject,review):
             rows.append({'scope':scope,'bindings':review_bindings(subject,scope),'review_id':review['review_id'],
                 'required_perspectives':list(extra),'reason':confirmation.get('reason'),'evidence_refs':confirmation.get('evidence_refs',[])})
 
+    enveloped=enveloped_pr_review(subject,review)
     for raw in normalized_findings(review):
-        raw={k:v for k,v in raw.items() if k!='human_decision'}
-        if review.get('role')=='pr' and 'external' in (raw.get('source_tags') or []):
-            updated.setdefault('external_finding_packages',{})[raw['id']]=review['package_hash']
+        if enveloped:
+            # SEC-5: DevFlow owns source_tags and human decisions for hosted-text packages.
+            raw={k:v for k,v in raw.items() if k!='human_decision'}
+            if 'external' in (raw.get('source_tags') or []):
+                updated.setdefault('external_finding_packages',{})[raw['id']]=review['package_hash']
         need(raw.get('status','open')=='open','Reports cannot resolve, waive or reject their own findings.')
         item_id=raw.get('item_id',review.get('item_id'))
         need(not item_id or item_id in known,'Finding must reference a known affected item.')
         need(not review.get('item_id') or item_id==review['item_id'],'Item findings cannot move to another item.')
-        definition=digest({k:v for k,v in raw.items() if k not in {'status','source_tags'}})
+        # Findings from pre-envelope packages keep their original identity: every key except status.
+        definition=digest({k:v for k,v in raw.items() if k not in ({'status','source_tags'} if enveloped else {'status'})})
         deferred=(review.get('verdict')=='pass' and review.get('diagnostic') is not True
             and subject.get('model_receipts',{}).get(review.get('model_invocation_id'),{}).get('diagnostic') is False
             and raw.get('severity') in {'minor','info'} and raw.get('mandatory') is not True
