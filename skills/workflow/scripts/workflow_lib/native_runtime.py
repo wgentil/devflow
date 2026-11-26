@@ -98,6 +98,14 @@ def _native_lease(path):
 
 
 
+def require_stable_backend(run,host,identity):
+    """A run keeps the first recorded host executable; a different one needs a new run."""
+    for receipt in run.get('model_receipts',{}).values():
+        prior=receipt.get('backend')
+        if isinstance(prior,dict) and prior.get('host',host)==host and any(prior.get(k)!=identity.get(k) for k in ('path','sha256','version')):
+            raise WorkflowError('WORKER_BACKEND_CHANGED','Native host executable changed within this run; start a new run to use it.')
+
+
 def policy():return json.loads((PACKAGE_ROOT/'definitions/model-policy.json').read_text(encoding='utf-8'))
 
 
@@ -512,8 +520,12 @@ def invoke(root,request,operation_id):
                 if review_package:
                     from .adversarial_reviews import verify_review_input
                     input_before=verify_review_input(root,review_package)
+                backend_id=getattr(backend,'executable_identity',lambda:None)()
+                backend_id=backend_id if isinstance(backend_id,dict) else None
+                if backend_id:require_stable_backend(latest,binding['host'],backend_id)
                 invoked=True
                 result=backend.invoke(decision['resolved'],prompt,binding['actor_id'],access,timeout_seconds)
+                if backend_id:result['backend']={**backend_id,'host':binding['host']}
                 if review_package:
                     input_after=verify_review_input(root,review_package)
                     result['review_input_validation']={'before':input_before,'after':input_after}

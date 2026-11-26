@@ -395,6 +395,7 @@ def apply_native_event(state,kind,req):
         receipt['review_report_hash']=result.get('review_report_hash')
         receipt['diagnostic']=record.get('diagnostic') is True
         receipt['review_sequence']=record['review_sequence']
+    if isinstance(result.get('backend'),dict):receipt['backend']=deepcopy(result['backend'])
     for field in ('agent_messages_ref','agent_messages_hash','report_selection'):
         if field in result:receipt[field]=deepcopy(result[field])
     if result.get('review_input_validation') is not None:receipt['review_input_validation']=deepcopy(result['review_input_validation'])

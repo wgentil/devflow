@@ -198,10 +198,10 @@ def stop_tree(process: subprocess.Popen) -> None:
     process.wait(timeout=5)
 
 
-def spawn(argv, cwd, *, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE):
+def spawn(argv, cwd, *, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, env=None):
     flags = (subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000004) if os.name == 'nt' else 0
     process = subprocess.Popen(argv, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
-                            stderr=stderr, creationflags=flags,
+                            stderr=stderr, creationflags=flags, env=env,
                             start_new_session=os.name != 'nt')
     if os.name == 'nt':
         try:
@@ -217,8 +217,19 @@ def spawn(argv, cwd, *, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE):
     return process
 
 
-def bounded_capture(argv: list[str], cwd: str | Path, timeout: float, limit: int, *, raw: bool=False) -> subprocess.CompletedProcess:
-    process = spawn(argv, cwd)
+def bounded_capture(argv: list[str], cwd: str | Path, timeout: float, limit: int, *, raw: bool=False,
+                    env: dict | None=None, input: bytes | None=None) -> subprocess.CompletedProcess:
+    process = spawn(argv, cwd, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE, env=env)
+    if input is not None:
+        def feed():
+            try:
+                process.stdin.write(input)
+            except OSError:
+                pass
+            finally:
+                try: process.stdin.close()
+                except OSError: pass
+        threading.Thread(target=feed, daemon=True).start()
     deadline = time.monotonic() + timeout
     buffers = [bytearray(), bytearray()]
     exceeded = threading.Event()

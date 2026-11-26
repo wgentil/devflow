@@ -1,0 +1,111 @@
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
+from test_hosts import host_state, attachment
+from workflow_lib.hosts import apply_host_event
+from workflow_lib.store import WorkflowError
+
+RESOLVED = {'provider': 'anthropic', 'model': 'claude-fixture', 'effort': 'medium'}
+OK = json.dumps({'session_id': 's', 'result': 'done', 'modelUsage': {'claude-fixture': {}}})
+IDENTITY = {'path': '/opt/claude', 'sha256': 'a' * 64, 'version': '1.2.3'}
+HOSTILE = {'PATH': '/bin', 'HOME': '/home/x', 'LANG': 'C', 'GITHUB_TOKEN': 'secret', 'AWS_SECRET_ACCESS_KEY': 'x',
+           'CLAUDE_CODE_EFFORT_LEVEL': 'low', 'CLAUDE_CODE_SUBAGENT_MODEL': 'm', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE': '1'}
+
+
+def launch(access='read-only', prompt='Return a bounded review.', **kwargs):
+    from workflow_lib.native_models import ClaudeBackend
+    result = Mock(returncode=0, stdout=OK, stderr='')
+    with patch.dict(os.environ, HOSTILE, clear=True), \
+            patch('workflow_lib.native_models.run_bounded', return_value=result) as runner:
+        backend = ClaudeBackend(tempfile.gettempdir())
+        output = backend.invoke(RESOLVED, prompt, 'actor', access, 30, **kwargs)
+    return runner, output
+
+
+class WorkerIsolationTests(unittest.TestCase):
+    def test_claude_argv_restricted(self):
+        argv = launch('workspace-write')[0].call_args.args[0]
+        self.assertEqual(argv[argv.index('--setting-sources') + 1], '')
+        settings = json.loads(argv[argv.index('--settings') + 1])
+        self.assertIs(settings['disableAllHooks'], True)
+        self.assertNotIn('--allowedTools', argv)
+        rules = json.dumps(settings['permissions'])
+        self.assertNotIn('./**', rules)
+        self.assertIn(os.path.realpath(tempfile.gettempdir()).lstrip('/'), rules)
+        self.assertEqual(settings['permissions']['defaultMode'], 'dontAsk')
+        self.assertEqual(settings['permissions']['additionalDirectories'], [])
+        self.assertTrue(all(rule.startswith(('Read(//', 'Edit(//', 'Write(//')) for rule in settings['permissions']['allow']))
+
+    def test_prompt_on_stdin_not_argv(self):
+        runner, _ = launch(prompt='SECRET-PROMPT')
+        argv = runner.call_args.args[0]
+        self.assertNotIn('SECRET-PROMPT', ' '.join(argv))
+        self.assertIn('-p', argv)
+        self.assertEqual(runner.call_args.kwargs['input'], b'SECRET-PROMPT')
+
+    def test_worker_env_minimal(self):
+        env = launch()[0].call_args.kwargs['env']
+        self.assertEqual(set(env), {'PATH', 'HOME', 'LANG', 'CLAUDE_CODE_EFFORT_LEVEL',
+                                    'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE'})
+        self.assertNotIn('GITHUB_TOKEN', env)
+
+    def test_write_worker_has_no_bash_without_allowlist(self):
+        argv = launch('workspace-write')[0].call_args.args[0]
+        self.assertNotIn('Bash', argv[argv.index('--tools') + 1].split(','))
+        argv = launch('workspace-write', bash_allowlist=['git status'])[0].call_args.args[0]
+        self.assertIn('Bash', argv[argv.index('--tools') + 1].split(','))
+        self.assertEqual(argv[argv.index('--allowedTools') + 1], 'Bash(git status)')
+
+    def test_receipt_records_backend_identity(self):
+        from workflow_lib import native_models
+        from workflow_lib.native_models import ClaudeBackend
+        with tempfile.TemporaryDirectory() as temp:
+            exe = Path(temp) / 'claude'
+            exe.write_bytes(b'#!/bin/sh\necho 1.2.3\n'); exe.chmod(0o755)
+            with patch('workflow_lib.native_models.shutil.which', return_value=str(exe)), \
+                    patch('workflow_lib.native_models._cli_version', return_value='1.2.3'):
+                native_models._BACKEND_CACHE.clear()
+                identity = ClaudeBackend(temp).executable_identity()
+            expected = {'path': str(exe.resolve()), 'sha256': hashlib.sha256(exe.read_bytes()).hexdigest(), 'version': '1.2.3'}
+        self.assertEqual(identity, expected)
+        state = host_state(); apply_host_event(state, 'attach', attachment())
+        apply_host_event(state, 'native-start', {'binding_id': 'b1', 'revision': 1, 'invocation_id': 'n', 'stage': 'implementation', 'decision': {'status': 'allow', 'mode': 'advisory', 'resolved': {'model': 'candidate', 'effort': 'medium'}}, 'request_hash': 'r', 'policy_revision': 0})
+        apply_host_event(state, 'native-finish', {'binding_id': 'b1', 'revision': 1, 'invocation_id': 'n', 'result': {'status': 'completed', 'backend': IDENTITY}})
+        self.assertEqual(state['runs']['run']['model_receipts']['n']['backend'], IDENTITY)
+
+    def test_changed_backend_refused(self):
+        from workflow_lib.native_runtime import require_stable_backend
+        run = {'model_receipts': {'n': {'backend': IDENTITY, 'scope': {'binding_id': 'b1'}}}}
+        require_stable_backend(run, 'claude', dict(IDENTITY))
+        with self.assertRaises(WorkflowError) as caught:
+            require_stable_backend(run, 'claude', {**IDENTITY, 'sha256': 'b' * 64})
+        self.assertEqual(caught.exception.code, 'WORKER_BACKEND_CHANGED')
+
+    def test_codex_sandbox_unchanged(self):
+        from workflow_lib.native_models import CodexBackend
+        rpc = Mock(); rpc.request.return_value = {'thread': {'id': 't'}}
+        for access, sandbox in (('read-only', 'read-only'), ('workspace-write', 'workspace-write')):
+            CodexBackend(tempfile.gettempdir(), rpc=rpc).configure(RESOLVED, 'brief', access)
+            params = rpc.request.call_args.args[1]
+            self.assertEqual((params['approvalPolicy'], params['sandbox']), ('never', sandbox))
+
+    def test_capability_probe_requires_isolation_flags(self):
+        from workflow_lib.native_models import ClaudeBackend
+        base = '--agents --agent --model --effort --tools --output-format --strict-mcp-config '
+        def probe(extra):
+            with patch('workflow_lib.native_models.run_bounded', return_value=Mock(returncode=0, stdout=base + extra, stderr='')), \
+                    patch('workflow_lib.native_models._cli_version', return_value='1'):
+                return ClaudeBackend('.').discover()['capabilities']['configure']
+        self.assertFalse(probe(''))
+        self.assertTrue(probe('--setting-sources --settings --disable-slash-commands'))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -7,14 +7,16 @@ import os
 import re
 from pathlib import Path
 import selectors
+import shutil
 import signal
 import subprocess
+import threading
 import time
 import uuid
 from .store import WorkflowError, _atomic_json
 from .model_discovery import discovery_key, cached_discovery, store_discovery
 from .host_models import delegated_configuration
-from .host_route_controls import execution_path_capabilities, collect_claude_overrides
+from .host_route_controls import execution_path_capabilities, collect_claude_overrides, CLAUDE_OVERRIDES
 from .releases import PACKAGE_ROOT
 from .process_transport import JsonLineProcess, bounded_capture, stop_tree
 from .native_executables import resolve_native_argv
@@ -29,6 +31,34 @@ def _cli_version(binary, project):
         return None
     match = re.search(r'\d+(?:\.\d+)+', result.stdout) if result.returncode == 0 else None
     return match.group() if match else None
+
+_BACKEND_CACHE={}
+
+
+def backend_identity(host,project):
+    """Resolve the host executable once and describe it by path, content hash and version."""
+    located=shutil.which(host)
+    if not located:raise NativeError('unavailable','Native host executable is unavailable.')
+    path=Path(located).resolve()
+    try:stat=path.stat();key=(str(path),stat.st_mtime_ns,stat.st_size)
+    except OSError as exc:raise NativeError('unavailable','Native host executable is unavailable.') from exc
+    if key not in _BACKEND_CACHE:
+        digest=hashlib.sha256()
+        try:
+            with path.open('rb') as handle:
+                for chunk in iter(lambda:handle.read(1<<20),b''):digest.update(chunk)
+        except OSError as exc:raise NativeError('unavailable','Native host executable is unavailable.') from exc
+        _BACKEND_CACHE[key]={'path':str(path),'sha256':digest.hexdigest(),'version':_cli_version(host,project)}
+    return dict(_BACKEND_CACHE[key])
+
+
+def worker_environment(environment=None):
+    """Only what the host needs to run, plus the routing overrides the adapter reports."""
+    environment=os.environ if environment is None else environment
+    names=['PATH','HOME','LANG']
+    if os.name=='nt':names+=['SYSTEMROOT','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP']
+    return {k:environment[k] for k in (*names,*CLAUDE_OVERRIDES) if k in environment}
+
 
 class NativeError(WorkflowError):
     def __init__(self, kind, message='Native invocation failed; inspect host authentication or permissions.'):
@@ -62,15 +92,23 @@ def _stop(process):
     process.wait(timeout=2)
 
 
-def run_bounded(argv, cwd, timeout=30, *, raw=False):
+def run_bounded(argv, cwd, timeout=30, *, raw=False, env=None, input=None):
     """Bound bytes during capture, not after an unbounded communicate()."""
     if os.name == 'nt':
-        try: return bounded_capture(resolve_native_argv(argv), cwd, timeout, MAX_OUTPUT, raw=raw)
+        try: return bounded_capture(resolve_native_argv(argv), cwd, timeout, MAX_OUTPUT, raw=raw, env=env, input=input)
         except TimeoutError as exc: raise NativeError('network', str(exc)) from exc
         except ValueError as exc: raise NativeError('context', str(exc)) from exc
         except (OSError, RuntimeError) as exc: raise NativeError('unavailable', str(exc)) from exc
-    try:process=subprocess.Popen(argv,cwd=cwd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
+    try:process=subprocess.Popen(argv,cwd=cwd,stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True,env=env)
     except OSError as exc:raise NativeError('unavailable','Native host executable is unavailable.') from exc
+    if input is not None:
+        def feed():
+            try:process.stdin.write(input)
+            except OSError:pass
+            finally:
+                try:process.stdin.close()
+                except OSError:pass
+        threading.Thread(target=feed,daemon=True).start()
     selector=selectors.DefaultSelector();buffers={}
     for pipe in (process.stdout,process.stderr):selector.register(pipe,selectors.EVENT_READ);buffers[pipe]=bytearray()
     deadline=time.monotonic()+timeout
@@ -225,6 +263,7 @@ def select_agent_message_output(items):
 
 class CodexBackend:
     def __init__(self,project,rpc=None):self.project=str(project);self.rpc=rpc or RPC(project);self.configured=None
+    def executable_identity(self):return backend_identity('codex',self.project)
     def identity(self):
         result=self.rpc.request('account/read',{'refreshToken':False});account=result.get('account')
         if account is None and result.get('requiresOpenaiAuth',True):raise NativeError('auth')
@@ -285,6 +324,7 @@ class CodexBackend:
 
 class ClaudeBackend:
     def __init__(self,project):self.project=str(project)
+    def executable_identity(self):return backend_identity('claude',self.project)
     def identity(self):
         result=run_bounded(['claude','auth','status','--json'],self.project,15)
         if result.returncode:raise NativeError('auth')
@@ -297,16 +337,20 @@ class ClaudeBackend:
         return {'account_key':hashlib.sha256(json.dumps(stamp,sort_keys=True).encode()).hexdigest(),'cacheable':stable}
     def discover(self):
         result=run_bounded(['claude','--help'],self.project,15)
-        supported=result.returncode==0 and all(flag in result.stdout for flag in ('--agents','--agent','--model','--effort','--tools','--output-format','--strict-mcp-config'))
+        supported=result.returncode==0 and all(flag in result.stdout for flag in ('--agents','--agent','--model','--effort','--tools','--output-format','--strict-mcp-config','--setting-sources','--settings','--disable-slash-commands'))
         return {'capabilities':{'configure':supported,'observe':False,'execution_paths':execution_path_capabilities(supported,False),'models':[],'efforts':['low','medium','high','xhigh','max'] if supported else [],'model_efforts':{}},'discovery':{'models':{},'model_revisions':{},'host_version':_cli_version('claude',self.project),'source':'selected-model-native-launch-required','overrides':collect_claude_overrides(os.environ)}}
-    def invoke(self,resolved,prompt,actor,access='read-only',timeout=300):
+    def invoke(self,resolved,prompt,actor,access='read-only',timeout=300,bash_allowlist=()):
         name='devflow-'+hashlib.sha256(actor.encode()).hexdigest()[:16]
         rendered=delegated_configuration({'status':'allow','resolved':resolved},'claude',name)
         agents=rendered['agents'];agents[name]['prompt']='You are the scoped DevFlow actor '+actor+'. Preserve work identity. '+agents[name]['prompt']
-        tools='' if access=='none' else 'Read,Glob,Grep' if access=='read-only' else 'Read,Glob,Grep,Edit,Write,Bash'
-        argv=['claude','-p',prompt,'--agents',json.dumps(agents,separators=(',',':')),'--agent',name,'--model',resolved['model'],'--effort',resolved['effort'],'--output-format','json','--tools',tools,'--permission-mode','dontAsk','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--no-session-persistence','--disable-slash-commands']
-        if access=='workspace-write':argv.extend(['--allowedTools','Edit(./**),Write(./**)'])
-        result=run_bounded(argv,self.project,timeout)
+        bash=[str(rule) for rule in bash_allowlist] if access=='workspace-write' else []
+        tools='' if access=='none' else 'Read,Glob,Grep' if access=='read-only' else 'Read,Glob,Grep,Edit,Write'+(',Bash' if bash else '')
+        root='//'+os.path.realpath(self.project).replace('\\','/').lstrip('/')
+        permissions={'defaultMode':'dontAsk','additionalDirectories':[],'allow':[f'Read({root}/**)']+([f'Edit({root}/**)',f'Write({root}/**)'] if access=='workspace-write' else [])}
+        settings={'disableAllHooks':True,'permissions':permissions}
+        argv=['claude','-p','--setting-sources','','--settings',json.dumps(settings,separators=(',',':')),'--agents',json.dumps(agents,separators=(',',':')),'--agent',name,'--model',resolved['model'],'--effort',resolved['effort'],'--output-format','json','--tools',tools,'--permission-mode','dontAsk','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--no-session-persistence','--disable-slash-commands']
+        if bash:argv.extend(['--allowedTools',','.join(f'Bash({rule})' for rule in bash)])
+        result=run_bounded(argv,self.project,timeout,env=worker_environment(),input=prompt.encode('utf-8'))
         if result.returncode:raise NativeError(error_kind(result.stderr+' '+result.stdout))
         try:payload=json.loads(result.stdout)
         except ValueError as exc:raise NativeError('unavailable','Claude returned malformed native output.') from exc
