@@ -34,14 +34,17 @@ def _empty() -> dict:
     return {"schema_version": STATE_SCHEMA_VERSION, "version": 0, "data": {}, "operations": {}}
 
 
-def _apply_event(state: dict, event: dict, *, metrics_source_hash=None) -> None:
-    """Materialize original facts under an explicit historical policy context."""
+def _apply_event(state: dict, event: dict, *, metrics_source_hash=None, replay=False) -> None:
+    """Materialize original facts under an explicit historical policy context.
+
+    `replay=True` marks an already-committed stored event being re-read: rules added after it was
+    recorded (for example waiver authority) are not re-applied. New events are strict by default."""
     from .issue_run_contracts import issue_event_context
     with issue_event_context(event):
-        return _apply_event_body(state, event, metrics_source_hash=metrics_source_hash)
+        return _apply_event_body(state, event, metrics_source_hash=metrics_source_hash, replay=replay)
 
 
-def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None) -> None:
+def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, replay=False) -> None:
     """Materialize generic patches and compact run deltas from journal events."""
     from .action_policy import enforcement_version
     kind, payload = event["kind"], deepcopy(event["payload"])
@@ -631,7 +634,8 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None) -> 
             raise WorkflowError("INVALID_EVENT", "finding waiver lacks explicit scoped authorization")
         from .finding_closure import validate_waiver, validate_waiver_authority
         validate_waiver(run, finding)
-        validate_waiver_authority(run, finding, authorization)
+        if not replay:
+            validate_waiver_authority(run, finding, authorization)
         finding.update({"status": "waived", "waiver": authorization})
     elif kind == "delivery.recorded":
         run = data.setdefault("runs", {}).get(payload.get("run_id"))
@@ -808,7 +812,7 @@ def _read_journal_body(root: Path) -> tuple[dict, list[str]]:
         if operation_id in state["operations"]:
             raise WorkflowError("CORRUPT_STATE", f"duplicate operation ID {operation_id}")
         try:
-            _apply_event(state, event)
+            _apply_event(state, event, replay=True)
         except WorkflowError as exc:
             if exc.code == 'ISSUE_POLICY_SELECTION_REQUIRED': raise
             raise WorkflowError("CORRUPT_STATE", f"event {path.name} is invalid: {exc.message}") from exc

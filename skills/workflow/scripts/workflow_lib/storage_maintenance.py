@@ -460,7 +460,7 @@ def _verify_store(root, *, full=False):
                     if (sequence != expected or event.get('sequence') != expected or event.get('operation_id')!=op
                             or event.get('schema_version')!=1 or op in seen):
                         raise WorkflowError('CORRUPT_STORAGE','Event continuity, schema or operation identity failed verification.')
-                    seen.add(op);_apply_event(replay,event);replay['version']=sequence
+                    seen.add(op);_apply_event(replay,event,replay=True);replay['version']=sequence
                     raw = conn.execute('SELECT name,reference,raw_hash FROM raw_events WHERE sequence=?',(sequence,)).fetchone()
                     if raw:
                         data = read_object(root,json.loads(raw[1]),max_bytes=256*1024*1024)

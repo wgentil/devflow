@@ -134,19 +134,46 @@ class HardeningTests(unittest.TestCase):
         self.assertEqual(status.get('waived_findings'), [{'id': 'F-minor', 'reason_code': 'waiver'}], status)
         self.assertNotIn('F-minor', status['blocking_findings'])
 
-    def test_existing_journal_without_waivers_replays_unchanged(self):
+    def _journal_root(self, events):
+        """A control root whose stored journal holds `events`, read back by the real replay."""
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name) / 'control'
-        sqlite_store.initialize_store(root)
-        store.transact(root, 0, 'fixture-seed', {'kind': 'fixture', 'payload': {'runs': {'run': _run()}}})
-        first = store.read_state(root)
-        second = store.read_state(root)
-        self.assertEqual(first, second)
-        self.assertEqual(first['version'], 1)
-        findings = first['data']['runs']['run']['unresolved_findings']
-        self.assertEqual({f['status'] for f in findings}, {'open'})
-        self.assertNotIn('waived_findings', gate_status(first['data']['runs']['run'], live=False))
+        journal = root / 'events'
+        journal.mkdir(parents=True)
+        for sequence, (kind, payload) in enumerate(events, 1):
+            (journal / f'{sequence:08d}.json').write_text(json.dumps(
+                {'schema_version': store.STATE_SCHEMA_VERSION, 'sequence': sequence,
+                 'operation_id': f'op-{sequence}', 'kind': kind, 'payload': payload}), encoding='utf-8')
+        return root
+
+    def _legacy_waiver_events(self):
+        legacy = {'approved': True, 'run_id': 'run', 'finding_id': 'F-critical', 'scope': 'run',
+                  'actor_id': 'implementer-a', 'reason': 'Recorded before GATE-1.'}
+        return [('fixture', {'runs': {'run': _run()}}),
+                ('finding.waived', {'run_id': 'run', 'finding_id': 'F-critical', 'authorization': legacy})], legacy
+
+    def test_existing_journal_without_waivers_replays_unchanged(self):
+        events = [('fixture', {'runs': {'run': _run()}})]
+        state, _ = store._read_journal(self._journal_root(events))
+        self.assertEqual(state['version'], 1)
+        findings = state['data']['runs']['run']['unresolved_findings']
+        self.assertEqual(findings, _run()['unresolved_findings'])
+        self.assertNotIn('waived_findings', gate_status(state['data']['runs']['run'], live=False))
+
+    def test_legacy_waiver_without_provenance_replays(self):
+        events, legacy = self._legacy_waiver_events()
+        state, _ = store._read_journal(self._journal_root(events))
+        finding = next(f for f in state['data']['runs']['run']['unresolved_findings'] if f['id'] == 'F-critical')
+        self.assertEqual((finding['status'], finding['waiver']), ('waived', legacy))
+
+    def test_new_reducer_path_waiver_without_provenance_refused(self):
+        events, legacy = self._legacy_waiver_events()
+        state = {'data': {'runs': {'run': _run()}}}
+        with self.assertRaises(WorkflowError) as caught:
+            _apply_event(state, {'kind': 'finding.waived', 'payload': {
+                'run_id': 'run', 'finding_id': 'F-minor', 'authorization': _authorization('F-minor', provenance=None)}})
+        self.assertEqual(caught.exception.code, 'WAIVER_PROVENANCE_REQUIRED')
 
 
 if __name__ == '__main__':
