@@ -629,8 +629,9 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None) -> 
                 or authorization.get("run_id") != payload.get("run_id")
                 or authorization.get("finding_id") != payload.get("finding_id") or not authorization.get("scope")):
             raise WorkflowError("INVALID_EVENT", "finding waiver lacks explicit scoped authorization")
-        from .finding_closure import validate_waiver
+        from .finding_closure import validate_waiver, validate_waiver_authority
         validate_waiver(run, finding)
+        validate_waiver_authority(run, finding, authorization)
         finding.update({"status": "waived", "waiver": authorization})
     elif kind == "delivery.recorded":
         run = data.setdefault("runs", {}).get(payload.get("run_id"))

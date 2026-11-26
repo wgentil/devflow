@@ -230,6 +230,9 @@ def _gate_status(run: dict, live: bool = True, control_root=None) -> dict:
                for item in run.get('plan',{}).get('work_items',[]) if item['id'] in unverified
                and item.get('kind') == 'code' and run.get('items',{}).get(item['id'],{}).get('status') == 'complete']
     recovery = {'reverification_actions':actions} if actions else {}
+    waived = [{'id': finding.get('id'), 'reason_code': 'waiver'} for finding in run.get('unresolved_findings', [])
+              if finding.get('status') == 'waived']
+    if waived: recovery['waived_findings'] = waived
     from .review_policy import review_version
     finding_disposed=({'waived','resolved','rejected','deferred'} if review_version(run) is not None else
                       {'waived','resolved'} if enforcement_version(run) is not None else {'waived'})
@@ -468,8 +471,9 @@ def waive_finding(run: dict, finding_id: str, authorization: dict) -> dict:
         raise ValueError("finding waiver needs explicit run-scoped authorization and rationale")
     updated = deepcopy(run)
     target = next(value for value in updated["unresolved_findings"] if value["id"] == finding_id)
-    from .finding_closure import validate_waiver
+    from .finding_closure import validate_waiver, validate_waiver_authority
     validate_waiver(run, finding)
+    validate_waiver_authority(run, finding, authorization)
     target.update({"status": "waived", "waiver": deepcopy(authorization)})
     return updated
 

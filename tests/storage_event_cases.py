@@ -33,7 +33,8 @@ def basic_event_streams():
         ('finding.resolved', {'run_id': 'r', 'finding_id': 'resolve', 'resolution': {
             'actor_id': 'owner', 'why': 'fixed', 'evidence_refs': ['proof']}}),
         ('finding.waived', {'run_id': 'r', 'finding_id': 'waive', 'authorization': {
-            'approved': True, 'run_id': 'r', 'finding_id': 'waive', 'scope': 'explicit'}}),
+            'approved': True, 'run_id': 'r', 'finding_id': 'waive', 'scope': 'explicit',
+            'provenance': {'kind': 'user-message', 'ref': 'fixture:user-waiver'}}}),
         ('review.adjudicated', {'run_id': 'r', 'adjudication': {
             'id': 'd', 'role': 'branch', 'decision': 'return', 'actor_id': 'owner',
             'rationale': 'correct issue', 'cost_if_wrong': 'rework'}}),

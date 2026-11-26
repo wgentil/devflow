@@ -68,7 +68,8 @@ class GateTests(unittest.TestCase):
             waive_finding(parked, "F1", {"approved": True, "finding_id": "F1", "run_id": "other",
                 "scope": "R1", "actor_id": "owner", "reason": "waive"})
         waived = waive_finding(parked, "F1", {"approved": True, "finding_id": "F1", "run_id": "r1",
-            "scope": "R1", "actor_id": "owner", "reason": "waive with acceptance"})
+            "scope": "R1", "actor_id": "owner", "reason": "waive with acceptance",
+            "provenance": {"kind": "user-message", "ref": "fixture:user-waiver"}})
         self.assertEqual(waived["unresolved_findings"][0]["status"], "waived")
         self.assertEqual(__import__("workflow_lib.gates", fromlist=["gate_status"]).gate_status(waived)["blocking_findings"], [])
         resolved = resolve_finding(parked, "F1", "owner", "fixed in commit", ["commit:abc"])

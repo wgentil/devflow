@@ -17,6 +17,27 @@ def validate_waiver(subject: dict, finding: dict) -> None:
     require_action(subject_decision(subject, 'finding', {'item_id': finding['item_id']} if finding.get('item_id') else {}))
 
 
+def validate_waiver_authority(subject: dict, finding: dict, authorization: dict) -> None:
+    """Independence, user provenance and (review policy v1) severity checks shared by the
+    waive-finding command and the finding.waived reducer."""
+    from .review_policy import review_version
+    actors = subject.get('actors')
+    excluded = (set(subject.get('implementer_actors', [])) | set(subject.get('reviewer_actors', []))
+                | set(actors.values() if isinstance(actors, dict) else []))
+    if authorization.get('actor_id') in excluded:
+        raise WorkflowError('WAIVER_INDEPENDENCE_REQUIRED',
+                            'A waiver must come from an actor independent of the run: not an implementer, run actor or reviewer.')
+    provenance = authorization.get('provenance')
+    if (not isinstance(provenance, dict) or provenance.get('kind') != 'user-message'
+            or not isinstance(provenance.get('ref'), str) or not provenance['ref'].strip()):
+        raise WorkflowError('WAIVER_PROVENANCE_REQUIRED',
+                            "A waiver needs provenance {kind: 'user-message', ref} naming the user's message.")
+    if review_version(subject) == 1 and finding.get('severity') in {'critical', 'important'}:
+        raise WorkflowError('WAIVER_SEVERITY_FORBIDDEN',
+                            'Under review policy v1 a critical or important finding cannot be waived; '
+                            'record a rejected finding-disposition with authority instead.')
+
+
 def finding_hash(finding: dict) -> str:
     from .document_units import digest
     return digest({k:v for k,v in finding.items() if k not in {'status','resolution'}})
