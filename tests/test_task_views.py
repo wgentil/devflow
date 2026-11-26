@@ -119,7 +119,8 @@ class TaskViewTests(unittest.TestCase):
         self.assertIn('Preserve fenced details.', text)
         self.assertNotIn('Other rule.', text)
         unit = next(unit for unit in view['task_view']['units'] if unit['source_id'] == 'governing:app:rules.md')
-        self.assertEqual(unit['content'], _rules(self.root.resolve(), manifest, 'project')['G1']['content'])
+        from workflow_lib.untrusted import wrap
+        self.assertEqual(unit['content'], wrap(_rules(self.root.resolve(), manifest, 'project')['G1']['content'], 'governing-rule'))
 
     def test_shared_diagram_survives_selected_requirement_projection(self):
         self.selection['spec']['diagrams']=[{'title':'Shared contract','mermaid':'flowchart LR\n    Shared --> Contract'}]

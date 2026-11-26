@@ -38,6 +38,15 @@ def failure_delta(run: dict) -> dict:
     return {**delta, 'digest': _digest(delta)}
 
 
+def external_undecided(run: dict, finding_ids=None) -> list[str]:
+    """Findings sourced from external hosted text need a human decision before automatic repair."""
+    decided = {row.get('finding_id') for row in run.get('pr_human_decisions', [])}
+    return sorted(row['id'] for row in run.get('unresolved_findings', []) if row.get('id') not in decided
+                  if isinstance(row.get('id'), str) and 'external' in (row.get('source_tags') or [])
+                  and not row.get('human_decision') and row.get('status', 'open') not in {'resolved', 'waived', 'rejected', 'deferred'}
+                  and (finding_ids is None or row['id'] in finding_ids))
+
+
 def repair_decision(run: dict, now_ms: int) -> dict:
     """Describe one next repair action without claiming or launching work."""
     if run.get('review_orchestration'):
@@ -73,6 +82,8 @@ def repair_decision(run: dict, now_ms: int) -> dict:
         return {**base, 'status': 'blocked', 'reason_code': 'REPAIR_DISABLED'}
     if run.get('repair_human_decision_required'):
         return {**base, 'status': 'blocked', 'reason_code': 'HUMAN_DECISION'}
+    if external_undecided(run, delta['finding_ids']):
+        return {**base, 'status': 'blocked', 'reason_code': 'EXTERNAL_FINDING_HUMAN_DECISION'}
     if any(row.get('status') == 'claimed' for row in cycles):
         return {**base, 'status': 'blocked', 'reason_code': 'REPAIR_LEASE_ACTIVE'}
     if len(cycles) >= max_attempts:

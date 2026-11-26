@@ -96,7 +96,7 @@ def parent_controls(full, authority):
 def mandatory_task(payload):
     """Reconstruct identities with the existing extractor, not a task composer."""
     from .specs import content_hash
-    from .task_views import _spec_content
+    from .task_views import _enveloped, _spec_content
 
     selection, sources, policy = (
         payload["selection"],
@@ -135,6 +135,7 @@ def mandatory_task(payload):
         "reasons": ["task-requirements"],
         "requirement_ids": requirement_ids,
     }
+    unit = _enveloped(unit, "approved-spec", payload["scope"]["representation"])
     governing = selection.get("governing", {})
     documents = selection.get("documents", [])
     mandatory = [dict(row) for row in documents if row.get("required", True)]
@@ -147,6 +148,16 @@ def mandatory_task(payload):
         for rid, row in sorted(governing.items())
     )
     extracted = select_document_units(sources, mandatory, policy)
+    governed = {row["source_id"] for row in governing.values()}
+    extracted = {
+        **extracted,
+        "units": [
+            _enveloped(row, "governing-rule", payload["scope"]["representation"])
+            if row.get("source_id") in governed
+            else row
+            for row in extracted["units"]
+        ],
+    }
     required_documents = {
         row["source_id"]
         for row in mandatory

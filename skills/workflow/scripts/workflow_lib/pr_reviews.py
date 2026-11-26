@@ -50,6 +50,20 @@ def _snapshot_body(snapshot: dict) -> dict:
     return {key: snapshot[key] for key in required}
 
 
+def _enveloped_snapshot(snapshot: dict) -> dict:
+    """Display copy of the hosted snapshot with every free-text field enveloped; hashes use the raw snapshot."""
+    from .untrusted import wrap
+    result = dict(snapshot)
+    for key, source in (('title', 'github-pr-title'), ('body', 'github-pr-body')):
+        if isinstance(result[key], str):
+            result[key] = wrap(result[key], source)
+    for key, source in (('comments', 'github-pr-comment'), ('reviews', 'github-pr-review')):
+        result[key] = [{**row, 'body': wrap(row['body'], source)}
+                       if isinstance(row, dict) and isinstance(row.get('body'), str) else row
+                       for row in snapshot[key]]
+    return result
+
+
 def prepare_pr_review(run: dict, pr_snapshot: dict, repo: Path,
                       approved_spec: dict | None = None,
                       governing_inputs: dict | None = None) -> dict:
@@ -90,7 +104,8 @@ def prepare_pr_review(run: dict, pr_snapshot: dict, repo: Path,
             'location': str(repo), 'changed_files': changed, 'batches': batches,
             'full_diff': full_diff.decode('utf-8', errors='replace'),
             'full_diff_sha256': hashlib.sha256(full_diff).hexdigest(),
-            'snapshot': snapshot, 'snapshot_hash': _hash(snapshot),
+            'snapshot': _enveloped_snapshot(snapshot), 'snapshot_hash': _hash(snapshot),
+            'untrusted_envelope': 1,
             'spec_hash': plan.get('spec_hash'), 'plan_hash': _hash(plan),
             'approved_spec': approved_spec or {},
             'governing_inputs': governing_inputs or {},
@@ -255,6 +270,9 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
                 or not finding['acceptance_condition'].strip()):
             raise ValueError('PR finding needs unique ID, severity, location, reason, and acceptance condition')
         ids.add(finding['id'])
+        if finding.get('source_tags') is not None and (not isinstance(finding['source_tags'], list)
+                or any(not isinstance(tag, str) for tag in finding['source_tags'])):
+            raise ValueError('PR finding source_tags must be a list of strings')
         if report['verdict'] == 'human-decision-required' and not all(
                 finding.get(key) for key in ('question', 'options', 'impact', 'recommendation', 'owner')):
             raise ValueError('human decision needs question, options, impact, recommendation, and owner')
@@ -267,6 +285,8 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
                        for option in finding['options'])
                 or len({option['choice'] for option in finding['options']}) != len(finding['options'])):
             raise ValueError('human decision needs distinct choices and consequences')
+    if package.get('untrusted_envelope'):
+        findings = [{**row, 'source_tags': sorted({*(row.get('source_tags') or []), 'external'})} for row in findings]
     if report['verdict'] in {'changes-requested', 'human-decision-required'} and not findings:
         raise ValueError('nonpassing PR verdict needs findings')
     blockers = report.get('blockers', [])
@@ -291,6 +311,13 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
                       if decisions.get((package_hash, finding.get('id'))) != 'accept']
         if unresolved:
             raise ValueError('human-required PR findings need accepting decisions before pass')
+        accepted = {finding_id for (decided_package, finding_id), effect in decisions.items()
+                    if decided_package == package_hash and effect == 'accept'}
+        external = [row['id'] for row in findings
+                    if 'external' in (row.get('source_tags') or []) and row['id'] not in accepted]
+        if external:
+            raise ValueError('findings sourced from external hosted text need an accepting human decision '
+                             'before pass: ' + ', '.join(external))
         checks = package.get('snapshot', {}).get('checks', [])
         if not checks or any(row.get('status') != 'completed'
                              or row.get('conclusion') not in ({'success'} if row.get('kind') == 'status'

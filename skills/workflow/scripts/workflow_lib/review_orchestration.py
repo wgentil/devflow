@@ -156,6 +156,8 @@ def orchestration_next(subject:dict,now_ms:int)->dict:
     blocker=state.get('blocker',{})
     if blocker.get('input_hash')==input_binding(subject):return out('blocked',blocker['reason_code'],required=blocker.get('required_evidence',[]),evidence_refs=blocker.get('evidence_refs',[]))
     if subject.get('repair_human_decision_required'):return out('ask-user','MATERIAL_AMENDMENT_REQUIRED',required=['approved governing amendment and replanning'])
+    from .repair import external_undecided
+    if external_undecided(subject,scope['finding_ids']):return out('ask-user','EXTERNAL_FINDING_HUMAN_DECISION',required=['human decision on findings sourced from external hosted text'])
     if scope.get('mapping_required'):return out('blocked','AFFECTED_ITEM_MAPPING_REQUIRED',required=['Declare actual affected item_ids for configured gates: '+', '.join(scope['mapping_required'])])
     if scope.get('gate_ids') and scope.get('item_id'):
         item=next(i for i in subject['plan']['work_items'] if i['id']==scope['item_id'])

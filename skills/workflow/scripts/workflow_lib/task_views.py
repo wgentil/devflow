@@ -81,6 +81,16 @@ def _spec_content(subset,representation):
     return content,requirement_bytes
 
 
+def _enveloped(unit: dict, source: str, representation: str) -> dict:
+    """Mark a spec or governing unit as untrusted data; hashes follow the emitted content."""
+    from .untrusted import INSTRUCTION, wrap
+    if representation == 'json':
+        # Wrapping would break the canonical JSON body; carry the envelope as structured fields.
+        return {**unit, 'trust': 'untrusted', 'trust_source': source, 'trust_instruction': INSTRUCTION}
+    content = wrap(unit['content'], source)
+    return {**unit, 'content': content, 'content_hash': hashlib.sha256(content.encode('utf-8')).hexdigest()}
+
+
 def context_component_bytes(envelope:dict,task:dict,*,optional_slices=())->dict:
     """Partition actual wire bytes; punctuation and binding metadata remain explicit."""
     total=len(canonical({**envelope,'task_view':task}))
@@ -141,6 +151,7 @@ def build_task_view(run: dict, envelope: dict, selection: dict, sources: dict, p
                  'required':True,'requirement_content_bytes':requirement_bytes,
                  'content_hash': hashlib.sha256(spec_content.encode('utf-8')).hexdigest(),
                  'source_hash': selection.get('spec_hash',content_hash(spec)), 'reasons': ['task-requirements'], 'requirement_ids': required_requirements}
+    spec_unit = _enveloped(spec_unit, 'approved-spec', representation)
     governing = selection.get('governing', {})
     documents = selection.get('documents', [])
     mandatory = [dict(document) for document in documents if document.get('required', True)]
@@ -155,6 +166,9 @@ def build_task_view(run: dict, envelope: dict, selection: dict, sources: dict, p
         return {**select_document_units(sources, selections, policy), 'cache_outcome': 'disabled', 'source_provenance': {}}
 
     selected = resolve(mandatory)
+    governed_sources = {rule['source_id'] for rule in governing.values()}
+    selected = {**selected, 'units': [_enveloped(u, 'governing-rule', representation) if u.get('source_id') in governed_sources else u
+                                      for u in selected['units']]}
     if root is not None:
         from .context_artifacts import invalidate_context_artifacts
         invalidate_context_artifacts(root, selected['source_hashes'], digest(policy))
