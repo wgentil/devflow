@@ -50,6 +50,16 @@ class WorkerIsolationTests(unittest.TestCase):
         self.assertIn('-p', argv)
         self.assertEqual(runner.call_args.kwargs['input'], b'SECRET-PROMPT')
 
+    def test_multi_model_usage_observes_the_requested_model(self):
+        # Ruling R27: a helper model beside the requested one does not hide the requested model.
+        usage = json.dumps({'session_id': 's', 'result': 'done',
+                            'modelUsage': {'claude-haiku-helper': {}, 'claude-fixture': {}}})
+        self.assertEqual(launch(stdout=usage)[1]['observed']['model'], 'claude-fixture')
+
+    def test_multi_model_usage_without_the_requested_model_fails_closed(self):
+        usage = json.dumps({'session_id': 's', 'result': 'done', 'modelUsage': {'claude-a': {}, 'claude-b': {}}})
+        self.assertIsNone(launch(stdout=usage)[1]['observed']['model'])
+
     def test_worker_env_minimal(self):
         env = launch()[0].call_args.kwargs['env']
         self.assertEqual(set(env), {'PATH', 'HOME', 'LANG', 'CLAUDE_CODE_EFFORT_LEVEL',
