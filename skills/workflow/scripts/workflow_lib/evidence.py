@@ -80,6 +80,21 @@ def repository_fingerprint(location: Path) -> dict:
     return {"head": head, "worktree_digest": digest.hexdigest()}
 
 
+def memoized_fingerprint(memo: dict | None, location: Path) -> dict:
+    """repository_fingerprint with an optional per-invocation memo (location -> result or raised error)."""
+    if memo is None:
+        return repository_fingerprint(location)
+    key = str(location)
+    if key not in memo:
+        try:
+            memo[key] = repository_fingerprint(location)
+        except WorkflowError as exc:
+            memo[key] = exc
+    if isinstance(memo[key], WorkflowError):
+        raise memo[key]
+    return memo[key]
+
+
 def _report(stdout: str, stderr: str = "", report_format: str = "json", red_proof_id: str | None = None,
                      red_run_id: str | None = None, operation_id: str | None = None, expected_source_identity: str | None = None) -> dict:
     if report_format == "unittest":

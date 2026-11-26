@@ -146,7 +146,7 @@ def select_document_units(sources: dict, selections: list[dict], policy: dict) -
                 if str(path) not in files:
                     raw, omitted = read_capped(path)
                     if omitted:
-                        raise WorkflowError('CONTEXT_SOURCE_OVER_LIMIT', f'required source {sid} exceeds the read limit',
+                        raise WorkflowError('CONTEXT_SOURCE_OVER_LIMIT', f'source {sid} exceeds the read limit',
                                             {'omission': omitted})
                     files[str(path)] = (raw, raw.decode('utf-8'))
                 raw, text = files[str(path)]

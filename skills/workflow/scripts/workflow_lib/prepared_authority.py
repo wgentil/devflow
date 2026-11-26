@@ -227,7 +227,7 @@ def preview_task(prepared, task, telemetry):
     return candidate
 
 
-def measured(prepared, envelope, task, omitted, telemetry):
+def measured(prepared, envelope, task, omitted, telemetry, details=None):
     from .task_views import _measure_view
 
     return _measure_view(
@@ -236,6 +236,7 @@ def measured(prepared, envelope, task, omitted, telemetry):
         prepared.scope["context_max_bytes"],
         omitted,
         optional_slices=prepared.payload["selection"].get("optional_slices", []),
+        details=details,
     )
 
 
@@ -352,6 +353,7 @@ def validate_prepared_result(prepared, full):
         for field in ("values", "provenance"):
             context_envelope.get("context", {}).get(field, {}).pop(name, None)
     running_omitted = previous + removed_slices
+    running_details = [dict(row) for row in authority.get("budget", {}).get("optional_omission_details", [])]
     for document in optional:
         name = document["source_id"]
         if name in previous:
@@ -360,13 +362,15 @@ def validate_prepared_result(prepared, full):
             extracted = select_document_units(
                 payload["sources"], [document], payload["policy"]
             )
-        except WorkflowError:
+        except WorkflowError as exc:
             require(name in removed_documents, "budget.optional_omitted." + name)
             running_omitted.append(name)
+            if exc.details.get("omission"):
+                running_details.append({"source_id": name, **exc.details["omission"]})
             continue
         candidate_task = add_document(task, extracted)
         candidate = measured(
-            prepared, context_envelope, candidate_task, running_omitted, telemetry
+            prepared, context_envelope, candidate_task, running_omitted, telemetry, running_details
         )
         if name in removed_documents:
             require(
@@ -377,6 +381,11 @@ def validate_prepared_result(prepared, full):
             require(decision_bytes(candidate) <= maximum, "task_view.units." + name)
             task = candidate_task
     exact(running_omitted, omitted, "budget.optional_omitted")
+    exact(
+        full.get("budget", {}).get("optional_omission_details", []),
+        running_details,
+        "budget.optional_omission_details",
+    )
     exact(actual, {**task, **telemetry}, "task_view")
     from .task_views import _measure_view
 

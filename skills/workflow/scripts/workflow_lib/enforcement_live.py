@@ -6,21 +6,21 @@ from .document_units import digest
 from .store import WorkflowError
 
 
-def source_observation(subject: dict) -> dict:
+def source_observation(subject: dict, fingerprints: dict | None = None) -> dict:
     if subject.get('standalone_scope'):
         from .standalone_reviews import snapshot_observation
         return snapshot_observation(subject)
-    from .evidence import repository_fingerprint
+    from .evidence import memoized_fingerprint
     repositories = subject.get('repositories', {})
     if not repositories:
         raise WorkflowError('SOURCE_OBSERVATION_REQUIRED', 'Registered repositories required for current source identity.')
-    snapshots = {key: repository_fingerprint(Path(row['location'])) for key,row in repositories.items()}
+    snapshots = {key: memoized_fingerprint(fingerprints, Path(row['location'])) for key,row in repositories.items()}
     return {'snapshots': snapshots, 'source_identity': digest(snapshots)}
 
 
-def assert_source_current(subject: dict) -> None:
+def assert_source_current(subject: dict, fingerprints: dict | None = None) -> None:
     if enforcement_version(subject) is None: return
-    observed = source_observation(subject)
+    observed = source_observation(subject, fingerprints)
     if observed['source_identity'] != subject.get('source_identity'):
         raise WorkflowError('SOURCE_BINDING_STALE', 'Observe current source and renew affected evidence before acceptance.')
 

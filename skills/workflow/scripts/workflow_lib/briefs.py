@@ -14,10 +14,14 @@ def _serialized_bytes(value: dict) -> int:
                           separators=(",", ":")).encode("utf-8"))
 
 
-def _size_and_estimate(brief: dict, max_bytes: int, optional_omitted: list[str]) -> dict:
+def _size_and_estimate(brief: dict, max_bytes: int, optional_omitted: list[str], details: list | None = None) -> dict:
+    # Omission records for over-limit optional documents ride in the budget; the key exists only when non-empty.
+    details = details if details is not None else brief.get("budget", {}).get("optional_omission_details")
     brief["budget"] = {"max_bytes": max_bytes, "serialized_bytes": 0,
                        "estimated_tokens": 0, "token_estimate_method": "UTF-8 bytes divided by four; estimate only",
                        "optional_omitted": list(optional_omitted)}
+    if details:
+        brief["budget"]["optional_omission_details"] = [dict(row) for row in details]
     for _ in range(10):
         size = _serialized_bytes(brief)
         estimate = (size + 3) // 4

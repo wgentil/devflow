@@ -29,7 +29,8 @@ without recoverable baseline bytes fails closed if its Git baseline differs.
 
 Governing documents, document units and repository specification files larger
 than 1 MiB are not loaded; the read fails with an omission record
-(`READ_LIMIT_EXCEEDED`, path, byte count). Repository fingerprints stream
+(`READ_LIMIT_EXCEEDED`, path, byte count). An optional task-view document over the limit is listed in the budget's
+`optional_omission_details` with the same path, reason and byte count. Repository fingerprints stream
 untracked files, so their digests are unchanged and have no size limit.
 
 ### Guided document setup

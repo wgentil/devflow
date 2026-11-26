@@ -37,7 +37,7 @@ def _git_text(repo: Path, *argv: str) -> str:
     return result.stdout
 
 
-def _required_proof(run: dict, item: dict, live: bool = True) -> dict | None:
+def _required_proof(run: dict, item: dict, live: bool = True, fingerprints: dict | None = None) -> dict | None:
     item_state = run.get("items", {}).get(item["id"], {})
     attempts = item_state.get("attempts", [])
     token = attempts[-1].get("token") if attempts else None
@@ -45,7 +45,8 @@ def _required_proof(run: dict, item: dict, live: bool = True) -> dict | None:
         return None
     expected = {"code": {"GREEN"}, "iac": {"iac-apply"},
                 "agent-config": {"agent-evaluation-post"}}.get(item.get("kind"), set())
-    fingerprints: dict = {}  # one fingerprint per repository location for this gate evaluation
+    if fingerprints is None:
+        fingerprints = {}
     for proof_id, proof in run.get("verifier_proofs", {}).items():
         evidence = run.get("verification_proofs", {}).get(proof.get("evidence_id", proof_id), {})
         kind = evidence.get("kind")
@@ -67,11 +68,9 @@ def _required_proof(run: dict, item: dict, live: bool = True) -> dict | None:
             if not live:
                 return proof
             try:
-                from .evidence import repository_fingerprint
+                from .evidence import memoized_fingerprint
                 repo = run.get("repositories", {}).get(evidence.get("repo_id"), {})
-                if repo.get("location") and repo["location"] not in fingerprints:
-                    fingerprints[repo["location"]] = repository_fingerprint(Path(repo["location"]))
-                current = fingerprints.get(repo.get("location"), {})
+                current = memoized_fingerprint(fingerprints, Path(repo["location"])) if repo.get("location") else {}
             except _validator_errors() as exc:
                 _validator_failure('required-proof repository fingerprint', exc)
                 current = {}
@@ -82,9 +81,10 @@ def _required_proof(run: dict, item: dict, live: bool = True) -> dict | None:
     return None
 
 
-def hardening_ready(run: dict, live: bool = True) -> bool:
-    from .evidence import repository_fingerprint
-    fingerprints: dict = {}  # one fingerprint per repository location for this gate evaluation
+def hardening_ready(run: dict, live: bool = True, fingerprints: dict | None = None) -> bool:
+    from .evidence import memoized_fingerprint
+    if fingerprints is None:
+        fingerprints = {}
     for identifier in run.get('required_hardening_gates', []):
         proof = run.get('hardening_proofs', {}).get(identifier, {})
         if proof.get('passed') is not True or proof.get('config_hash') != run.get('hardening_config_hash'):
@@ -93,9 +93,7 @@ def hardening_ready(run: dict, live: bool = True) -> bool:
             continue
         repo = run.get('repositories', {}).get(proof.get('repo_id'), {})
         try:
-            if repo['location'] not in fingerprints:
-                fingerprints[repo['location']] = repository_fingerprint(Path(repo['location']))
-            if fingerprints[repo['location']] != proof.get('repository_fingerprint'):
+            if memoized_fingerprint(fingerprints, Path(repo['location'])) != proof.get('repository_fingerprint'):
                 return False
         except _validator_errors() as exc:
             _validator_failure('hardening repository fingerprint', exc)
@@ -184,15 +182,16 @@ def _coverage_current(run,role,item_id,live,control_root=None):
     return True
 
 
-def gate_status(run: dict, live: bool = True, *, control_root=None) -> dict:
-    result = _gate_status(run, live, control_root)
+def gate_status(run: dict, live: bool = True, *, control_root=None, fingerprints: dict | None = None) -> dict:
+    # One repository fingerprint per location for the whole invocation; callers elsewhere stay fresh.
+    result = _gate_status(run, live, control_root, {} if fingerprints is None else fingerprints)
     from .review_authorizations import authorized_review_provenance
     provenance = authorized_review_provenance(run)
     if provenance: result['reviewer_models'] = provenance
     return result
 
 
-def _gate_status(run: dict, live: bool = True, control_root=None) -> dict:
+def _gate_status(run: dict, live: bool = True, control_root=None, fingerprints: dict | None = None) -> dict:
     if run.get("status") in {"delivered", "discarded"}:
         return {"stage": run["status"], "can_advance": False, "blocking_findings": [],
                 "unverified_items": [], "terminal": True}
@@ -213,7 +212,7 @@ def _gate_status(run: dict, live: bool = True, control_root=None) -> dict:
     items = run.get("plan", {}).get("work_items", [])
     unverified = [item["id"] for item in items
                   if run.get("items", {}).get(item["id"], {}).get("status") != "complete"
-                  or not _required_proof(run, item, live)]
+                  or not _required_proof(run, item, live, fingerprints)]
     if unverified:
         stage = "implementation"
     else:
@@ -232,7 +231,7 @@ def _gate_status(run: dict, live: bool = True, control_root=None) -> dict:
                     has_phase_evidence(run,row) for row in run.get('reviews',{}).get('acceptance',[]))) or any(
                     review.get("package_hash") == accepted[-1].get("package_hash") and _review_current(run, review, live,control_root)
                     for review in run.get("reviews", {}).get("acceptance", []))):
-                stage = "delivery" if hardening_ready(run, live) else "hardening"
+                stage = "delivery" if hardening_ready(run, live, fingerprints) else "hardening"
     actions = [{'item_id':item['id'],'command':'run reverify',
                 'reason':'Completed code proof no longer matches the repository; issue a fresh attempt and GREEN proof.'}
                for item in run.get('plan',{}).get('work_items',[]) if item['id'] in unverified
@@ -380,9 +379,10 @@ def accept_requirements(run: dict, report: dict, repository_snapshots: dict, *, 
         from .action_policy import require_action, subject_decision
         from .enforcement_live import assert_source_current, assert_protection_current
         require_action(subject_decision(run, 'completion', {}))
-        assert_source_current(run)
+        fingerprints: dict = {}
+        assert_source_current(run, fingerprints)
         protection_receipts = assert_protection_current(run)
-        gates = gate_status(run, control_root=control_root)
+        gates = gate_status(run, control_root=control_root, fingerprints=fingerprints)
         if (gates.get('underlying_stage', gates.get('stage')) not in {'acceptance', 'hardening', 'delivery'}
                 or gates.get('blocking_findings') or gates.get('unverified_items')):
             raise ValueError('Acceptance requires current proofs, independent reviews and resolved mandatory findings.')

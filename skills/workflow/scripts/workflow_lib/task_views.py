@@ -115,8 +115,8 @@ def context_component_bytes(envelope:dict,task:dict,*,optional_slices=())->dict:
     return parts
 
 
-def _measure_view(envelope,task,max_bytes,omitted,*,optional_slices=()):
-    value=_size_and_estimate({**deepcopy(envelope),'task_view':deepcopy(task)},max_bytes,omitted)
+def _measure_view(envelope,task,max_bytes,omitted,*,optional_slices=(),details=None):
+    value=_size_and_estimate({**deepcopy(envelope),'task_view':deepcopy(task)},max_bytes,omitted,details)
     for _ in range(20):
         parts=context_component_bytes({k:v for k,v in value.items() if k!='task_view'},value['task_view'],optional_slices=optional_slices)
         value['budget']['component_bytes']=parts
@@ -185,6 +185,7 @@ def build_task_view(run: dict, envelope: dict, selection: dict, sources: dict, p
     envelope=deepcopy(envelope)
     optional_slices=selection.get('optional_slices',[])
     omitted = list(envelope.get('budget', {}).get('optional_omitted', []))
+    details = [dict(row) for row in envelope.get('budget', {}).get('optional_omission_details', [])]
     def preview_task(candidate):
         preview=deepcopy(candidate)
         if root is not None:
@@ -211,12 +212,14 @@ def build_task_view(run: dict, envelope: dict, selection: dict, sources: dict, p
             candidate['units'].extend({**u,'required':False} for u in extra['units'] if u['id'] not in present)
             candidate['dependencies'].update(extra['dependencies'])
             candidate['source_hashes'].update(extra['source_hashes'])
-            projected = _measure_view(envelope,preview_task(candidate),max_bytes,omitted,optional_slices=optional_slices)
+            projected = _measure_view(envelope,preview_task(candidate),max_bytes,omitted,optional_slices=optional_slices,details=details)
             if decision_bytes(projected) > max_bytes:
                 raise WorkflowError('CONTEXT_OPTIONAL_OVERFLOW', 'optional document exceeds load budget')
             task = candidate
-        except WorkflowError:
+        except WorkflowError as exc:
             omitted.append(document['source_id'])
+            if exc.details.get('omission'):
+                details.append({'source_id': document['source_id'], **exc.details['omission']})
     refs = store_context_artifact(root, task, {'builder': 1, 'policy': digest(policy), 'run_id': run['id'],
         'stage': selection.get('stage'), 'items': sorted(selected_ids)}) if root is not None else {}
     task.update(refs)
@@ -225,7 +228,7 @@ def build_task_view(run: dict, envelope: dict, selection: dict, sources: dict, p
             raise WorkflowError('CONTROL_ROOT_REQUIRED', 'reference output needs a selected control root')
         task = {key: task[key] for key in ('schema_version', 'artifact_id', 'artifact_ref', 'required_ids', 'coverage', 'representation')}
         task['inspection'] = 'context-artifact inspect --root CONTROL --id ' + refs['artifact_id']
-    result = _measure_view(envelope,task,max_bytes,omitted,optional_slices=optional_slices)
+    result = _measure_view(envelope,task,max_bytes,omitted,optional_slices=optional_slices,details=details)
     if decision_bytes(result) > max_bytes:
         raise WorkflowError('CONTEXT_BUDGET_EXCEEDED', 'mandatory task context exceeds max_bytes', {
             'required_bytes': result['budget']['serialized_bytes'], 'max_bytes': max_bytes,
