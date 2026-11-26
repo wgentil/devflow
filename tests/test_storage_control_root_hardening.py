@@ -19,6 +19,17 @@ class ControlRootHardeningTests(unittest.TestCase):
     def setUp(self):
         self.base=Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.project=self.base/'project';self.project.mkdir();git(self.project,'init','-q')
+    def test_tracked_check_pathspec_uses_forward_slashes(self):
+        # git pathspecs use '/'; a Windows relative path would otherwise reach ls-files with backslashes.
+        from pathlib import PureWindowsPath
+        self.assertTrue(hasattr(storage_format,'_tracked_pathspec'),'the ls-files pathspec has one definition')
+        self.assertEqual(storage_format._tracked_pathspec(PureWindowsPath('C:/p'),PureWindowsPath('C:/p/.devflow/control')),'.devflow/control')
+        calls=[];real=subprocess.run
+        def spy(argv,*args,**kwargs):
+            calls.append(list(argv));return real(argv,*args,**kwargs)
+        storage_format._TRACKED_CLEAR.clear()
+        with patch('workflow_lib.storage_format.subprocess.run',side_effect=spy):initialize_project(self.project,None,'op-1',None)
+        self.assertIn(['git','ls-files','--','.devflow/control'],calls)
     def test_tracked_control_root_refused(self):
         control=self.project/'.devflow/control';control.mkdir(parents=True);(control/'x').write_text('x',encoding='utf-8')
         git(self.project,'add','-f','.devflow/control/x');git(self.project,'commit','-qm','track')

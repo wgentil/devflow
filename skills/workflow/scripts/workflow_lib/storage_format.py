@@ -25,6 +25,11 @@ def _is_link(info) -> bool:
     return stat.S_ISLNK(info.st_mode) or bool(attributes & 0x400 and getattr(info, 'st_reparse_tag', 0) & 0x20000000)
 
 
+def _tracked_pathspec(project, control_root) -> str:
+    """The control root as a git pathspec: relative to the project, always with '/' separators."""
+    return control_root.relative_to(project).as_posix()
+
+
 def _enclosing_project(root: Path) -> Path | None:
     for parent in root.parents:
         if (parent / '.git').exists():
@@ -56,7 +61,7 @@ def _assert_control_root_safe(project_root: Path | None, control_root: Path) -> 
     if key in _TRACKED_CLEAR:
         return
     try:
-        listed = subprocess.run(['git', 'ls-files', '--', str(control_root.relative_to(project))], cwd=project,
+        listed = subprocess.run(['git', 'ls-files', '--', _tracked_pathspec(project, control_root)], cwd=project,
                                 capture_output=True, text=True, encoding='utf-8', timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
         raise WorkflowError('CONTROL_ROOT_UNVERIFIED', 'Could not verify the control root is untracked: ' + str(exc)) from exc
