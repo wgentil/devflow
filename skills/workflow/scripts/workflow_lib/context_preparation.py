@@ -5,7 +5,7 @@ import hashlib
 from pathlib import Path
 import re
 import time
-from .document_units import canonical,digest,document_path
+from .document_units import canonical,digest,document_path,prefetch_sources
 from .store import WorkflowError
 from .storage_access import read_current
 from .stored_records import working_identity
@@ -48,6 +48,7 @@ def _validated_governing_files(data):
     import base64
     from .governing_docs import canonical_document_bytes
     files={}
+    prefetch_sources({'root':data['repositories'][r['repo_id']]['location'],'path':r['path']} for r in data.get('governing_input_receipt',{}).get('files',{}).values() if r.get('repo_id') in data['repositories'])
     for record in data.get('governing_input_receipt',{}).get('files',{}).values():
         source={'root':data['repositories'][record['repo_id']]['location'],'path':record['path']}
         path=document_path(source);expected=base64.b64decode(record['content_base64'],validate=True)
@@ -174,6 +175,7 @@ def _prepare_context(root:Path,run:dict,envelope:dict,item_ids:list[str],*,stage
     files={**validated_files,**grounding_files}
     for record in data.get('governing_input_receipt',{}).get('files',{}).values():
         rid=record['repo_id'];locations[rid]=str(Path(data['repositories'][rid]['location']).resolve())
+    prefetch_sources(sources.values())
     for source in sources.values():
         path=document_path(source)
         if str(path) not in files:files[str(path)]=_file_hash(path)

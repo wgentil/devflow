@@ -9,7 +9,7 @@ import subprocess
 from urllib.parse import unquote, urlsplit
 
 from .bounded_io import read_capped
-from .git_ignore import ignored_paths
+from .git_ignore import ignored_paths, prefetch
 from .git_paths import resolve_repo_path
 from .store import WorkflowError
 
@@ -40,6 +40,24 @@ def document_path(source: dict) -> Path:
         return target
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError, WorkflowError) as exc:
         raise WorkflowError('CONTEXT_SOURCE_INVALID', 'source must be visible within its registered repository') from exc
+
+
+def prefetch_sources(sources) -> None:
+    """Resolve ignore status for every source's path with one Git call per root; errors surface per path later."""
+    by_root = {}
+    for source in sources:
+        try:
+            root = Path(source['root']).resolve()
+            relative = source['path']
+            if isinstance(relative, str) and any((p / '.git').exists() for p in (root, *root.parents)):
+                by_root.setdefault(root, []).append(relative)
+        except (KeyError, TypeError, ValueError, OSError):
+            continue
+    for root, relatives in by_root.items():
+        try:
+            prefetch(root, relatives)
+        except WorkflowError:
+            pass
 
 
 def markdown_section(text: str, heading: list[str]) -> str:
@@ -121,6 +139,7 @@ def _contains_reference_scope(value):
 def select_document_units(sources: dict, selections: list[dict], policy: dict) -> dict:
     units, hashes, edges, loaded, files = {}, {}, {}, {}, {}
     path_ids = {}
+    prefetch_sources(sources.values())
     for sid, source in sources.items():
         # Build the registration map without repeatedly running Git for unused
         # sections. Selected sources are independently checked before every read.

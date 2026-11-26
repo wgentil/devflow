@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 from .bounded_io import read_capped
-from .git_ignore import ignored_paths
+from .git_ignore import ignored_paths, prefetch
 from .store import WorkflowError
 
 CATEGORIES = {'platform', 'coding-standards', 'architecture', 'test-strategy', 'release-process', 'design-system', 'application-contracts'}
@@ -86,6 +86,10 @@ def _rules(repo: Path, manifest: dict, source: str) -> dict:
     if head.returncode:
         _fail('repository must have a Git HEAD')
     rules = {}
+    try:
+        prefetch(repo, [e['path'] for e in manifest['documents'] if isinstance(e, dict) and isinstance(e.get('path'), str)])
+    except WorkflowError:
+        pass
     for entry in manifest['documents']:
         if (not isinstance(entry, dict) or not isinstance(entry.get('category'), str)
                 or entry['category'] not in CATEGORIES):

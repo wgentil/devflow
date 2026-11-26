@@ -9,9 +9,28 @@ import subprocess
 import tempfile
 
 from .bounded_io import read_capped
-from .git_ignore import ignored_paths
+from .git_ignore import ignored_paths, prefetch
 from .specs import content_hash, render_spec, render_legacy_spec, validate_spec
 from .store import WorkflowError
+
+
+def prefetch_spec_pairs(repo: Path, relative_jsons: list[str]) -> None:
+    """One Git call for every pair path of several specs; invalid entries still fail in `_paths`."""
+    repo = Path(repo).resolve()
+    relatives = []
+    for relative_json in relative_jsons:
+        path = Path(relative_json)
+        if path.is_absolute() or '..' in path.parts or path.suffix != '.json':
+            continue
+        for target in (repo / path, repo / path.with_suffix('.md')):
+            resolved = target.resolve()
+            if resolved.is_relative_to(repo):
+                relatives += [p.relative_to(repo).as_posix() for p in {target, resolved}
+                              if not any(part in {'.git', '.devflow'} for part in p.relative_to(repo).parts)]
+    try:
+        prefetch(repo, relatives)
+    except WorkflowError:
+        pass
 
 
 def _paths(repo: Path, relative_json: str) -> tuple[Path, Path]:

@@ -11,7 +11,7 @@ import re
 from .briefs import _size_and_estimate
 from .context_budget import decision_bytes, retrieval_limit
 from .context_artifacts import resolve_cached_units, store_context_artifact
-from .document_units import canonical, digest, document_path, select_document_units
+from .document_units import canonical, digest, document_path, prefetch_sources, select_document_units
 from .documentation import load_documentation_policy
 from .specs import content_hash, render_spec, validate_spec
 from .store import WorkflowError
@@ -53,6 +53,7 @@ def governing_selections(receipt: dict, repositories: dict) -> tuple[dict, dict]
                 sid = f"governing:{file['repo_id']}:{file['path']}"
                 sources.setdefault(sid, {'root': repositories[file['repo_id']]['location'], 'path': file['path'], 'git_head': file.get('git_head')})
         from .governing_docs import canonical_document_bytes
+        prefetch_sources(sources.values())
         for sid, source in sources.items():
             expected = raw[(next(f['repo_id'] for f in files.values()
                                   if sid == f"governing:{f['repo_id']}:{f['path']}"), source['path'])].encode('utf-8')

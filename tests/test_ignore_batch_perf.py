@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import json
 import tempfile
 import time
 import unittest
@@ -39,6 +40,9 @@ class IgnoreBatchTests(unittest.TestCase):
 
     def counting(self):
         return mock.patch('workflow_lib.git_ignore.subprocess.run', wraps=subprocess.run)
+
+    def check_ignore_calls(self, run):
+        return [c for c in run.call_args_list if 'check-ignore' in c.args[0]]
 
     def test_one_check_ignore_call_per_root(self):
         names = [f'docs/f{i}.md' for i in range(30)]
@@ -129,6 +133,53 @@ class IgnoreBatchTests(unittest.TestCase):
         with self.assertRaises(WorkflowError) as ctx:
             repo_specs._paths(plain, 'a.json')
         self.assertEqual(ctx.exception.code, 'SPEC_REPO_INVALID')
+
+    def test_n_sources_through_document_unit_selection_cost_one_call(self):
+        sources = {}
+        for i in range(5):
+            self.write(f'docs/s{i}.md', f'# S{i}\n')
+            sources[f's{i}'] = {'root': str(self.repo), 'path': f'docs/s{i}.md'}
+        selections = [{'source_id': sid, 'selector': {'kind': 'whole'}} for sid in sources]
+        with self.counting() as run:
+            result = document_units.select_document_units(sources, selections, {})
+        self.assertEqual(len(result['units']), 5)
+        self.assertEqual(len(self.check_ignore_calls(run)), 1)
+
+    def test_governing_manifest_entries_cost_one_call(self):
+        git(self.repo, 'config', 'user.email', 't@example.com'); git(self.repo, 'config', 'user.name', 't')
+        entries = []
+        for i in range(4):
+            self.write(f'docs/r{i}.md', f'## R{i}: Rule\nbody\n')
+            entries.append({'category': 'coding-standards', 'path': f'docs/r{i}.md', 'rule_ids': [f'R{i}']})
+        git(self.repo, 'add', '.'); git(self.repo, 'commit', '-qm', 'x')
+        git_ignore._MEMO.clear()
+        with self.counting() as run:
+            rules = governing_docs._rules(self.repo, {'documents': entries}, 'org')
+        self.assertEqual(len(rules), 4)
+        self.assertEqual(len(self.check_ignore_calls(run)), 1)
+
+    def test_several_specs_in_one_pass_cost_one_call(self):
+        names = [f'docs/specs/s{i}.json' for i in range(3)]
+        with self.counting() as run:
+            repo_specs.prefetch_spec_pairs(self.repo, names)
+            for name in names:
+                repo_specs._paths(self.repo, name)
+        self.assertEqual(len(self.check_ignore_calls(run)), 1)
+
+    def test_superset_fetches_only_new_paths(self):
+        with self.counting() as run:
+            git_ignore.ignored_paths(self.repo, ['a.md', 'b.md'])
+            git_ignore.ignored_paths(self.repo, ['a.md', 'b.md', 'c.md', 'd.md'])
+        first, second = self.check_ignore_calls(run)
+        self.assertEqual(first.kwargs['input'], b'a.md\0b.md\0')
+        self.assertEqual(second.kwargs['input'], b'c.md\0d.md\0')
+
+    def test_escaping_entry_in_non_git_repo_is_escape_error(self):
+        plain = Path(self.tmp.name) / 'plain'
+        plain.mkdir()
+        with self.assertRaises(WorkflowError) as ctx:
+            repo_specs._paths(plain, '.git/a.json')
+        self.assertEqual(ctx.exception.code, 'SPEC_PATH_ESCAPE')
 
 
 if __name__ == '__main__':

@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from .storage_pins import reservation
-from .document_units import canonical, digest, document_path, select_document_units
+from .document_units import canonical, digest, document_path, prefetch_sources, select_document_units
 from .store import WorkflowError, _atomic_json
 
 VERSION = 1
@@ -104,6 +104,7 @@ def _index(root,scope=None):
 
 def _current_sources(sources, ids):
     hashes, provenance = {}, {}
+    prefetch_sources(sources[sid] for sid in ids if sid in sources)
     for sid in ids:
         if sid not in sources:
             raise WorkflowError('CONTEXT_REQUIRED_SOURCE_MISSING', f'required source {sid} is no longer registered')
