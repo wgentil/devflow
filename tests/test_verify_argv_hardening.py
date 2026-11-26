@@ -285,6 +285,40 @@ class VerifyArgvTests(unittest.TestCase):
                 self.assertTrue(is_noop_command(command))
         self.assertFalse(is_noop_command(["cmd", "/c", "echo hi"]))
 
+    def test_windows_argv0_spellings_normalised(self):
+        from workflow_lib.subprocess_env import forbidden_interpreter
+        for command, name in ((["cmd.exe.", "/c", "x"], "cmd"), (["cmd.exe ", "/c", "x"], "cmd"),
+                              (['"C:\\Windows\\System32\\cmd.exe"', "/c", "x"], "cmd"),
+                              (["'pwsh'", "-c", "x"], "pwsh"), (["cmd.com", "/c", "x"], "cmd"),
+                              (["pwsh.cmd", "-c", "x"], "pwsh"), (["powershell.bat", "-File", "x"], "powershell"),
+                              (["pwsh.ps1", "-c", "x"], "pwsh"), (["C:\\x\\CMD.COM", "/k", "x"], "cmd")):
+            with self.subTest(command=command[:2]):
+                self.assertEqual(forbidden_interpreter(command), name)
+        self.assertIsNone(forbidden_interpreter(["python3", "tool.cmd", "-c"]))
+
+    def test_more_shells_and_busybox_refused(self):
+        from workflow_lib.subprocess_env import forbidden_interpreter
+        for name in ("ash", "csh", "tcsh", "rbash", "nu"):
+            for command in ([name, "-c", "x"], [f"/usr/bin/{name.upper()}", "-c", "x"]):
+                with self.subTest(command=command[:2]):
+                    self.assertEqual(forbidden_interpreter(command), name)
+        self.assertEqual(forbidden_interpreter(["nu", "--commands", "x"]), "nu")
+        self.assertEqual(forbidden_interpreter(["busybox", "sh", "-c", "x"]), "sh")
+        self.assertEqual(forbidden_interpreter(["/bin/BusyBox.exe", "ash", "-c", "x"]), "ash")
+        self.assertIsNone(forbidden_interpreter(["busybox", "ls"]))
+
+    def test_noop_matching_is_scoped_to_windows_shells(self):
+        from workflow_lib.subprocess_env import is_noop_command
+        for command in (["cmd", "/s", "/c", "exit 0"], ["pwsh", "-NoProfile", "-c", "exit 0"],
+                        ["pwsh", "-co", "exit 0"], ["powershell", "-NoProfile", "-Command", "exit"],
+                        ["cmd", "/c", "exit", "0"], ["nu", "-c", "true"], ["ash", "-c", ":"]):
+            with self.subTest(command=command):
+                self.assertTrue(is_noop_command(command))
+        for command in (["bash", "-C", "true"], ["sh", "/c", "true"], ["bash", "-Command", "true"],
+                        ["cmd", "/s", "/c", "echo hi"], ["pwsh", "-NoProfile", "-File", "exit 0"]):
+            with self.subTest(command=command):
+                self.assertFalse(is_noop_command(command))
+
     def test_allowlisted_platform_shell_accepted(self):
         from workflow_lib.evidence import refuse_inline_interpreter
         from workflow_lib.subprocess_env import validate_interpreter_allow

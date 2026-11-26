@@ -76,17 +76,24 @@ def resolve_command(command: list[str], root: Path, env: dict[str, str]) -> list
     return [found, *command[1:]] if found else None
 
 
-SHELL_NAMES = ('sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish', 'cmd', 'powershell', 'pwsh')
+WINDOWS_SHELLS = ('cmd', 'powershell', 'pwsh')
+SHELL_NAMES = ('sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish', 'ash', 'csh', 'tcsh', 'rbash', 'nu', *WINDOWS_SHELLS)
 INLINE_INTERPRETERS = (*SHELL_NAMES, 'python -c', 'node -e')
-_SHELL_COMMAND_OPTIONS = ('-c', '/c', '/k', '-command')
+_WINDOWS_EXTENSIONS = ('.exe', '.com', '.cmd', '.bat', '.ps1')
 _PYTHON = re.compile(r'python(\d+(\.\d+)*)?(\.exe)?\Z')
 _NODE = re.compile(r'node(js)?(\.exe)?\Z')
 NOOP_SCRIPTS = ('true', ':', 'exit 0', 'exit')
 
 
 def _program(command: list[str]) -> str:
-    name = re.split(r'[\\/]', command[0])[-1].lower()  # Case-insensitive filesystems run BASH as bash.
-    return name[:-4] if name.endswith('.exe') else name
+    # Case-insensitive filesystems run BASH as bash; Windows ignores quotes, trailing dots and spaces.
+    name = re.split(r'[\\/]', command[0].strip(' "\'').rstrip('. '))[-1].strip(' "\'').rstrip('. ').lower()
+    if name.endswith('.exe'):
+        return name[:-4]
+    for extension in _WINDOWS_EXTENSIONS:
+        if name.endswith(extension) and name[:-len(extension)] in WINDOWS_SHELLS:
+            return name[:-len(extension)]
+    return name
 
 
 def _inline_option(arguments, inline, consumes) -> bool:
@@ -207,6 +214,8 @@ def forbidden_interpreter(command: list[str], resolve=None) -> str | None:
             names.add(_program([os.path.realpath(resolved)]))
         if names & set(SHELL_NAMES):
             return sorted(names & set(SHELL_NAMES))[0]
+        if 'busybox' in names and len(command) > 1 and _program(command[1:]) in SHELL_NAMES:
+            return _program(command[1:])
         if any(_PYTHON.match(name) for name in names) and _inline_option(command[1:], ('-c',), ('-W', '-X')):
             return 'python -c'
         if any(_NODE.match(name) for name in names) and _inline_option(
@@ -240,8 +249,28 @@ def is_noop_command(command: list[str]) -> bool:
     name = _program(command)
     if name in ('true', ':') or [part.strip() for part in command] in (['exit', '0'], ['exit'], ['exit 0']):
         return True
-    return (name in SHELL_NAMES and len(command) == 3 and command[1].lower() in _SHELL_COMMAND_OPTIONS
+    if name in WINDOWS_SHELLS:
+        return _windows_shell_noop(name, command[1:])
+    return (name in SHELL_NAMES and len(command) == 3 and command[1] in ('-c', '--commands')
             and command[2].strip() in NOOP_SCRIPTS)
+
+
+def _windows_shell_noop(name: str, arguments: list[str]) -> bool:
+    """cmd, powershell or pwsh running only a no-op, after any leading options such as /s or -NoProfile."""
+    for index, argument in enumerate(arguments):
+        lowered = argument.lower()
+        if name == 'cmd':
+            if lowered in ('/c', '/k'):
+                return ' '.join(arguments[index + 1:]).strip() in NOOP_SCRIPTS
+            if lowered.startswith('/'):
+                continue
+        else:
+            if len(lowered) > 1 and lowered[0] in '-/' and 'command'.startswith(lowered[1:]) and lowered[1] == 'c':
+                return ' '.join(arguments[index + 1:]).strip() in NOOP_SCRIPTS
+            if lowered[:1] in ('-', '/'):
+                continue
+        return False
+    return False
 
 
 def runner_identity(executable: str) -> dict:
