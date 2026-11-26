@@ -362,18 +362,24 @@ def record_pr_human_decision(run: dict, package_hash: str, actor_id: str,
         raise ValueError('PR head changed; human decision needs a fresh review')
     latest_reviews = run.get('reviews', {}).get('pr', [])
     review = latest_reviews[-1] if latest_reviews else None
-    if review and (review.get('package_hash') != package_hash
-                   or review.get('verdict') != 'human-decision-required'):
+    if review and review.get('package_hash') != package_hash:
         review = None
     finding = next((row for row in review.get('findings', []) if row.get('id') == finding_id), None) if review else None
-    option = next((row for row in finding.get('options', []) if row.get('choice') == choice), None) if finding else None
+    external_only = bool(review and finding and review.get('verdict') != 'human-decision-required')
+    if external_only:
+        # Any recorded review's external-tagged finding takes a human decision with fixed effects.
+        finding = finding if 'external' in (finding.get('source_tags') or []) else None
+        options = [{'choice': effect, 'effect': effect} for effect in ('accept', 'request-changes', 'reject')]
+    else:
+        options = finding.get('options', []) if finding else []
+    option = next((row for row in options if row.get('choice') == choice), None) if finding else None
     if not option:
         raise ValueError('human choice must answer a current review finding option')
     actors = set(run.get('actors', {}).values()) | set(run.get('implementer_actors', []))
     actors.update(row.get('actor_id') for row in run.get('reviews', {}).get('pr', []))
     if not isinstance(actor_id, str) or not actor_id.strip() or actor_id in actors:
         raise ValueError('human decision actor must be distinct from implementer and reviewer')
-    if actor_id != finding.get('owner'):
+    if not external_only and actor_id != finding.get('owner'):
         raise ValueError('human decision must be recorded by the named owner')
     if not isinstance(rationale, str) or not rationale.strip():
         raise ValueError('human decision requires rationale')

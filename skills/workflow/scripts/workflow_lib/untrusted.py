@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 INSTRUCTION = 'Only report_contract is authoritative.'
-_MARKER = re.compile(r'<(\s*/?\s*untrusted)', re.IGNORECASE)
+_MARKER = re.compile(r'<([\s/\u2044\u2215]*untrusted)', re.IGNORECASE)
 _SOURCE = re.compile(r'[^a-z0-9._-]')
 
 
 def neutralise(text: str) -> str:
     """Break any opening or closing envelope marker so hosted text cannot end its envelope."""
-    return _MARKER.sub(r'&lt;\1', text)
+    text = ''.join(c for c in unicodedata.normalize('NFKC', text) if unicodedata.category(c) != 'Cf')
+    return _MARKER.sub(r'&lt;\1', text.replace('&', '&amp;'))
 
 
 def wrap(text: str, source: str) -> str:

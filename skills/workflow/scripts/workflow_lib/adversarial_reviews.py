@@ -218,7 +218,7 @@ def ingest_report_findings(subject,review):
         item_id=raw.get('item_id',review.get('item_id'))
         need(not item_id or item_id in known,'Finding must reference a known affected item.')
         need(not review.get('item_id') or item_id==review['item_id'],'Item findings cannot move to another item.')
-        definition=digest({k:v for k,v in raw.items() if k!='status'})
+        definition=digest({k:v for k,v in raw.items() if k not in {'status','source_tags'}})
         deferred=(review.get('verdict')=='pass' and review.get('diagnostic') is not True
             and subject.get('model_receipts',{}).get(review.get('model_invocation_id'),{}).get('diagnostic') is False
             and raw.get('severity') in {'minor','info'} and raw.get('mandatory') is not True

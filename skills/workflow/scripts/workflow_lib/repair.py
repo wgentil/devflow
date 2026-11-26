@@ -40,8 +40,8 @@ def failure_delta(run: dict) -> dict:
 
 def external_undecided(run: dict, finding_ids=None) -> list[str]:
     """Findings sourced from external hosted text need a human decision before automatic repair."""
-    decided = {row.get('finding_id') for row in run.get('pr_human_decisions', [])}
-    return sorted(row['id'] for row in run.get('unresolved_findings', []) if row.get('id') not in decided
+    decided = {(row.get('package_hash'), row.get('finding_id')) for row in run.get('pr_human_decisions', [])}
+    return sorted(row['id'] for row in run.get('unresolved_findings', []) if (row.get('provenance', {}).get('package_hash'), row.get('id')) not in decided
                   if isinstance(row.get('id'), str) and 'external' in (row.get('source_tags') or [])
                   and not row.get('human_decision') and row.get('status', 'open') not in {'resolved', 'waived', 'rejected', 'deferred'}
                   and (finding_ids is None or row['id'] in finding_ids))
