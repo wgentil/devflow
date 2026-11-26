@@ -143,10 +143,12 @@ file that disables hooks and allows only the working directory (plus read-only a
 the control root's `context-artifacts` and the repositories a review package cites), a minimal environment
 (PATH, HOME, LANG, the three Claude routing overrides and, when set, CLAUDE_CONFIG_DIR,
 ANTHROPIC_API_KEY/AUTH_TOKEN/BASE_URL, proxy and CA settings; never GITHUB_TOKEN or GH_TOKEN) and no Bash unless an
-allowlist is given. Each backend resolves its host once, on the PATH its launch uses (a relative PATH
-entry means the project directory, never the controller's), and starts that absolute path. Receipts
-record the host `backend` (path, sha256, version); a different executable within a run is refused with
-`WORKER_BACKEND_CHANGED` before any host process starts, the Codex app-server included.
+allowlist is given. Each backend resolves its host once, on the absolute entries of the PATH its launch
+uses, and starts that absolute path; relative and empty PATH entries (and, on Windows, the current
+directory) are never searched and are dropped from the worker and Codex launch PATH, so a project cannot
+supply its own host or `node`. Receipts record the host `backend` (path, sha256, version); a different
+executable within a run is refused with `WORKER_BACKEND_CHANGED` before a native invocation or run
+model probe starts any host process, the Codex app-server included.
 The Codex app-server gets the minimal environment plus, when set, CODEX_HOME,
 OPENAI_API_KEY/BASE_URL/ORG_ID, proxy and CA settings; never GITHUB_TOKEN or GH_TOKEN.
 See [native usage and recovery](native-models.md).

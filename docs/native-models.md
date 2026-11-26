@@ -193,8 +193,10 @@ literal, including spaces, Unicode and shell metacharacters. Batch wrappers are
 never evaluated by the transport. The receipt `backend` keeps the shim's path and
 sha256, adds `launch` (sha256 of the node.exe and entry started) and `shim`: the entry
 named by a standard npm `.cmd`/`.ps1` line, hashed when read statically, or
-`target_resolution: shim-only`. A shim naming another entry than the package blocks
-startup. Installed-host evidence and remaining acceptance
+`target_resolution: shim-only` with `reason` `unrecognized-form` or `target-missing`.
+A shim naming an entry outside its `node_modules`, or another entry than the package,
+blocks startup. The host and node.exe are searched on absolute PATH entries in PATHEXT
+order, never the current directory. Installed-host evidence and remaining acceptance
 gates are listed in [Windows validation](windows-validation.md).
 
 ```mermaid

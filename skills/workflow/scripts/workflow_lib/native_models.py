@@ -18,16 +18,18 @@ from .model_discovery import discovery_key, cached_discovery, store_discovery
 from .host_models import delegated_configuration
 from .host_route_controls import execution_path_capabilities, collect_claude_overrides, CLAUDE_OVERRIDES
 from .releases import PACKAGE_ROOT
-from .subprocess_env import minimal_env, pick, resolve_command, WORKER_BASE_NAMES, WORKER_CLAUDE_NAMES, WORKER_CODEX_NAMES, WORKER_WINDOWS_NAMES
+from .subprocess_env import absolute_path, find_executable, minimal_env, pick, WORKER_BASE_NAMES, WORKER_CLAUDE_NAMES, WORKER_CODEX_NAMES, WORKER_WINDOWS_NAMES
 from .process_transport import JsonLineProcess, bounded_capture, stop_tree
-from .native_executables import npm_shim_target, resolve_native_argv
+from .native_executables import npm_shim_reading, resolve_native_argv
 
 MAX_OUTPUT=2*1024*1024
 
 
-def _cli_version(binary, project):
-    """The version a host argv reports: a bare name, or the pinned argv a backend resolved."""
-    argv = [binary] if isinstance(binary, str) else list(binary)
+def _cli_version(argv, project):
+    """The version the pinned argv a backend resolved reports; a bare name is not accepted."""
+    if isinstance(argv, str) or not argv:
+        raise TypeError('_cli_version needs the pinned host argv')
+    argv = list(argv)
     try:
         result = run_bounded([*argv, '--version'], project, 5, env=worker_environment())
     except NativeError:
@@ -53,37 +55,48 @@ def _sha256(path):
     return _BACKEND_CACHE[key]
 
 
-def launch_identity(host,located,*,platform_name=None):
+def launch_identity(host,located,*,platform_name=None,path_value=None):
     """The argv that runs `located` and the identity of each file it executes. Starts no process.
 
     POSIX runs the resolved file itself. On Windows `path`/`sha256` stay the resolved file (an npm
     `.cmd`/`.ps1` shim or an `.exe`); `launch` hashes the node.exe and package entry actually started, and
-    `shim` hashes the entry the shim names when its text can be read statically, else marks it `shim-only`.
+    `shim` hashes the entry the shim names when its text can be read statically, else marks it `shim-only`
+    with a `reason`. `path_value` is the launch PATH, on whose absolute entries node.exe is found.
     """
     platform_name=os.name if platform_name is None else platform_name
     path=Path(located).resolve()
     identity={'path':str(path),'sha256':_sha256(path)}
     if platform_name!='nt':return {'argv':[str(path)],'identity':identity}
-    try:argv=resolve_native_argv([str(path)],platform_name='nt')
+    try:argv=resolve_native_argv([str(path)],platform_name='nt',path=path_value)
     except OSError as exc:raise NativeError('unavailable',str(exc)) from exc
     if argv!=[str(path)]:identity['launch']=[{'path':item,'sha256':_sha256(item)} for item in argv]
     if path.suffix.lower() in {'.cmd','.bat','.ps1'}:
-        target=npm_shim_target(path)
+        try:target,reason=npm_shim_reading(path)
+        except ValueError as exc:raise NativeError('unavailable','The npm shim names an entry outside its package.') from exc
         if target is not None and str(target)!=argv[-1]:
             raise NativeError('unavailable','The npm shim names a different entry than its package declares.')
         identity['shim']={'kind':'npm-ps1' if path.suffix.lower()=='.ps1' else 'npm-cmd',
                           'target_resolution':'static' if target is not None else 'shim-only',
-                          'target':{'path':str(target),'sha256':_sha256(target)} if target is not None else None}
+                          'target':{'path':str(target),'sha256':_sha256(target)} if target is not None else None,
+                          **({} if target is not None else {'reason':reason})}
     return {'argv':argv,'identity':identity}
 
 
-def resolve_backend(host,project,environment=None):
-    """Resolve the host once, as its launch will: the launch environment's PATH, with relative entries
-    taken from the project directory the host runs in (never this process's working directory)."""
-    env=(codex_environment if host=='codex' else worker_environment)(environment)
-    found=resolve_command([host],Path(project),env)
-    if not found:raise NativeError('unavailable','Native host executable is unavailable.')
-    return launch_identity(host,found[0])
+def resolve_backend(host,project,environment=None,*,platform_name=None):
+    """Resolve the host once, on the PATH its launch uses: absolute entries only (ruling R39).
+
+    The backend is the trusted host judging the project, so neither a relative or empty PATH entry nor any
+    working directory (not the project's, not this process's) can supply it. The launch environments drop
+    those entries too, so the host and anything it finds on PATH (such as `env node`) come from the same place.
+    """
+    source=os.environ if environment is None else environment
+    env=(codex_environment if host=='codex' else worker_environment)(source)
+    search=env.get('PATH',absolute_path(os.defpath))
+    found=find_executable(host,search,platform_name=platform_name,pathext=source.get('PATHEXT'))
+    if not found:
+        raise NativeError('unavailable','Native host executable '+host+' is not on an absolute PATH entry; relative and '
+                          'empty PATH entries are not searched for hosts, so add its directory as an absolute PATH entry.')
+    return launch_identity(host,found,platform_name=platform_name,path_value=search)
 
 
 def _host_version(launch,project):
@@ -125,12 +138,18 @@ def worker_environment(environment=None):
     environment=os.environ if environment is None else environment
     names=[*WORKER_BASE_NAMES,*WORKER_CLAUDE_NAMES]
     if os.name=='nt':names+=WORKER_WINDOWS_NAMES
-    return pick((*names,*CLAUDE_OVERRIDES),environment)
+    return _absolute_launch_path(pick((*names,*CLAUDE_OVERRIDES),environment))
+
+
+def _absolute_launch_path(env):
+    """A host launch PATH keeps only absolute entries (ruling R39)."""
+    if 'PATH' in env:env['PATH']=absolute_path(env['PATH'])
+    return env
 
 
 def codex_environment(environment=None):
     """The Codex app-server's environment: the minimal base plus its own auth, endpoint, proxy and CA names."""
-    return minimal_env(pick(WORKER_CODEX_NAMES, environment), environment=environment)
+    return _absolute_launch_path(minimal_env(pick(WORKER_CODEX_NAMES, environment), environment=environment))
 
 
 class NativeError(WorkflowError):
@@ -206,10 +225,11 @@ def run_bounded(argv, cwd, timeout=30, *, raw=False, env=None, input=None):
 
 class RPC:
     """JSON Lines Codex app-server transport; reject unsupported server requests."""
-    def __init__(self,cwd,argv=None):
+    def __init__(self,cwd,argv):
+        """`argv` is the pinned app-server argv; there is no bare-name default."""
         self.transport = None
         if os.name == 'nt':
-            try: self.transport = JsonLineProcess(argv if argv is not None else resolve_native_argv(['codex','app-server']), cwd, MAX_OUTPUT, env=codex_environment())
+            try: self.transport = JsonLineProcess(list(argv), cwd, MAX_OUTPUT, env=codex_environment())
             except OSError as exc: raise NativeError('unavailable','Codex app-server is unavailable.') from exc
             self.process = self.transport.process
             self.sequence=0;self.notifications=[];self.total=0
@@ -219,7 +239,7 @@ class RPC:
                 self.send({'method':'initialized','params':{}})
             except BaseException:self.close();raise
             return
-        try:self.process=subprocess.Popen(argv or ['codex','app-server'],cwd=cwd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,env=codex_environment())
+        try:self.process=subprocess.Popen(list(argv),cwd=cwd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,env=codex_environment())
         except OSError as exc:raise NativeError('unavailable','Codex app-server is unavailable.') from exc
         os.set_blocking(self.process.stdin.fileno(),False)
         self.selector=selectors.DefaultSelector();self.selector.register(self.process.stdout,selectors.EVENT_READ)

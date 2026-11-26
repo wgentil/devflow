@@ -76,6 +76,39 @@ def resolve_command(command: list[str], root: Path, env: dict[str, str]) -> list
     return [found, *command[1:]] if found else None
 
 
+def absolute_path(value: str | None) -> str:
+    """PATH with only its absolute entries: no relative or empty entry, so nothing resolves from a working directory."""
+    return os.pathsep.join(entry for entry in (value or '').split(os.pathsep) if entry and os.path.isabs(entry))
+
+
+_DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD'
+
+
+def find_executable(name: str, path_value: str | None, *, platform_name: str | None = None,
+                    pathext: str | None = None) -> str | None:
+    """A bare name searched over the absolute PATH entries only, in order (ruling R39).
+
+    Unlike shutil.which, the current directory is never searched, on Windows included. On Windows a name
+    without an extension tries each PATHEXT extension in order; a name with one is taken as given.
+    Gates keep resolve_command's project-relative lookup; this is for trusted hosts and their interpreter.
+    """
+    platform_name = os.name if platform_name is None else platform_name
+    if not name or re.search(r'[\\/]', name):
+        return None
+    candidates = [name]
+    if platform_name == 'nt' and not os.path.splitext(name)[1]:
+        extensions = os.environ.get('PATHEXT', _DEFAULT_PATHEXT) if pathext is None else pathext
+        candidates = [name + extension for extension in extensions.split(';') if extension]
+    for entry in absolute_path(path_value).split(os.pathsep):
+        if not entry:
+            continue
+        for candidate in candidates:
+            target = os.path.join(entry, candidate)
+            if os.path.isfile(target) and (platform_name == 'nt' or os.access(target, os.X_OK)):
+                return target
+    return None
+
+
 WINDOWS_SHELLS = ('cmd', 'powershell', 'pwsh')
 SHELL_NAMES = ('sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish', 'ash', 'csh', 'tcsh', 'rbash', 'nu', *WINDOWS_SHELLS)
 INLINE_INTERPRETERS = (*SHELL_NAMES, 'python -c', 'node -e')

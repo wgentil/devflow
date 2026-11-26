@@ -7,10 +7,13 @@ from pathlib import Path
 import re
 import shutil
 
+from .subprocess_env import find_executable
+
 PACKAGES = {'codex': '@openai/codex', 'claude': '@anthropic-ai/claude-code'}
 
 
-def resolve_native_argv(argv: list[str], *, platform_name: str | None = None) -> list[str]:
+def resolve_native_argv(argv: list[str], *, platform_name: str | None = None, path: str | None = None) -> list[str]:
+    """`path`, when given, is the launch PATH: node.exe is then found on its absolute entries only."""
     platform_name = os.name if platform_name is None else platform_name
     if platform_name != 'nt' or not argv:
         return list(argv)
@@ -61,7 +64,7 @@ def resolve_native_argv(argv: list[str], *, platform_name: str | None = None) ->
         return [str(entry), *argv[1:]]
     if entry.suffix.lower() not in {'.js', '.cjs', '.mjs'}:
         raise OSError(f'{host} npm entry is not a supported executable or JavaScript file')
-    node = shutil.which('node.exe')
+    node = shutil.which('node.exe') if path is None else find_executable('node.exe', path, platform_name='nt')
     if not node or Path(node).suffix.lower() != '.exe' or not Path(node).is_file():
         raise OSError(f'{host} npm installation requires a native Node executable')
     return [str(Path(node).resolve()), str(entry), *argv[1:]]
@@ -71,23 +74,32 @@ def resolve_native_argv(argv: list[str], *, platform_name: str | None = None) ->
 _SHIM_TARGET = re.compile(r'"(?:%dp0%|%~dp0|\$basedir)[\\/]([^"%$]+)"')
 
 
-def npm_shim_target(shim) -> Path | None:
+def npm_shim_reading(shim) -> tuple[Path | None, str]:
     """The package entry a standard npm `.cmd`/`.ps1` wrapper starts, read as text and never evaluated.
 
-    None when the wrapper is not the standard form, names no single entry, or names one that is missing
-    or outside the `node_modules` the wrapper belongs to (its sibling, or its parent for a local `.bin`).
+    Returns (entry, 'static'), or (None, 'unrecognized-form') when the text is not the standard form or names
+    no single entry, or (None, 'target-missing') when the named entry does not exist. A named entry outside
+    the `node_modules` the wrapper belongs to (its sibling, or its parent for a local `.bin`) raises
+    ValueError: that wrapper has been altered, not merely written differently.
     """
     shim = Path(shim)
     try:
         text = shim.read_text(encoding='utf-8')
     except (OSError, UnicodeError):
-        return None
+        return None, 'unrecognized-form'
     targets = {match.replace('\\', '/') for match in _SHIM_TARGET.findall(text)}
     targets = {target for target in targets if target.lower() not in {'node.exe', 'node'}}
     if len(targets) != 1:
-        return None
+        return None, 'unrecognized-form'
     modules = (shim.parent.parent if shim.parent.name.lower() == '.bin' else shim.parent / 'node_modules').resolve()
     entry = (shim.parent / targets.pop()).resolve()
-    if not entry.is_relative_to(modules) or not entry.is_file():
-        return None
-    return entry
+    if not entry.is_relative_to(modules):
+        raise ValueError('npm shim names an entry outside its node_modules')
+    if not entry.is_file():
+        return None, 'target-missing'
+    return entry, 'static'
+
+
+def npm_shim_target(shim) -> Path | None:
+    """The entry from npm_shim_reading, or None; an escaping entry still raises ValueError."""
+    return npm_shim_reading(shim)[0]

@@ -112,6 +112,17 @@ def require_stable_backend(run,host,identity):
             raise WorkflowError('WORKER_BACKEND_CHANGED','Native host executable changed within this run; start a new run to use it.')
 
 
+def pin_backend(backend,run,host):
+    """Resolve the backend's executable and check it against the run before any host process starts.
+
+    Path and hashes are checked before the version probe runs the host; the full identity is checked after.
+    """
+    pinned=getattr(backend,'executable_identity',None)
+    pinned=pinned(check=lambda found:require_stable_backend(run,host,found)) if callable(pinned) else None
+    if isinstance(pinned,dict):require_stable_backend(run,host,pinned)
+    return pinned if isinstance(pinned,dict) else None
+
+
 def policy():return json.loads((PACKAGE_ROOT/'definitions/model-policy.json').read_text(encoding='utf-8'))
 
 
@@ -210,6 +221,8 @@ def probe(root,binding,stage,refresh=False,*,estimated_cost=None,operation_id=No
 def _probe(root,binding,stage,refresh,data,before_invoke=None):
     backend=(CodexBackend if binding['host']=='codex' else ClaudeBackend)(binding['project_dir'])
     try:
+        run=data.get('runs',{}).get(binding.get('run_id'))
+        if isinstance(run,dict):pin_backend(backend,run,binding['host'])
         context=discover(root,binding,refresh,backend);decision=resolve(data,binding,stage,context)
         if not decision.get('resolved'):decision=candidate_intent(data,binding,stage,context)
         if decision['status'] not in {'allow','pending-access'} or not decision.get('resolved'):return decision
@@ -384,9 +397,7 @@ def invoke(root,request,operation_id):
             native_input = invocation_context(binding, stage, full_view, prompt, context_limit)
             backend=(CodexBackend if binding['host']=='codex' else ClaudeBackend)(binding['project_dir'])
             # Resolve and check the executable before any host process (Codex app-server or --version) starts.
-            pinned=getattr(backend,'executable_identity',None)
-            pinned=pinned(check=lambda found:require_stable_backend(run,binding['host'],found)) if callable(pinned) else None
-            if isinstance(pinned,dict):require_stable_backend(run,binding['host'],pinned)
+            pin_backend(backend,run,binding['host'])
             context=discover(root,binding,request.get('refresh',False) or task_facts is not None,backend)
             if controlled_review:
                 from .review_dispatch import resolve_workflow_review

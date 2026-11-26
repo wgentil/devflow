@@ -97,7 +97,7 @@ class WorkerIsolationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             exe = Path(temp) / 'claude'
             exe.write_bytes(b'#!/bin/sh\necho 1.2.3\n'); exe.chmod(0o755)
-            with patch('workflow_lib.native_models.shutil.which', return_value=str(exe)), \
+            with patch('workflow_lib.native_models.find_executable', return_value=str(exe)), \
                     patch('workflow_lib.native_models._cli_version', return_value='1.2.3'):
                 native_models._BACKEND_CACHE.clear()
                 identity = ClaudeBackend(temp).executable_identity()
@@ -157,7 +157,7 @@ class WorkerIsolationTests(unittest.TestCase):
         with patch.dict(os.environ, HOSTILE, clear=True), \
                 patch('workflow_lib.native_models.run_bounded', return_value=ok) as runner, FIXTURE_LAUNCH:
             backend = ClaudeBackend('.')
-            backend.identity(); backend.discover(); _cli_version('claude', '.')
+            backend.identity(); backend.discover(); _cli_version(['claude'], '.')
         self.assertGreaterEqual(runner.call_count, 4)
         for call in runner.call_args_list:
             self.assertNotIn('GITHUB_TOKEN', call.kwargs.get('env', HOSTILE))

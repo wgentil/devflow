@@ -55,9 +55,9 @@ class RelativePathBindingTests(unittest.TestCase):
         native_models._BACKEND_CACHE.clear(); self.addCleanup(native_models._BACKEND_CACHE.clear)
 
     def test_identity_version_and_launch_are_the_project_resolved_file(self):
-        # A relative PATH entry resolves against the project, where the host runs, for both
-        # identity and launch; the controller's working directory is never consulted.
-        with patch.dict(os.environ, {'PATH': 'bin' + os.pathsep + '/usr/bin:/bin'}):
+        # The relative `bin` entry is skipped (ruling R39), so neither the controller's copy nor a
+        # project copy reachable through it is used; the absolute entry supplies identity and launch.
+        with patch.dict(os.environ, {'PATH': os.pathsep.join(['bin', str(self.project_copy.parent), '/usr/bin:/bin'])}):
             backend = native_models.ClaudeBackend(str(self.project))
             identity = backend.executable_identity()
             self.assertEqual(identity['path'], str(self.project_copy))
@@ -187,7 +187,8 @@ class NpmShimIdentityTests(unittest.TestCase):
         parse = self.parser()
         self.assertIsNone(parse(self.shim('claude.cmd', '@echo UNSAFE_SHIM_MUST_NOT_EXECUTE\n')))
         outside = self.prefix.parent / 'outside.js'; outside.write_text('x', encoding='utf-8'); self.addCleanup(outside.unlink)
-        self.assertIsNone(parse(self.shim('claude.cmd', CMD_SHIM.replace(r'node_modules\@anthropic-ai\claude-code\cli.js', r'..\outside.js'))))
+        with self.assertRaises(ValueError):  # an altered wrapper, refused (round 1, M4)
+            parse(self.shim('claude.cmd', CMD_SHIM.replace(r'node_modules\@anthropic-ai\claude-code\cli.js', r'..\outside.js')))
         self.assertIsNone(parse(self.shim('claude.cmd', CMD_SHIM.replace('cli.js', 'missing.js'))))
 
     def test_identity_hashes_shim_entry_and_launched_chain(self):
@@ -204,7 +205,8 @@ class NpmShimIdentityTests(unittest.TestCase):
     def test_unparsed_shim_is_recorded_alone_and_marked(self):
         shim = self.shim('claude.cmd', '@echo UNSAFE_SHIM_MUST_NOT_EXECUTE\n')
         identity = self.describe(shim)['identity']
-        self.assertEqual(identity['shim'], {'kind': 'npm-cmd', 'target_resolution': 'shim-only', 'target': None})
+        self.assertEqual(identity['shim'], {'kind': 'npm-cmd', 'target_resolution': 'shim-only', 'target': None,
+                                            'reason': 'unrecognized-form'})
         self.assertEqual(identity['sha256'], sha(shim))
 
     def test_shim_targeting_another_entry_than_the_launch_is_refused(self):
@@ -231,3 +233,157 @@ class NpmShimIdentityTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+# Round 1 (ruling R39): the backend is the trusted host judging the project, so it is found only through
+# absolute PATH entries, and the launch PATH carries no relative or empty entry.
+
+@unittest.skipIf(os.name == 'nt', 'POSIX relative PATH fixture')
+class RelativePathRefusalTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        base = Path(self.temp.name).resolve()
+        self.project = base / 'project'; self.elsewhere = base / 'elsewhere'; self.elsewhere.mkdir()
+        cwd = os.getcwd(); os.chdir(self.elsewhere); self.addCleanup(os.chdir, cwd)
+        native_models._BACKEND_CACHE.clear(); self.addCleanup(native_models._BACKEND_CACHE.clear)
+
+    def refused(self, path_value, copy):
+        stub(copy, '9.9', 'PROJECT')
+        with patch.dict(os.environ, {'PATH': path_value}), \
+                patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spy:
+            try:
+                native_models.ClaudeBackend(str(self.project)).executable_identity()
+            except native_models.NativeError as exc:
+                caught = exc
+            else:
+                caught = None
+        self.assertIsNotNone(caught, 'a project-supplied backend must not be pinned (%r)' % path_value)
+        self.assertEqual(caught.code, 'NATIVE_UNAVAILABLE')
+        self.assertIn('absolute PATH entry', str(caught))
+        self.assertEqual(launched(spy, copy), [])
+
+    def test_backend_found_only_through_a_relative_entry_is_unavailable(self):
+        self.refused('bin' + os.pathsep + '/usr/bin:/bin', self.project / 'bin/claude')
+        # Gates run the project's own commands and keep project-relative resolution.
+        from workflow_lib.subprocess_env import resolve_command
+        self.assertEqual(resolve_command(['claude'], self.project, {'PATH': 'bin'}), [str(self.project / 'bin/claude')])
+
+    def test_empty_and_dot_entries_are_not_searched(self):
+        for value in (os.pathsep + '/usr/bin:/bin', '/usr/bin:/bin' + os.pathsep, '.' + os.pathsep + '/usr/bin:/bin'):
+            with self.subTest(path=value):
+                self.refused(value, self.project / 'claude')
+
+    def test_worker_and_codex_launch_path_drop_relative_and_empty_entries(self):
+        value = os.pathsep.join(['bin', '', '.', '/usr/bin', 'node_modules/.bin', '/bin', ''])
+        with patch.dict(os.environ, {'PATH': value}):
+            self.assertEqual(native_models.worker_environment()['PATH'], '/usr/bin' + os.pathsep + '/bin')
+            self.assertEqual(native_models.codex_environment()['PATH'], '/usr/bin' + os.pathsep + '/bin')
+
+
+
+class WindowsSearchTests(unittest.TestCase):
+    """An explicit PATH x PATHEXT search with no implicit current directory, simulated on any OS."""
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        base = Path(self.temp.name).resolve()
+        self.cwd = base / 'cwd'; self.cwd.mkdir(); self.bin = base / 'bin'; self.bin.mkdir()
+        (self.cwd / 'claude.cmd').write_text('@echo cwd', encoding='utf-8')
+        cwd = os.getcwd(); os.chdir(self.cwd); self.addCleanup(os.chdir, cwd)
+
+    def search(self):
+        from workflow_lib import subprocess_env
+        self.assertTrue(hasattr(subprocess_env, 'find_executable'), 'backends need an explicit PATH search')
+        return subprocess_env.find_executable
+
+    def test_current_directory_is_never_searched(self):
+        find = self.search()
+        self.assertIsNone(find('claude', str(self.bin), platform_name='nt', pathext='.COM;.EXE;.BAT;.CMD'))
+        self.assertIsNone(find('claude', '', platform_name='nt', pathext='.COM;.EXE;.BAT;.CMD'))
+        self.assertIsNone(find('claude', '.' + os.pathsep + str(self.bin), platform_name='nt', pathext='.CMD'))
+
+    def test_pathext_order_and_entry_order_are_honoured(self):
+        find = self.search()
+        (self.bin / 'claude.ps1').write_text('x', encoding='utf-8')
+        self.assertIsNone(find('claude', str(self.bin), platform_name='nt', pathext='.EXE;.CMD'))
+        (self.bin / 'claude.cmd').write_text('x', encoding='utf-8')
+        (self.bin / 'claude.exe').write_bytes(b'x')
+        found = lambda ext: (find('claude', str(self.bin), platform_name='nt', pathext=ext) or '').lower()
+        self.assertEqual(found('.EXE;.CMD'), str(self.bin / 'claude.exe').lower())
+        self.assertEqual(found('.CMD;.EXE'), str(self.bin / 'claude.cmd').lower())
+        self.assertEqual(find('claude.ps1', str(self.bin), platform_name='nt', pathext='.EXE'), str(self.bin / 'claude.ps1'))
+
+    def test_windows_backend_in_the_current_directory_only_is_unavailable(self):
+        self.search()
+        with self.assertRaises(native_models.NativeError) as caught:
+            native_models.resolve_backend('claude', str(self.cwd), {'PATH': str(self.bin), 'PATHEXT': '.EXE;.CMD'}, platform_name='nt')
+        self.assertEqual(caught.exception.code, 'NATIVE_UNAVAILABLE')
+
+
+class WindowsNodeSearchTests(unittest.TestCase):
+    setUp, shim, describe = NpmShimIdentityTests.setUp, NpmShimIdentityTests.shim, NpmShimIdentityTests.describe
+
+    def test_node_is_found_on_the_launch_path(self):
+        import inspect
+        self.assertIn('path_value', inspect.signature(native_models.launch_identity).parameters)
+        launch_bin = self.prefix / 'launch-bin'; launch_bin.mkdir()
+        node = launch_bin / 'node.exe'; node.write_bytes(b'launch path node')
+        shim = self.shim('claude.cmd', CMD_SHIM)
+        with patch('workflow_lib.native_executables.shutil.which', return_value=str(self.node)):
+            launch = native_models.launch_identity('claude', shim, platform_name='nt', path_value=str(launch_bin))
+        self.assertEqual(launch['argv'], [str(node), str(self.entry)])
+        with patch('workflow_lib.native_executables.shutil.which', return_value=str(self.node)), \
+                self.assertRaises(native_models.NativeError):
+            native_models.launch_identity('claude', shim, platform_name='nt', path_value='.' + os.pathsep + '')
+
+    def test_escaping_shim_target_is_refused_and_missing_target_says_why(self):
+        outside = self.prefix.parent / ('outside-%s.js' % os.getpid()); outside.write_text('x', encoding='utf-8')
+        self.addCleanup(outside.unlink)
+        escaping = self.shim('claude.cmd', CMD_SHIM.replace(r'node_modules\@anthropic-ai\claude-code\cli.js', '..\\' + outside.name))
+        with self.assertRaises(ValueError):
+            native_executables.npm_shim_target(escaping)
+        with self.assertRaises(native_models.NativeError):
+            self.describe(escaping)
+        missing = self.shim('claude.cmd', CMD_SHIM.replace('cli.js', 'missing.js'))
+        self.assertEqual(self.describe(missing)['identity']['shim'],
+                         {'kind': 'npm-cmd', 'target_resolution': 'shim-only', 'target': None, 'reason': 'target-missing'})
+        unknown = self.shim('claude.cmd', '@echo UNSAFE_SHIM_MUST_NOT_EXECUTE\n')
+        self.assertEqual(self.describe(unknown)['identity']['shim']['reason'], 'unrecognized-form')
+
+
+class BareNameFallbackTests(unittest.TestCase):
+    def test_rpc_and_version_probe_require_a_pinned_argv(self):
+        def outcome(call):
+            try:
+                call()
+            except Exception as exc:
+                return exc
+        with patch.object(native_models.subprocess, 'Popen', side_effect=OSError('spawn')) as popen, \
+                patch.object(native_models, 'JsonLineProcess', side_effect=OSError('spawn')) as windows:
+            self.assertIsInstance(outcome(lambda: native_models.RPC('/nonexistent')), TypeError)
+        self.assertEqual((popen.call_count, windows.call_count), (0, 0))
+        with patch.object(native_models, 'run_bounded') as runner:
+            self.assertIsInstance(outcome(lambda: native_models._cli_version('claude', '.')), TypeError)
+        runner.assert_not_called()
+
+
+@unittest.skipIf(os.name == 'nt', 'POSIX stub executable')
+class ProbeStabilityTests(unittest.TestCase):
+    def test_run_probe_refuses_a_changed_backend_before_it_starts(self):
+        from workflow_lib.native_runtime import _probe
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve(); project = base / 'project'; project.mkdir()
+            codex = stub(base / 'bin/codex', '1.0.0', 'codex-cli', reads_stdin=False)
+            binding = {'binding_id': 'b1', 'revision': 1, 'host': 'codex', 'run_id': 'run', 'actor_id': 'a1',
+                       'project_dir': str(project)}
+            data = {'runs': {'run': {'model_receipts': {'earlier': {'backend': {
+                'path': str(codex), 'sha256': 'b' * 64, 'version': '1.0.0', 'host': 'codex'}}}}}}
+            native_models._BACKEND_CACHE.clear(); self.addCleanup(native_models._BACKEND_CACHE.clear)
+            with patch.dict(os.environ, {'PATH': str(codex.parent) + os.pathsep + '/usr/bin:/bin'}), \
+                    patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spy:
+                try:
+                    outcome = _probe(base / 'control', binding, 'implementation', False, data)
+                except WorkflowError as exc:
+                    outcome = exc
+            self.assertIsInstance(outcome, WorkflowError)
+            self.assertEqual(outcome.code, 'WORKER_BACKEND_CHANGED')
+            self.assertEqual(launched(spy, codex), [])
