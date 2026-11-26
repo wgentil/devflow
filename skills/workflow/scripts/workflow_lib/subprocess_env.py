@@ -76,8 +76,9 @@ def resolve_command(command: list[str], root: Path, env: dict[str, str]) -> list
     return [found, *command[1:]] if found else None
 
 
-SHELL_NAMES = ('sh', 'bash', 'zsh')
-INLINE_INTERPRETERS = ('sh', 'bash', 'zsh', 'python -c', 'node -e')
+SHELL_NAMES = ('sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish', 'cmd', 'powershell', 'pwsh')
+INLINE_INTERPRETERS = (*SHELL_NAMES, 'python -c', 'node -e')
+_SHELL_COMMAND_OPTIONS = ('-c', '/c', '/k', '-command')
 _PYTHON = re.compile(r'python(\d+(\.\d+)*)?(\.exe)?\Z')
 _NODE = re.compile(r'node(js)?(\.exe)?\Z')
 NOOP_SCRIPTS = ('true', ':', 'exit 0', 'exit')
@@ -239,7 +240,7 @@ def is_noop_command(command: list[str]) -> bool:
     name = _program(command)
     if name in ('true', ':') or [part.strip() for part in command] in (['exit', '0'], ['exit'], ['exit 0']):
         return True
-    return (name in SHELL_NAMES and len(command) == 3 and command[1] == '-c'
+    return (name in SHELL_NAMES and len(command) == 3 and command[1].lower() in _SHELL_COMMAND_OPTIONS
             and command[2].strip() in NOOP_SCRIPTS)
 
 

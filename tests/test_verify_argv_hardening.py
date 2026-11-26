@@ -228,6 +228,76 @@ class VerifyArgvTests(unittest.TestCase):
         self.assertEqual(forbidden_interpreter(["ENV", "Sh", "-c", "x"]), "sh")
         self.assertEqual(forbidden_interpreter(["Python3", "-c", "x"]), "python -c")
 
+    PLATFORM_SHELLS = {
+            "dash": (["dash", "-c", "x"], ["/usr/bin/DASH", "x.sh"]),
+            "ksh": (["ksh", "-c", "x"], ["/bin/KSH", "x.sh"]),
+            "mksh": (["mksh", "-c", "x"], ["/system/bin/mksh", "x.sh"]),
+            "fish": (["fish", "-c", "x"], ["/usr/local/bin/Fish", "--command", "x"]),
+            "cmd": (["cmd.exe", "/c", "x"], ["CMD", "/K", "x"], ["cmd", "/C", "x"], ["cmd", "/k", "x"],
+                    ["C:\\Windows\\System32\\cmd.exe", "/c", "x"], ["c:/windows/system32/CMD.EXE", "/c", "x"]),
+            "powershell": (["powershell.exe", "-Command", "x"], ["POWERSHELL", "-command", "x"],
+                           ["powershell", "-enc", "AAAA"], ["powershell", "-EncodedCommand", "AAAA"],
+                           ["powershell", "-File", "x.ps1"],
+                           ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "-c", "x"]),
+            "pwsh": (["pwsh", "-c", "x"], ["pwsh.exe", "-Command", "x"], ["PWSH", "-EC", "AAAA"],
+                     ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "-File", "x.ps1"],
+                     ["/usr/local/microsoft/powershell/7/pwsh", "-command", "x"]),
+    }
+
+    def check_platform_shell(self, name):
+        from workflow_lib.subprocess_env import forbidden_interpreter
+        for command in self.PLATFORM_SHELLS[name]:
+            with self.subTest(command=command[:2]):
+                self.assertEqual(forbidden_interpreter(command), name)
+                self.refused("VERIFY_INTERPRETER_FORBIDDEN", "RED", [*command, "test_target.py"])
+
+    def test_platform_shell_dash_refused(self):
+        self.check_platform_shell("dash")
+
+    def test_platform_shell_ksh_refused(self):
+        self.check_platform_shell("ksh")
+
+    def test_platform_shell_mksh_refused(self):
+        self.check_platform_shell("mksh")
+
+    def test_platform_shell_fish_refused(self):
+        self.check_platform_shell("fish")
+
+    def test_platform_shell_cmd_refused(self):
+        self.check_platform_shell("cmd")
+
+    def test_platform_shell_powershell_refused(self):
+        self.check_platform_shell("powershell")
+
+    def test_platform_shell_pwsh_refused(self):
+        self.check_platform_shell("pwsh")
+
+    def test_platform_shell_behind_launcher_and_scripts(self):
+        from workflow_lib.subprocess_env import forbidden_interpreter
+        self.assertEqual(forbidden_interpreter(["env", "pwsh", "-c", "x"]), "pwsh")
+        self.assertIsNone(forbidden_interpreter(["python3", "-B", "-m", "unittest", "cmd.py"]))
+
+    def test_platform_shell_noop_gates_are_noops(self):
+        from workflow_lib.subprocess_env import is_noop_command
+        for command in (["cmd", "/c", "exit 0"], ["CMD.EXE", "/C", "exit"], ["pwsh", "-c", "exit 0"],
+                        ["powershell.exe", "-Command", "exit 0"], ["dash", "-c", "true"], ["fish", "-c", ":"]):
+            with self.subTest(command=command):
+                self.assertTrue(is_noop_command(command))
+        self.assertFalse(is_noop_command(["cmd", "/c", "echo hi"]))
+
+    def test_allowlisted_platform_shell_accepted(self):
+        from workflow_lib.evidence import refuse_inline_interpreter
+        from workflow_lib.subprocess_env import validate_interpreter_allow
+        names = ["dash", "ksh", "mksh", "fish", "cmd", "powershell", "pwsh"]
+        try:
+            self.assertEqual(validate_interpreter_allow(names), names)
+        except WorkflowError as error:
+            self.fail(f"allow-list refused: {error}")
+        self.assertEqual(refuse_inline_interpreter(["C:\\Windows\\System32\\cmd.exe", "/c", "x"], ["cmd"]), "cmd")
+        self.assertEqual(refuse_inline_interpreter(["PWSH.EXE", "-Command", "x"], ["pwsh"]), "pwsh")
+        with self.assertRaises(WorkflowError):
+            refuse_inline_interpreter(["pwsh", "-c", "x"], ["cmd"])
+
     def test_dot_slash_mention_binds_in_runner_config(self):
         (self.repo / "tests").mkdir()
         (self.repo / "tests" / "a.py").write_text("# locked\n")
