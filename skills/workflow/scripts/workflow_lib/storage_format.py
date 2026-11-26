@@ -46,6 +46,8 @@ def checked_control_root(path, project_root: Path | None = None) -> Path:
     """
     raw = Path(os.path.abspath(Path(path).expanduser()))
     _assert_no_link(project_root, raw)
+    if project_root is not None:
+        _assert_no_link(None, raw)  # The project may be spelled through an alias; walk the chain of this spelling too.
     return raw.resolve()
 
 

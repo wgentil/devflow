@@ -90,6 +90,31 @@ class ControlRootHardeningTests(unittest.TestCase):
         initialize_project(self.project,None,'op-1',None)
         code,out=self._cli('state','verify','--root',str(self.project/'.devflow/control'))
         self.assertEqual((code,out.get('valid')),(0,True))
+    def test_project_alias_spelling_does_not_hide_ancestor_link(self):
+        elsewhere=self.base/'elsewhere';elsewhere.mkdir();self._link(self.project/'.devflow',elsewhere)
+        alias=self.base/'alias';self._link(alias,self.project)
+        with self.assertRaises(WorkflowError) as caught:initialize_project(alias,alias/'.devflow/control','op-1',None)
+        self.assertEqual(caught.exception.code,'STORAGE_PATH_INVALID')
+        self.assertEqual(list(elsewhere.iterdir()),[])
+        from workflow_lib import project_setup
+        with self.assertRaises(WorkflowError) as caught:
+            project_setup.initialize_project_documents(alias,{'mode':'project-only','documents':[]},'op-2',alias/'.devflow/control')
+        self.assertEqual(caught.exception.code,'STORAGE_PATH_INVALID')
+        self.assertEqual(list(elsewhere.iterdir()),[])
+    def test_reparse_point_counts_as_link_and_plain_directory_does_not(self):
+        import types,stat
+        def info(attributes,tag):return types.SimpleNamespace(st_mode=stat.S_IFDIR,st_file_attributes=attributes,st_reparse_tag=tag)
+        self.assertTrue(storage_format._is_link(info(0x400,0x20000000)))  # name-surrogate reparse point (junction, symlink)
+        self.assertFalse(storage_format._is_link(info(0x400,0x80000017)))  # other reparse tag
+        self.assertFalse(storage_format._is_link(info(0x10,0)))
+        junction=self.project/'.devflow/control';junction.mkdir(parents=True)
+        real=junction.lstat()
+        mocked=types.SimpleNamespace(st_mode=real.st_mode,st_file_attributes=0x400,st_reparse_tag=0x20000000)
+        original=Path.lstat
+        def fake(path,*args,**kwargs):return mocked if path==junction else original(path,*args,**kwargs)
+        with patch.object(Path,'lstat',fake),patch('os.path.isjunction',lambda p:str(p)==str(junction),create=True):
+            with self.assertRaises(WorkflowError) as caught:initialize_project(self.project,None,'op-1',None)
+            self.assertEqual(caught.exception.code,'STORAGE_PATH_INVALID')
     def test_untracked_root_still_works(self):
         result=initialize_project(self.project,None,'op-1',None)
         self.assertEqual(Path(result['control_root']),self.project/'.devflow/control')
