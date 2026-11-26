@@ -61,7 +61,8 @@ def launch_identity(host,located,*,platform_name=None,path_value):
     """The argv that runs `located` and the identity of each file it executes. Starts no process.
 
     POSIX runs the resolved file itself; for a `#!` script, `launch` hashes the interpreter (an absolute
-    `#!` path, or `env <name>` found on the launch PATH) and the script (ruling R41). On Windows `path`/`sha256` stay the resolved file (an npm
+    `#!` path, or `env <name>` found on the launch PATH) and the script (ruling R41), and `form` names what
+    `refuse_indirect_host` checks (ruling R42). On Windows `path`/`sha256` stay the resolved file (an npm
     `.cmd`/`.ps1` shim or an `.exe`); `launch` hashes the node.exe and package entry actually started, and
     `shim` hashes the entry the shim names when its text can be read statically, else marks it `shim-only`
     with a `reason`. `path_value` is the launch PATH, on whose absolute entries node.exe is found.
@@ -70,10 +71,11 @@ def launch_identity(host,located,*,platform_name=None,path_value):
     path=Path(located).resolve()
     identity={'path':str(path),'sha256':_sha256(path)}
     if platform_name!='nt':
-        interpreter,launchers=shebang_interpreter(path,path_value)
+        interpreter,launchers,named=shebang_interpreter(path,path_value)
         if interpreter is not None:
             identity['launch']=[{'path':item,'sha256':_sha256(item)} for item in (interpreter,str(path))]
-        return {'argv':[str(path)],'identity':identity,'launchers':launchers}
+        return {'argv':[str(path)],'identity':identity,'launchers':launchers,
+                'form':{'host':str(path),'interpreter':interpreter,'named':named}}
     try:argv=resolve_native_argv([str(path)],platform_name='nt',path=path_value)
     except OSError as exc:raise NativeError('unavailable',str(exc)) from exc
     if argv!=[str(path)]:identity['launch']=[{'path':item,'sha256':_sha256(item)} for item in argv]
@@ -93,32 +95,77 @@ _ENV_SPLIT=('-S','--split-string')
 
 
 def shebang_interpreter(path,path_value):
-    """The interpreter a POSIX `#!` host runs under, as its real path, plus the launcher (`env`) on the way.
+    """The interpreter a POSIX `#!` host runs under, as its real path, the launcher (`env`) on the way, and
+    the interpreter as the `#!` line names it.
 
-    (None, []) for a file without `#!` (a native binary). `#!/usr/bin/env [-S] [NAME=value ...] <name> ...`
+    (None, [], None) for a file without `#!`. `#!/usr/bin/env [-S] [NAME=value ...] <name> ...`
     finds `<name>` on the launch PATH's absolute entries, as the child's env will. Any other form that does not
     name an absolute interpreter is unavailable: an interpreter DevFlow cannot determine cannot be checked.
     """
     try:
         with open(path,'rb') as handle:head=handle.read(512)
     except OSError as exc:raise NativeError('unavailable','Native host executable is unavailable.') from exc
-    if not head.startswith(b'#!'):return None,[]
+    if not head.startswith(b'#!'):return None,[],None
     try:tokens=head[2:].split(b'\n',1)[0].decode('utf-8').split()
     except UnicodeError:tokens=[]
     unknown=NativeError('unavailable','The native host\'s #! interpreter could not be determined; install a host whose '
                         'interpreter is an absolute path or `env <name>`.')
     if not tokens or not os.path.isabs(tokens[0]):raise unknown
-    if os.path.basename(tokens[0])!='env':return os.path.realpath(tokens[0]),[]
+    if os.path.basename(tokens[0])!='env':return os.path.realpath(tokens[0]),[],tokens[0]
     arguments=tokens[1:]
     if arguments and arguments[0] in _ENV_SPLIT:arguments=arguments[1:]
     elif arguments and arguments[0].startswith('-S'):arguments=[arguments[0][2:],*arguments[1:]]
-    while arguments and '=' in arguments[0] and not arguments[0].startswith('-'):arguments=arguments[1:]
+    while arguments and '=' in arguments[0] and not arguments[0].startswith('-'):
+        # The child's env applies the assignment before its search, so PATH would move it (ruling R42).
+        if arguments[0].split('=',1)[0]=='PATH':
+            raise NativeError('unavailable','The native host\'s #! line sets PATH for its interpreter, so DevFlow cannot '
+                              'tell which interpreter runs; '+_INDIRECT_REMEDY)
+        arguments=arguments[1:]
     if not arguments or arguments[0].startswith('-'):raise unknown
     found=find_executable(arguments[0],path_value)
     if found is None:
         raise NativeError('unavailable','The native host\'s interpreter '+arguments[0]+' is not on an absolute PATH entry; '
                           'add its directory as an absolute PATH entry.')
-    return os.path.realpath(found),[tokens[0]]
+    return os.path.realpath(found),[tokens[0]],arguments[0]
+
+
+# Mach-O (thin, both byte orders, 32/64-bit; fat), ELF and PE (MZ) headers.
+_NATIVE_MAGIC=(b'\xfe\xed\xfa\xce',b'\xce\xfa\xed\xfe',b'\xfe\xed\xfa\xcf',b'\xcf\xfa\xed\xfe',b'\xca\xfe\xba\xbe',
+               b'\xbe\xba\xfe\xca',b'\xca\xfe\xba\xbf',b'\xbf\xba\xfe\xca',b'\x7fELF',b'MZ')
+_SHELL=re.compile(r'(?:sh|bash|zsh|dash|ksh|mksh|pdksh|ash|csh|tcsh|fish|yash|posh|busybox)[\d.]*')
+_INDIRECT_REMEDY=('install the host with the npm or native installer, or put a real `node` binary first on an absolute '
+                  'PATH entry outside the project.')
+
+
+def native_executable(path):
+    """Whether the file is a native executable (Mach-O, ELF or PE), by its magic bytes."""
+    try:
+        with open(path,'rb') as handle:head=handle.read(4)
+    except OSError:return False
+    return head.startswith(_NATIVE_MAGIC)
+
+
+def refuse_indirect_host(host,launch):
+    """A POSIX host is a native executable, or a `#!` script whose interpreter is one and not a shell (ruling R42).
+
+    A shell wrapper (pnpm's `#!/bin/sh … exec node …`) or a script interpreter (an asdf-style shim) picks the
+    program it runs from PATH or project config at run time, past what DevFlow resolved and hashed.
+    """
+    form=launch.get('form')
+    if form is None:return
+    interpreter=form['interpreter']
+    if interpreter is None:
+        if not native_executable(form['host']):
+            raise NativeError('unavailable','Native host executable '+host+' is neither a native executable nor a #! script; '
+                              +_INDIRECT_REMEDY)
+        return
+    names={os.path.basename(name) for name in (interpreter,form['named'])}
+    if any(_SHELL.fullmatch(name) for name in names):
+        raise NativeError('unavailable','Native host executable '+host+' is a shell wrapper ('+interpreter+'), which can run '
+                          'any program PATH names; '+_INDIRECT_REMEDY)
+    if not native_executable(interpreter):
+        raise NativeError('unavailable','Native host executable '+host+' runs under '+interpreter+', which is not a native '
+                          'executable (a version-manager shim or another script); '+_INDIRECT_REMEDY)
 
 
 def resolve_backend(host,project,environment=None,*,platform_name=None,protected_roots=()):
@@ -138,6 +185,7 @@ def resolve_backend(host,project,environment=None,*,platform_name=None,protected
                           'empty PATH entries are not searched for hosts, so add its directory as an absolute PATH entry.')
     launch=launch_identity(host,found,platform_name=platform_name,path_value=search)
     refuse_project_supplied(host,launch,[project,*protected_roots])
+    refuse_indirect_host(host,launch)
     return launch
 
 

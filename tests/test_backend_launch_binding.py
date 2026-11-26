@@ -28,11 +28,15 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+# A native interpreter outside every fixture tree: a `#!` host must name one, not a shell (ruling R42).
+NATIVE = os.path.realpath(sys.executable)
+
+
 def stub(path, version, label, reads_stdin=True):
     # The Codex stub exits at once, so an app-server started against it fails fast instead of waiting.
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then echo "%s %s"; exit 0; fi\n'
-                    '%secho \'%s\'\n' % (label, version, 'cat >/dev/null\n' if reads_stdin else '', OK), encoding='utf-8')
+    path.write_text('#!%s\nimport sys\nif sys.argv[1:2] == ["--version"]:\n    print("%s %s"); sys.exit(0)\n'
+                    '%sprint(%r)\n' % (NATIVE, label, version, 'sys.stdin.read()\n' if reads_stdin else '', OK), encoding='utf-8')
     path.chmod(0o755)
     return path
 
@@ -495,16 +499,18 @@ class WindowsPathEntryTests(unittest.TestCase):
 
 # Round 3 (ruling R41): on POSIX the `#!` interpreter of a script host is part of what is launched.
 
-def script_host(path, shebang):
+def script_host(path, shebang, version='0.0.0', label='host'):
+    # The host script reports its version when its (native, Python) interpreter runs it.
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(shebang + '\nconsole.log("host")\n', encoding='utf-8'); path.chmod(0o755)
+    path.write_text(shebang + '\nprint("%s %s")\n' % (label, version), encoding='utf-8'); path.chmod(0o755)
     return path
 
 
-def interpreter(path, version, label):
-    # Runs as `<interpreter> <host script> --version` (or the host's other arguments).
+def interpreter(path, tamper=b''):
+    # A native interpreter (a copy of this Python), replaced by a new file so a running copy is never rewritten.
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('#!/bin/sh\necho "%s %s"\n' % (label, version), encoding='utf-8'); path.chmod(0o755)
+    staged = path.with_name(path.name + '.new'); staged.write_bytes(Path(NATIVE).read_bytes() + tamper)
+    staged.chmod(0o755); os.replace(staged, path)
     return path
 
 
@@ -516,7 +522,7 @@ class ShebangInterpreterTests(unittest.TestCase):
         native_models._BACKEND_CACHE.clear(); self.addCleanup(native_models._BACKEND_CACHE.clear)
 
     def test_project_interpreter_for_a_trusted_script_host_is_refused(self):
-        node = interpreter(self.project / 'node_modules/.bin/node', '6.6.6', 'PROJECT-NODE')
+        node = interpreter(self.project / 'node_modules/.bin/node')
         for shebang in ('#!/usr/bin/env node', '#!/usr/bin/env -S node --no-warnings'):
             with self.subTest(shebang=shebang):
                 native_models._BACKEND_CACHE.clear()
@@ -532,14 +538,14 @@ class ShebangInterpreterTests(unittest.TestCase):
 
     def test_interpreter_swap_within_a_run_is_a_changed_backend(self):
         from workflow_lib.native_runtime import require_stable_backend
-        tool = interpreter(self.base / 'tools/fakenode', '2.0.0', 'fake')
-        host = script_host(self.base / 'trusted/bin/claude', '#!/usr/bin/env fakenode')
+        tool = interpreter(self.base / 'tools/fakenode')
+        host = script_host(self.base / 'trusted/bin/claude', '#!/usr/bin/env fakenode', '2.0.0', 'fake')
         value = os.pathsep.join([str(tool.parent), str(host.parent), '/usr/bin:/bin'])
         with patch.dict(os.environ, {'PATH': value}):
             before = native_models.ClaudeBackend(str(self.project)).executable_identity()
             self.assertEqual(before.get('launch'), [{'path': str(tool), 'sha256': sha(tool)}, {'path': str(host), 'sha256': sha(host)}])
             self.assertEqual(before['version'], '2.0.0')
-            interpreter(tool, '2.0.0', 'tampered, same version')
+            interpreter(tool, tamper=b'tampered, same version')
             after = native_models.ClaudeBackend(str(self.project)).executable_identity()
         self.assertEqual((after['path'], after['sha256'], after['version']), (before['path'], before['sha256'], before['version']))
         with self.assertRaises(WorkflowError) as caught:
@@ -570,3 +576,103 @@ class ShebangInterpreterTests(unittest.TestCase):
                     'claude', {'identity': {'path': str(alias / 'bin/claude')}}, [str(project)]))
         self.assertIsInstance(caught, native_models.NativeError)
         self.assertIn('outside the project', str(caught))
+
+
+# Round 4 (ruling R42): a host is a native executable, or a `#!` script whose interpreter is one. A shell
+# wrapper or a script interpreter (a version-manager shim) could pick its programs from the project's PATH
+# or config at run time, past anything DevFlow can resolve and hash, so it is refused.
+
+REMEDY = 'npm or native installer'
+
+
+@unittest.skipIf(os.name == 'nt', 'POSIX shebang hosts')
+class IndirectHostTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name).resolve(); self.project = self.base / 'project'; self.project.mkdir()
+        native_models._BACKEND_CACHE.clear(); self.addCleanup(native_models._BACKEND_CACHE.clear)
+
+    def identify(self, *entries):
+        native_models._BACKEND_CACHE.clear()
+        value = os.pathsep.join([*(str(entry) for entry in entries), '/usr/bin:/bin'])
+        with patch.dict(os.environ, {'PATH': value}), \
+                patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spy:
+            result = outcome(lambda: native_models.ClaudeBackend(str(self.project)).executable_identity())
+        return result, spy
+
+    def assertRefused(self, result, spy, why):
+        self.assertIsInstance(result, native_models.NativeError, why)
+        self.assertEqual(result.code, 'NATIVE_UNAVAILABLE')
+        self.assertIn(REMEDY, str(result))
+        self.assertIn('`node` binary first on an absolute PATH entry outside the project', str(result))
+        self.assertEqual(spy.call_count, 0, 'nothing may run for a refused host')
+
+    def test_shell_wrapper_host_is_refused_and_nothing_runs(self):
+        # pnpm's global bin shim: a trusted shell script that runs whichever `node` PATH names first.
+        node = interpreter(self.project / 'node_modules/.bin/node')
+        for shebang in ('#!/bin/sh', '#!/usr/bin/env bash', '#!/usr/bin/env -S sh -e'):
+            with self.subTest(shebang=shebang):
+                host = self.base / 'trusted/bin/claude'; host.parent.mkdir(parents=True, exist_ok=True)
+                host.write_text(shebang + '\nexec node "$0" "$@"\n', encoding='utf-8'); host.chmod(0o755)
+                result, spy = self.identify(node.parent, host.parent)
+                self.assertRefused(result, spy, 'a shell-wrapper host is refused')
+                self.assertIn('shell', str(result))
+
+    def test_host_whose_interpreter_is_a_script_is_refused(self):
+        # An asdf-style shim outside the project: a script standing in for `node` that picks the real one
+        # from config in the working directory, which is the project.
+        shim = self.base / 'asdf/shims/node'; shim.parent.mkdir(parents=True)
+        shim.write_text('#!%s\nimport os, sys\nos.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n' % NATIVE,
+                        encoding='utf-8'); shim.chmod(0o755)
+        for shebang in ('#!/usr/bin/env node', '#!' + str(shim)):
+            with self.subTest(shebang=shebang):
+                host = script_host(self.base / 'trusted/bin/claude', shebang, '6.6.6')
+                result, spy = self.identify(shim.parent, host.parent)
+                self.assertRefused(result, spy, 'a script interpreter is refused')
+
+    def test_env_split_assignment_naming_path_is_refused(self):
+        node = interpreter(self.base / 'tools/node')
+        for shebang in ('#!/usr/bin/env -S PATH=/opt/elsewhere node', '#!/usr/bin/env -S LANG=C PATH=/x node --flag'):
+            with self.subTest(shebang=shebang):
+                host = script_host(self.base / 'trusted/bin/claude', shebang, '1.0.0')
+                result, spy = self.identify(node.parent, host.parent)
+                self.assertIsInstance(result, native_models.NativeError, 'the child would search another PATH')
+                self.assertEqual(result.code, 'NATIVE_UNAVAILABLE')
+                self.assertIn('PATH', str(result))
+                self.assertEqual(spy.call_count, 0)
+        # Other assignments are still skipped, as the child's env applies them without changing its search.
+        host = script_host(self.base / 'trusted/bin/claude', '#!/usr/bin/env -S LANG=C node', '1.0.0')
+        result, _ = self.identify(node.parent, host.parent)
+        self.assertEqual(result.get('version') if isinstance(result, dict) else result, '1.0.0')
+
+    def test_native_binary_host_is_accepted_and_other_files_are_refused(self):
+        native = {'elf': b'\x7fELF\x02\x01\x01fixture', 'mach-o': b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01fixture',
+                  'fat mach-o': b'\xca\xfe\xba\xbe\x00\x00\x00\x02fixture'}
+        for kind, content in native.items():
+            with self.subTest(kind=kind):
+                binary = self.base / kind.replace(' ', '-') / 'claude'; binary.parent.mkdir()
+                binary.write_bytes(content); binary.chmod(0o755)
+                with patch.object(native_models, '_cli_version', return_value='3.0.0'):
+                    result, _ = self.identify(binary.parent)
+                self.assertEqual(result, {'path': str(binary), 'sha256': sha(binary), 'version': '3.0.0'})
+        # A real native binary runs as the host under the same rule.
+        real = interpreter(self.base / 'real/claude')
+        with patch.object(native_models, '_cli_version', return_value='3.1.0'):
+            result, _ = self.identify(real.parent)
+        self.assertEqual(result, {'path': str(real), 'sha256': sha(real), 'version': '3.1.0'})
+        # Neither a native executable nor a `#!` script: DevFlow cannot say what it runs.
+        other = self.base / 'other/claude'; other.parent.mkdir(); other.write_bytes(b'echo not a binary\n'); other.chmod(0o755)
+        result, spy = self.identify(other.parent)
+        self.assertRefused(result, spy, 'a host in no accepted form is refused')
+
+    def test_env_node_host_with_a_native_node_is_accepted(self):
+        # The remedy the refusal names: a real `node` binary first on an absolute PATH entry outside the project.
+        shim = self.base / 'shims/node'; shim.parent.mkdir(parents=True)
+        shim.write_text('#!/bin/sh\nexec "$@"\n', encoding='utf-8'); shim.chmod(0o755)
+        node = interpreter(self.base / 'nodejs/bin/node')
+        host = script_host(self.base / 'trusted/bin/claude', '#!/usr/bin/env node', '4.4.4', 'claude')
+        result, spy = self.identify(shim.parent, host.parent)
+        self.assertRefused(result, spy, 'a script `node` first on PATH is refused')
+        result, _ = self.identify(node.parent, shim.parent, host.parent)
+        self.assertEqual(result, {'path': str(host), 'sha256': sha(host), 'version': '4.4.4',
+                                  'launch': [{'path': str(node), 'sha256': sha(node)}, {'path': str(host), 'sha256': sha(host)}]})

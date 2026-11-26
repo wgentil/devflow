@@ -151,8 +151,13 @@ control root or a registered repository is refused (`NATIVE_UNAVAILABLE`) even t
 install the backend outside the project. Such absolute entries stay on the worker PATH for its tooling. For a
 `#!` script host on POSIX, the interpreter (an absolute `#!` path, or `env <name>` found on the launch PATH) is
 held to the same rule and hashed into the receipt's `launch`, so a same-version interpreter swap within a run is
-`WORKER_BACKEND_CHANGED`; an interpreter that cannot be determined is unavailable. Containment compares file
-identity, so letter case and links do not matter. Receipts record the host `backend` (path, sha256, version); a different
+`WORKER_BACKEND_CHANGED`; an interpreter that cannot be determined is unavailable. A POSIX host must be a native
+executable (Mach-O or ELF), or a `#!` script whose interpreter is one: a shell wrapper (such as pnpm's
+`#!/bin/sh … exec node …`), an interpreter that is itself a script (such as an asdf shim) and an `env -S` line that
+sets PATH are refused (`NATIVE_UNAVAILABLE`); install with the npm or native installer, or put a real `node` binary
+first on an absolute PATH entry outside the project. Known limit: a version-manager shim that is a native binary
+and picks `node` from project config (mise- or Volta-style) is accepted, and the `node` it picks is not hashed.
+Containment compares file identity, so letter case and links do not matter. Receipts record the host `backend` (path, sha256, version); a different
 executable within a run is refused with `WORKER_BACKEND_CHANGED` before a native invocation or run
 model probe starts any host process, the Codex app-server included.
 The Codex app-server gets the minimal environment plus, when set, CODEX_HOME,

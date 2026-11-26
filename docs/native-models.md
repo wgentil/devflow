@@ -199,7 +199,10 @@ blocks startup. The host and node.exe are searched on drive-letter or UNC PATH e
 (quotes removed) in PATHEXT order, never the current directory, and are refused with
 `NATIVE_UNAVAILABLE` when their real path, the shim target or node.exe lies inside the
 project, control root or a registered repository; install the backend outside the project.
-On POSIX a `#!` host's interpreter gets the same check and its own `launch` hash. Installed-host evidence and remaining acceptance
+On POSIX a `#!` host's interpreter gets the same check and its own `launch` hash; the host must be a native
+executable or a `#!` script whose interpreter is one, so shell wrappers and script interpreters (asdf-style
+shims) are refused. Known limit: a native shim binary that picks `node` from project config (mise-style) is not
+detected. Installed-host evidence and remaining acceptance
 gates are listed in [Windows validation](windows-validation.md).
 
 ```mermaid
