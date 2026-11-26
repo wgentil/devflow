@@ -19,10 +19,10 @@ HOSTILE = {'PATH': '/bin', 'HOME': '/home/x', 'LANG': 'C', 'GITHUB_TOKEN': 'secr
            'CLAUDE_CODE_EFFORT_LEVEL': 'low', 'CLAUDE_CODE_SUBAGENT_MODEL': 'm', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE': '1'}
 
 
-def launch(access='read-only', prompt='Return a bounded review.', **kwargs):
+def launch(access='read-only', prompt='Return a bounded review.', environment=None, stdout=OK, **kwargs):
     from workflow_lib.native_models import ClaudeBackend
-    result = Mock(returncode=0, stdout=OK, stderr='')
-    with patch.dict(os.environ, HOSTILE, clear=True), \
+    result = Mock(returncode=0, stdout=stdout, stderr='')
+    with patch.dict(os.environ, {**HOSTILE, **(environment or {})}, clear=True), \
             patch('workflow_lib.native_models.run_bounded', return_value=result) as runner:
         backend = ClaudeBackend(tempfile.gettempdir())
         output = backend.invoke(RESOLVED, prompt, 'actor', access, 30, **kwargs)
@@ -55,6 +55,21 @@ class WorkerIsolationTests(unittest.TestCase):
         self.assertEqual(set(env), {'PATH', 'HOME', 'LANG', 'CLAUDE_CODE_EFFORT_LEVEL',
                                     'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE'})
         self.assertNotIn('GITHUB_TOKEN', env)
+
+    def test_worker_env_passes_claude_auth_config_and_network_names(self):
+        # Ruling R25: Claude needs its config, API auth, endpoint, proxy and CA settings when set.
+        names = {'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
+                 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy',
+                 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE'}
+        env = launch(environment={name: 'v' for name in names})[0].call_args.kwargs['env']
+        self.assertEqual(set(env), {'PATH', 'HOME', 'LANG', 'CLAUDE_CODE_EFFORT_LEVEL',
+                                    'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE', *names})
+
+    def test_worker_env_never_passes_github_tokens(self):
+        env = launch(environment={'GH_TOKEN': 'gh', 'ANTHROPIC_API_KEY': 'k'})[0].call_args.kwargs['env']
+        self.assertIn('ANTHROPIC_API_KEY', env)
+        self.assertNotIn('GITHUB_TOKEN', env)
+        self.assertNotIn('GH_TOKEN', env)
 
     def test_write_worker_has_no_bash_without_allowlist(self):
         argv = launch('workspace-write')[0].call_args.args[0]

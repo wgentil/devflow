@@ -18,7 +18,7 @@ from .model_discovery import discovery_key, cached_discovery, store_discovery
 from .host_models import delegated_configuration
 from .host_route_controls import execution_path_capabilities, collect_claude_overrides, CLAUDE_OVERRIDES
 from .releases import PACKAGE_ROOT
-from .subprocess_env import pick, WORKER_BASE_NAMES, WORKER_WINDOWS_NAMES
+from .subprocess_env import pick, WORKER_BASE_NAMES, WORKER_CLAUDE_NAMES, WORKER_WINDOWS_NAMES
 from .process_transport import JsonLineProcess, bounded_capture, stop_tree
 from .native_executables import resolve_native_argv
 
@@ -58,9 +58,9 @@ def _path_rule(tool,path):
 
 
 def worker_environment(environment=None):
-    """Only what the host needs to run, plus the routing overrides the adapter reports."""
+    """Only what the host needs to run and reach its API, plus the routing overrides the adapter reports."""
     environment=os.environ if environment is None else environment
-    names=[*WORKER_BASE_NAMES]
+    names=[*WORKER_BASE_NAMES,*WORKER_CLAUDE_NAMES]
     if os.name=='nt':names+=WORKER_WINDOWS_NAMES
     return pick((*names,*CLAUDE_OVERRIDES),environment)
 

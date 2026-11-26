@@ -223,6 +223,9 @@ class RunnerEnvTests(unittest.TestCase):
         self.assertEqual(subprocess_env.WORKER_BASE_NAMES, ("PATH", "HOME", "LANG"))
         self.assertIs(native_models.WORKER_BASE_NAMES, subprocess_env.WORKER_BASE_NAMES)
         self.assertIs(native_models.WORKER_WINDOWS_NAMES, subprocess_env.WORKER_WINDOWS_NAMES)
+        self.assertTrue(hasattr(subprocess_env, "WORKER_CLAUDE_NAMES"), "worker-only names belong in subprocess_env")
+        self.assertIs(getattr(native_models, "WORKER_CLAUDE_NAMES", None), subprocess_env.WORKER_CLAUDE_NAMES)
+        self.assertNotIn("CLAUDE_CONFIG_DIR", subprocess_env.BASE_NAMES)  # worker-only, not gate/test commands
         self.assertNotIn("SYSTEMROOT", inspect.getsource(native_models))
         windows = set(subprocess_env.WINDOWS_NAMES)
         self.assertTrue({"SYSTEMROOT", "COMSPEC", "PATHEXT", "WINDIR", "SystemDrive", "ProgramData", "ProgramFiles",

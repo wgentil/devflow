@@ -11,6 +11,11 @@ from .store import WorkflowError
 # The model-worker allow-list; native_models imports these unchanged.
 WORKER_BASE_NAMES = ('PATH', 'HOME', 'LANG')
 WORKER_WINDOWS_NAMES = ('SYSTEMROOT', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP')
+# Worker-only (ruling R25): Claude's config, API auth and endpoint, proxy and CA settings, passed when set.
+# GitHub credentials (GITHUB_TOKEN, GH_TOKEN) are never worker names.
+WORKER_CLAUDE_NAMES = ('CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
+                       'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy',
+                       'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE')
 BASE_NAMES = (*WORKER_BASE_NAMES, 'LC_ALL', 'TMPDIR')
 WINDOWS_NAMES = (*WORKER_WINDOWS_NAMES, 'COMSPEC', 'PATHEXT', 'WINDIR', 'SystemDrive', 'ProgramData', 'ProgramFiles')
 _NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*\Z')

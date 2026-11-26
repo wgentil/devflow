@@ -141,7 +141,8 @@ and journal actual host model observations; Claude effective effort is unknown.
 Claude workers launch isolated: prompt on stdin, `--setting-sources ""`, a `--settings`
 file that disables hooks and allows only the working directory (plus read-only access to
 the control root's `context-artifacts` and the repositories a review package cites), a minimal environment
-(PATH, HOME, LANG and the three Claude routing overrides) and no Bash unless an
+(PATH, HOME, LANG, the three Claude routing overrides and, when set, CLAUDE_CONFIG_DIR,
+ANTHROPIC_API_KEY/AUTH_TOKEN/BASE_URL, proxy and CA settings; never GITHUB_TOKEN or GH_TOKEN) and no Bash unless an
 allowlist is given. Receipts record the host `backend` (path, sha256, version); a
 different executable within a run is refused with `WORKER_BACKEND_CHANGED`.
 See [native usage and recovery](native-models.md).
