@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from .bounded_io import read_capped
 from .store import WorkflowError
 
 CATEGORIES = {'platform', 'coding-standards', 'architecture', 'test-strategy', 'release-process', 'design-system', 'application-contracts'}
@@ -98,7 +99,10 @@ def _rules(repo: Path, manifest: dict, source: str) -> dict:
                                           capture_output=True, timeout=30)
                 if previous.returncode == 0:
                     baseline = previous.stdout
-            raw = canonical_document_bytes(target.read_bytes(), baseline=baseline)
+            data, omitted = read_capped(target)
+            if omitted:
+                raise WorkflowError('INVALID_GOVERNING_DOCS', 'document exceeds the read limit', {'omission': omitted})
+            raw = canonical_document_bytes(data, baseline=baseline)
             content = raw.decode('utf-8')
         except (OSError, UnicodeError) as exc:
             raise WorkflowError('INVALID_GOVERNING_DOCS', 'document cannot be read') from exc

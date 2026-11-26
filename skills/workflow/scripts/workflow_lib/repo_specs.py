@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from .bounded_io import read_capped
 from .specs import content_hash, render_spec, render_legacy_spec, validate_spec
 from .store import WorkflowError
 
@@ -46,12 +47,15 @@ def read_spec_pair(repo: Path, relative_json: str) -> dict:
     repo = Path(repo).resolve()
     json_path, md_path = _paths(repo, relative_json)
     try:
-        raw = json_path.read_bytes()
-        markdown = md_path.read_bytes()
+        raw, omitted = read_capped(json_path)
+        markdown, omitted_md = (None, None) if omitted else read_capped(md_path)
     except FileNotFoundError as exc:
         raise WorkflowError('SPEC_PAIR_MISSING', 'both specification JSON and Markdown files are required') from exc
     except OSError as exc:
         raise WorkflowError('SPEC_PAIR_UNREADABLE', str(exc)) from exc
+    if omitted or omitted_md:
+        raise WorkflowError('SPEC_PAIR_OVER_LIMIT', 'specification file exceeds the read limit',
+                            {'omission': omitted or omitted_md})
     try:
         spec = json.loads(raw)
     except (ValueError, UnicodeError) as exc:

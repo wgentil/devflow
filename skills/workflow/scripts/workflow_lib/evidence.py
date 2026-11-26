@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from .bounded_io import update_from_file
 from .context import literal_repo_path
 import subprocess
 import time
@@ -68,7 +69,7 @@ def repository_fingerprint(location: Path) -> dict:
             if not path.is_relative_to(repo) or not path.is_file():
                 raise WorkflowError("INVALID_REPOSITORY_PATH", "untracked path leaves the repository")
             digest.update(name.encode("utf-8"))
-            digest.update(path.read_bytes())
+            update_from_file(digest, path)
     except FileNotFoundError as exc:
         if exc.filename == "git":
             raise WorkflowError("REPOSITORY_FINGERPRINT_FAILED",

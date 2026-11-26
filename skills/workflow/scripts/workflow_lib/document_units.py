@@ -8,6 +8,7 @@ import re
 import subprocess
 from urllib.parse import unquote, urlsplit
 
+from .bounded_io import read_capped
 from .git_paths import resolve_repo_path
 from .store import WorkflowError
 
@@ -143,7 +144,10 @@ def select_document_units(sources: dict, selections: list[dict], policy: dict) -
         if sid not in loaded:
             try:
                 if str(path) not in files:
-                    raw = path.read_bytes()
+                    raw, omitted = read_capped(path)
+                    if omitted:
+                        raise WorkflowError('CONTEXT_SOURCE_OVER_LIMIT', f'required source {sid} exceeds the read limit',
+                                            {'omission': omitted})
                     files[str(path)] = (raw, raw.decode('utf-8'))
                 raw, text = files[str(path)]
             except (OSError, UnicodeError) as exc:

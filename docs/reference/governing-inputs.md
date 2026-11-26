@@ -27,6 +27,11 @@ the same after image cannot authorize restoration from a different baseline.
 Committing an already accepted edit preserves its approval. A legacy receipt
 without recoverable baseline bytes fails closed if its Git baseline differs.
 
+Governing documents, document units and repository specification files larger
+than 1 MiB are not loaded; the read fails with an omission record
+(`READ_LIMIT_EXCEEDED`, path, byte count). Repository fingerprints stream
+untracked files, so their digests are unchanged and have no size limit.
+
 ### Guided document setup
 After host initialization, inspect the `document_setup` result. Offer project-only
 (the default), attach an existing organization Git URL, or create a local organization

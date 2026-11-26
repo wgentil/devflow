@@ -45,6 +45,7 @@ def _required_proof(run: dict, item: dict, live: bool = True) -> dict | None:
         return None
     expected = {"code": {"GREEN"}, "iac": {"iac-apply"},
                 "agent-config": {"agent-evaluation-post"}}.get(item.get("kind"), set())
+    fingerprints: dict = {}  # one fingerprint per repository location for this gate evaluation
     for proof_id, proof in run.get("verifier_proofs", {}).items():
         evidence = run.get("verification_proofs", {}).get(proof.get("evidence_id", proof_id), {})
         kind = evidence.get("kind")
@@ -68,7 +69,9 @@ def _required_proof(run: dict, item: dict, live: bool = True) -> dict | None:
             try:
                 from .evidence import repository_fingerprint
                 repo = run.get("repositories", {}).get(evidence.get("repo_id"), {})
-                current = repository_fingerprint(Path(repo["location"])) if repo.get("location") else {}
+                if repo.get("location") and repo["location"] not in fingerprints:
+                    fingerprints[repo["location"]] = repository_fingerprint(Path(repo["location"]))
+                current = fingerprints.get(repo.get("location"), {})
             except _validator_errors() as exc:
                 _validator_failure('required-proof repository fingerprint', exc)
                 current = {}
@@ -81,6 +84,7 @@ def _required_proof(run: dict, item: dict, live: bool = True) -> dict | None:
 
 def hardening_ready(run: dict, live: bool = True) -> bool:
     from .evidence import repository_fingerprint
+    fingerprints: dict = {}  # one fingerprint per repository location for this gate evaluation
     for identifier in run.get('required_hardening_gates', []):
         proof = run.get('hardening_proofs', {}).get(identifier, {})
         if proof.get('passed') is not True or proof.get('config_hash') != run.get('hardening_config_hash'):
@@ -89,7 +93,9 @@ def hardening_ready(run: dict, live: bool = True) -> bool:
             continue
         repo = run.get('repositories', {}).get(proof.get('repo_id'), {})
         try:
-            if repository_fingerprint(Path(repo['location'])) != proof.get('repository_fingerprint'):
+            if repo['location'] not in fingerprints:
+                fingerprints[repo['location']] = repository_fingerprint(Path(repo['location']))
+            if fingerprints[repo['location']] != proof.get('repository_fingerprint'):
                 return False
         except _validator_errors() as exc:
             _validator_failure('hardening repository fingerprint', exc)
