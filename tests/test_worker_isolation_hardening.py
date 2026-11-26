@@ -15,6 +15,9 @@ from workflow_lib.store import WorkflowError
 RESOLVED = {'provider': 'anthropic', 'model': 'claude-fixture', 'effort': 'medium'}
 OK = json.dumps({'session_id': 's', 'result': 'done', 'modelUsage': {'claude-fixture': {}}})
 IDENTITY = {'path': '/opt/claude', 'sha256': 'a' * 64, 'version': '1.2.3'}
+# The resolved host for tests that double the CLI at the run_bounded boundary.
+FIXTURE_LAUNCH = patch('workflow_lib.native_models.resolve_backend',
+                       lambda host, project, environment=None: {'argv': [host], 'identity': {'path': '/fixture/' + host, 'sha256': '0' * 64}})
 HOSTILE = {'PATH': '/bin', 'HOME': '/home/x', 'LANG': 'C', 'GITHUB_TOKEN': 'secret', 'AWS_SECRET_ACCESS_KEY': 'x',
            'CLAUDE_CODE_EFFORT_LEVEL': 'low', 'CLAUDE_CODE_SUBAGENT_MODEL': 'm', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE': '1'}
 
@@ -23,7 +26,7 @@ def launch(access='read-only', prompt='Return a bounded review.', environment=No
     from workflow_lib.native_models import ClaudeBackend
     result = Mock(returncode=0, stdout=stdout, stderr='')
     with patch.dict(os.environ, {**HOSTILE, **(environment or {})}, clear=True), \
-            patch('workflow_lib.native_models.run_bounded', return_value=result) as runner:
+            patch('workflow_lib.native_models.run_bounded', return_value=result) as runner, FIXTURE_LAUNCH:
         backend = ClaudeBackend(tempfile.gettempdir())
         output = backend.invoke(RESOLVED, prompt, 'actor', access, 30, **kwargs)
     return runner, output
@@ -126,7 +129,7 @@ class WorkerIsolationTests(unittest.TestCase):
         base = '--agents --agent --model --effort --tools --output-format --strict-mcp-config '
         def probe(extra):
             with patch('workflow_lib.native_models.run_bounded', return_value=Mock(returncode=0, stdout=base + extra, stderr='')), \
-                    patch('workflow_lib.native_models._cli_version', return_value='1'):
+                    patch('workflow_lib.native_models._cli_version', return_value='1'), FIXTURE_LAUNCH:
                 return ClaudeBackend('.').discover()['capabilities']['configure']
         self.assertFalse(probe(''))
         self.assertTrue(probe('--setting-sources --settings --disable-slash-commands'))
@@ -147,10 +150,12 @@ class WorkerIsolationTests(unittest.TestCase):
         self.assertNotIn('Read(//%s/**)' % control_root.lstrip('/'), allow)
 
     def test_probes_use_the_worker_environment(self):
+        from workflow_lib import native_models
         from workflow_lib.native_models import ClaudeBackend, _cli_version
+        native_models._BACKEND_CACHE.clear()  # a memoised version would skip the --version probe under test
         ok = Mock(returncode=0, stdout=json.dumps({'loggedIn': True}), stderr='')
         with patch.dict(os.environ, HOSTILE, clear=True), \
-                patch('workflow_lib.native_models.run_bounded', return_value=ok) as runner:
+                patch('workflow_lib.native_models.run_bounded', return_value=ok) as runner, FIXTURE_LAUNCH:
             backend = ClaudeBackend('.')
             backend.identity(); backend.discover(); _cli_version('claude', '.')
         self.assertGreaterEqual(runner.call_count, 4)

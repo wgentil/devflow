@@ -64,8 +64,9 @@ def claude_cli(controlled_factory, calls):
     return run
 
 
-def fixture_identity(host, project):
-    return {'path': '/fixture/bin/' + host, 'sha256': '0' * 64, 'version': '2.1.300'}
+def fixture_launch(host, project, environment=None):
+    # The resolved host; its version comes from the synthetic CLI's --version answer (2.1.300).
+    return {'argv': [host], 'identity': {'path': '/fixture/bin/' + host, 'sha256': '0' * 64}}
 
 
 _WALKTHROUGH = {}
@@ -103,7 +104,7 @@ def claude_walkthrough(layout=2):
         'review_authorization_hash': proposal['proposal_hash']} for p in PERSPECTIVES}}
     calls = []
     with patch('workflow_lib.native_models.run_bounded', claude_cli(controlled, calls)), \
-            patch('workflow_lib.native_models.backend_identity', fixture_identity), \
+            patch('workflow_lib.native_models.resolve_backend', fixture_launch), \
             patch('workflow_lib.native_runtime.CodexBackend', CodexUnavailable), \
             patch('workflow_lib.session_models.CodexBackend', CodexUnavailable):
         result = run_orchestration(root, request, 'claude-walkthrough', 30)

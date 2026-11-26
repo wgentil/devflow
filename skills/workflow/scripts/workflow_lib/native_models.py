@@ -18,16 +18,18 @@ from .model_discovery import discovery_key, cached_discovery, store_discovery
 from .host_models import delegated_configuration
 from .host_route_controls import execution_path_capabilities, collect_claude_overrides, CLAUDE_OVERRIDES
 from .releases import PACKAGE_ROOT
-from .subprocess_env import minimal_env, pick, WORKER_BASE_NAMES, WORKER_CLAUDE_NAMES, WORKER_CODEX_NAMES, WORKER_WINDOWS_NAMES
+from .subprocess_env import minimal_env, pick, resolve_command, WORKER_BASE_NAMES, WORKER_CLAUDE_NAMES, WORKER_CODEX_NAMES, WORKER_WINDOWS_NAMES
 from .process_transport import JsonLineProcess, bounded_capture, stop_tree
-from .native_executables import resolve_native_argv
+from .native_executables import npm_shim_target, resolve_native_argv
 
 MAX_OUTPUT=2*1024*1024
 
 
 def _cli_version(binary, project):
+    """The version a host argv reports: a bare name, or the pinned argv a backend resolved."""
+    argv = [binary] if isinstance(binary, str) else list(binary)
     try:
-        result = run_bounded([binary, '--version'], project, 5, env=worker_environment())
+        result = run_bounded([*argv, '--version'], project, 5, env=worker_environment())
     except NativeError:
         return None
     match = re.search(r'\d+(?:\.\d+)+', result.stdout) if result.returncode == 0 else None
@@ -36,11 +38,9 @@ def _cli_version(binary, project):
 _BACKEND_CACHE={}
 
 
-def backend_identity(host,project):
-    """Resolve the host executable once and describe it by path, content hash and version."""
-    located=shutil.which(host)
-    if not located:raise NativeError('unavailable','Native host executable is unavailable.')
-    path=Path(located).resolve()
+def _sha256(path):
+    """Content hash of one launched file, memoised by path, mtime and size."""
+    path=Path(path)
     try:stat=path.stat();key=(str(path),stat.st_mtime_ns,stat.st_size)
     except OSError as exc:raise NativeError('unavailable','Native host executable is unavailable.') from exc
     if key not in _BACKEND_CACHE:
@@ -49,8 +49,71 @@ def backend_identity(host,project):
             with path.open('rb') as handle:
                 for chunk in iter(lambda:handle.read(1<<20),b''):digest.update(chunk)
         except OSError as exc:raise NativeError('unavailable','Native host executable is unavailable.') from exc
-        _BACKEND_CACHE[key]={'path':str(path),'sha256':digest.hexdigest(),'version':_cli_version(host,project)}
-    return dict(_BACKEND_CACHE[key])
+        _BACKEND_CACHE[key]=digest.hexdigest()
+    return _BACKEND_CACHE[key]
+
+
+def launch_identity(host,located,*,platform_name=None):
+    """The argv that runs `located` and the identity of each file it executes. Starts no process.
+
+    POSIX runs the resolved file itself. On Windows `path`/`sha256` stay the resolved file (an npm
+    `.cmd`/`.ps1` shim or an `.exe`); `launch` hashes the node.exe and package entry actually started, and
+    `shim` hashes the entry the shim names when its text can be read statically, else marks it `shim-only`.
+    """
+    platform_name=os.name if platform_name is None else platform_name
+    path=Path(located).resolve()
+    identity={'path':str(path),'sha256':_sha256(path)}
+    if platform_name!='nt':return {'argv':[str(path)],'identity':identity}
+    try:argv=resolve_native_argv([str(path)],platform_name='nt')
+    except OSError as exc:raise NativeError('unavailable',str(exc)) from exc
+    if argv!=[str(path)]:identity['launch']=[{'path':item,'sha256':_sha256(item)} for item in argv]
+    if path.suffix.lower() in {'.cmd','.bat','.ps1'}:
+        target=npm_shim_target(path)
+        if target is not None and str(target)!=argv[-1]:
+            raise NativeError('unavailable','The npm shim names a different entry than its package declares.')
+        identity['shim']={'kind':'npm-ps1' if path.suffix.lower()=='.ps1' else 'npm-cmd',
+                          'target_resolution':'static' if target is not None else 'shim-only',
+                          'target':{'path':str(target),'sha256':_sha256(target)} if target is not None else None}
+    return {'argv':argv,'identity':identity}
+
+
+def resolve_backend(host,project,environment=None):
+    """Resolve the host once, as its launch will: the launch environment's PATH, with relative entries
+    taken from the project directory the host runs in (never this process's working directory)."""
+    env=(codex_environment if host=='codex' else worker_environment)(environment)
+    found=resolve_command([host],Path(project),env)
+    if not found:raise NativeError('unavailable','Native host executable is unavailable.')
+    return launch_identity(host,found[0])
+
+
+def _host_version(launch,project):
+    key=('version',json.dumps(launch['identity'],sort_keys=True),tuple(launch['argv']))
+    if key not in _BACKEND_CACHE:_BACKEND_CACHE[key]=_cli_version(launch['argv'],project)
+    return _BACKEND_CACHE[key]
+
+
+def backend_identity(host,project):
+    """Resolve the host executable once and describe it by path, content hash and version."""
+    launch=resolve_backend(host,project)
+    return {**launch['identity'],'version':_host_version(launch,project)}
+
+
+class _PinnedHost:
+    """Resolves its host once; every process the backend starts runs that argv."""
+    host=None
+    _launch=None
+    def launch(self):
+        if self._launch is None:self._launch=resolve_backend(self.host,self.project)
+        return self._launch
+    def executable_identity(self,check=None):
+        """Path and hashes go to `check` before any host process runs; then the pinned argv reports its version."""
+        launch=self.launch();identity=dict(launch['identity'])
+        if check is not None:check(identity)
+        identity['version']=_host_version(launch,self.project)
+        return identity
+    def host_version(self):
+        try:return _host_version(self.launch(),self.project)
+        except NativeError:return None
 
 
 def _path_rule(tool,path):
@@ -271,9 +334,16 @@ def select_agent_message_output(items):
                              'reason_code': 'SINGLE_FINAL_ANSWER'}
 
 
-class CodexBackend:
-    def __init__(self,project,rpc=None):self.project=str(project);self.rpc=rpc or RPC(project);self.configured=None
-    def executable_identity(self):return backend_identity('codex',self.project)
+class CodexBackend(_PinnedHost):
+    host='codex'
+    def __init__(self,project,rpc=None):self.project=str(project);self._rpc=rpc;self.configured=None
+    @property
+    def rpc(self):
+        # Started on first use, so the executable can be checked before the app-server exists.
+        if self._rpc is None:self._rpc=RPC(self.project,[*self.launch()['argv'],'app-server'])
+        return self._rpc
+    @rpc.setter
+    def rpc(self,value):self._rpc=value
     def identity(self):
         result=self.rpc.request('account/read',{'refreshToken':False});account=result.get('account')
         if account is None and result.get('requiresOpenaiAuth',True):raise NativeError('auth')
@@ -298,7 +368,7 @@ class CodexBackend:
             if cursor in seen:raise NativeError('unavailable','Native model pagination is inconsistent.')
             seen.add(cursor)
         else:raise NativeError('context','Native model inventory exceeds supported pages.')
-        return {'capabilities':{'configure':True,'observe':True,'execution_paths':execution_path_capabilities(True,True),'models':list(models),'efforts':sorted({e for values in efforts.values() for e in values}),'model_efforts':efforts},'discovery':{'models':models,'model_revisions':revisions,'host_version':_cli_version('codex',self.project),'source':'codex-app-server-model-list'}}
+        return {'capabilities':{'configure':True,'observe':True,'execution_paths':execution_path_capabilities(True,True),'models':list(models),'efforts':sorted({e for values in efforts.values() for e in values}),'model_efforts':efforts},'discovery':{'models':models,'model_revisions':revisions,'host_version':self.host_version(),'source':'codex-app-server-model-list'}}
     def configure(self,resolved,brief,access='read-only'):
         settings=self.rpc.request('config/read',{'includeLayers':False,'cwd':self.project}).get('config',{})
         servers=settings.get('mcp_servers',{}) if isinstance(settings,dict) else {}
@@ -329,14 +399,15 @@ class CodexBackend:
                 if turn.get('status')!='completed':raise NativeError(error_kind(turn.get('error') or 'unavailable'))
                 output, selection = select_agent_message_output(self.agent_messages)
                 return {**self.configured,'status':'interrupted' if rerouted else 'completed','error_kind':'unavailable' if rerouted else None,'reason_code':'MODEL_SUBSTITUTED' if rerouted else 'NATIVE_INVOCATION_COMPLETED','output':output,'agent_messages':deepcopy(self.agent_messages),'report_selection':selection,'usage':usage}
-    def close(self):self.rpc.close()
+    def close(self):
+        if self._rpc is not None:self._rpc.close()
 
 
-class ClaudeBackend:
+class ClaudeBackend(_PinnedHost):
+    host='claude'
     def __init__(self,project):self.project=str(project)
-    def executable_identity(self):return backend_identity('claude',self.project)
     def identity(self):
-        result=run_bounded(['claude','auth','status','--json'],self.project,15,env=worker_environment())
+        result=run_bounded([*self.launch()['argv'],'auth','status','--json'],self.project,15,env=worker_environment())
         if result.returncode:raise NativeError('auth')
         try:account=json.loads(result.stdout)
         except ValueError as exc:raise NativeError('auth','Claude auth status is unavailable.') from exc
@@ -346,9 +417,9 @@ class ClaudeBackend:
         stamp=account if stable else {'authMethod':account.get('authMethod'),'connection':uuid.uuid4().hex}
         return {'account_key':hashlib.sha256(json.dumps(stamp,sort_keys=True).encode()).hexdigest(),'cacheable':stable}
     def discover(self):
-        result=run_bounded(['claude','--help'],self.project,15,env=worker_environment())
+        result=run_bounded([*self.launch()['argv'],'--help'],self.project,15,env=worker_environment())
         supported=result.returncode==0 and all(flag in result.stdout for flag in ('--agents','--agent','--model','--effort','--tools','--output-format','--strict-mcp-config','--setting-sources','--settings','--disable-slash-commands'))
-        return {'capabilities':{'configure':supported,'observe':False,'execution_paths':execution_path_capabilities(supported,False),'models':[],'efforts':['low','medium','high','xhigh','max'] if supported else [],'model_efforts':{}},'discovery':{'models':{},'model_revisions':{},'host_version':_cli_version('claude',self.project),'source':'selected-model-native-launch-required','overrides':collect_claude_overrides(os.environ)}}
+        return {'capabilities':{'configure':supported,'observe':False,'execution_paths':execution_path_capabilities(supported,False),'models':[],'efforts':['low','medium','high','xhigh','max'] if supported else [],'model_efforts':{}},'discovery':{'models':{},'model_revisions':{},'host_version':self.host_version(),'source':'selected-model-native-launch-required','overrides':collect_claude_overrides(os.environ)}}
     def invoke(self,resolved,prompt,actor,access='read-only',timeout=300,bash_allowlist=(),read_roots=()):
         name='devflow-'+hashlib.sha256(actor.encode()).hexdigest()[:16]
         rendered=delegated_configuration({'status':'allow','resolved':resolved},'claude',name)
@@ -357,7 +428,7 @@ class ClaudeBackend:
         tools='' if access=='none' else 'Read,Glob,Grep' if access=='read-only' else 'Read,Glob,Grep,Edit,Write'+(',Bash' if bash else '')
         permissions={'defaultMode':'dontAsk','additionalDirectories':[],'allow':[_path_rule('Read',self.project)]+[_path_rule('Read',r) for r in read_roots]+([_path_rule('Edit',self.project),_path_rule('Write',self.project)] if access=='workspace-write' else [])}
         settings={'disableAllHooks':True,'permissions':permissions}
-        argv=['claude','-p','--setting-sources','','--settings',json.dumps(settings,separators=(',',':')),'--agents',json.dumps(agents,separators=(',',':')),'--agent',name,'--model',resolved['model'],'--effort',resolved['effort'],'--output-format','json','--tools',tools,'--permission-mode','dontAsk','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--no-session-persistence','--disable-slash-commands']
+        argv=[*self.launch()['argv'],'-p','--setting-sources','','--settings',json.dumps(settings,separators=(',',':')),'--agents',json.dumps(agents,separators=(',',':')),'--agent',name,'--model',resolved['model'],'--effort',resolved['effort'],'--output-format','json','--tools',tools,'--permission-mode','dontAsk','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--no-session-persistence','--disable-slash-commands']
         if bash:argv.extend(['--allowedTools',','.join(f'Bash({rule})' for rule in bash)])
         result=run_bounded(argv,self.project,timeout,env=worker_environment(),input=prompt.encode('utf-8'))
         if result.returncode:raise NativeError(error_kind(result.stderr+' '+result.stdout))

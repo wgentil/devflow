@@ -29,7 +29,9 @@ class NativeModelTests(unittest.TestCase):
         rpc.request.return_value = {'data': [{'model': 'alias',
                                               'supportedReasoningEfforts': [{'reasoningEffort': 'high'}]}],
                                     'nextCursor': None}
-        with patch('workflow_lib.native_models._cli_version', return_value='1.2.3'):
+        launch = lambda host, project, environment=None: {'argv': [host], 'identity': {'path': '/fixture/' + host, 'sha256': '0' * 64}}
+        with patch('workflow_lib.native_models._cli_version', return_value='1.2.3'), \
+                patch('workflow_lib.native_models.resolve_backend', launch):
             context = self.backend()(tempfile.gettempdir(), rpc=rpc).discover()
         self.assertEqual(context['discovery']['host_version'], '1.2.3')
         self.assertNotIn('alias', context['discovery']['model_revisions'])
@@ -44,7 +46,8 @@ class NativeModelTests(unittest.TestCase):
         from workflow_lib.native_models import ClaudeBackend
         from unittest.mock import Mock
         result=Mock(returncode=0,stdout=json.dumps({'session_id':'actual-session','result':'done','modelUsage':{'claude-fixture':{}}}),stderr='')
-        with patch('workflow_lib.native_models.run_bounded',return_value=result) as runner:
+        launch=lambda host,project,environment=None:{'argv':[host],'identity':{'path':'/fixture/'+host,'sha256':'0'*64}}
+        with patch('workflow_lib.native_models.run_bounded',return_value=result) as runner,patch('workflow_lib.native_models.resolve_backend',launch):
             backend=ClaudeBackend(tempfile.gettempdir());output=backend.invoke({'provider':'anthropic','model':'claude-fixture','effort':'medium'},'Return a bounded review.','actor;$(echo nope)','read-only',30)
         argv=runner.call_args.args[0];self.assertEqual(argv[0],'claude');self.assertIn('--agents',argv);self.assertIn('--agent',argv)
         self.assertEqual(output['observed']['model'],'claude-fixture');self.assertIsNone(output['observed']['effort']);self.assertEqual(output['observation_source'],'declared');self.assertEqual(output['declared'],{'provider':'anthropic','model':'claude-fixture','effort':'medium'})

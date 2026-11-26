@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 
 PACKAGES = {'codex': '@openai/codex', 'claude': '@anthropic-ai/claude-code'}
@@ -28,7 +29,7 @@ def resolve_native_argv(argv: list[str], *, platform_name: str | None = None) ->
         raise OSError(f'{host} executable is unavailable')
     if executable.suffix.lower() == '.exe':
         return [str(executable.resolve()), *argv[1:]]
-    if executable.suffix.lower() not in {'.cmd', '.bat'}:
+    if executable.suffix.lower() not in {'.cmd', '.bat', '.ps1'}:
         raise OSError(f'{host} needs a native executable or recognized npm launcher')
     # Read package metadata, never the wrapper's command text.
     candidates = [executable.parent / 'node_modules' / PACKAGES[host]]
@@ -64,3 +65,29 @@ def resolve_native_argv(argv: list[str], *, platform_name: str | None = None) ->
     if not node or Path(node).suffix.lower() != '.exe' or not Path(node).is_file():
         raise OSError(f'{host} npm installation requires a native Node executable')
     return [str(Path(node).resolve()), str(entry), *argv[1:]]
+
+
+# The quoted script path in npm's generated wrappers: "%dp0%\..." or "%~dp0\..." (cmd), "$basedir/..." (ps1).
+_SHIM_TARGET = re.compile(r'"(?:%dp0%|%~dp0|\$basedir)[\\/]([^"%$]+)"')
+
+
+def npm_shim_target(shim) -> Path | None:
+    """The package entry a standard npm `.cmd`/`.ps1` wrapper starts, read as text and never evaluated.
+
+    None when the wrapper is not the standard form, names no single entry, or names one that is missing
+    or outside the `node_modules` the wrapper belongs to (its sibling, or its parent for a local `.bin`).
+    """
+    shim = Path(shim)
+    try:
+        text = shim.read_text(encoding='utf-8')
+    except (OSError, UnicodeError):
+        return None
+    targets = {match.replace('\\', '/') for match in _SHIM_TARGET.findall(text)}
+    targets = {target for target in targets if target.lower() not in {'node.exe', 'node'}}
+    if len(targets) != 1:
+        return None
+    modules = (shim.parent.parent if shim.parent.name.lower() == '.bin' else shim.parent / 'node_modules').resolve()
+    entry = (shim.parent / targets.pop()).resolve()
+    if not entry.is_relative_to(modules) or not entry.is_file():
+        return None
+    return entry

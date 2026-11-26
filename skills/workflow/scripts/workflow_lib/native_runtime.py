@@ -99,10 +99,16 @@ def _native_lease(path):
 
 
 def require_stable_backend(run,host,identity):
-    """A run keeps the first recorded host executable; a different one needs a new run."""
+    """A run keeps the first recorded host executable; a different one needs a new run.
+
+    An identity without `version` (checked before the host has run at all) compares path and hashes only.
+    The Windows launch chain and shim target compare when the earlier receipt recorded them too.
+    """
     for receipt in run.get('model_receipts',{}).values():
         prior=receipt.get('backend')
-        if isinstance(prior,dict) and prior.get('host',host)==host and any(prior.get(k)!=identity.get(k) for k in ('path','sha256','version')):
+        if not isinstance(prior,dict) or prior.get('host',host)!=host:continue
+        keys=[k for k in ('path','sha256','version') if k in identity or k!='version']+[k for k in ('launch','shim') if k in prior]
+        if any(prior.get(k)!=identity.get(k) for k in keys):
             raise WorkflowError('WORKER_BACKEND_CHANGED','Native host executable changed within this run; start a new run to use it.')
 
 
@@ -377,6 +383,10 @@ def invoke(root,request,operation_id):
                 review_package=require_package(run.get('review_packages',{}).get(binding['package_hash']))
             native_input = invocation_context(binding, stage, full_view, prompt, context_limit)
             backend=(CodexBackend if binding['host']=='codex' else ClaudeBackend)(binding['project_dir'])
+            # Resolve and check the executable before any host process (Codex app-server or --version) starts.
+            pinned=getattr(backend,'executable_identity',None)
+            pinned=pinned(check=lambda found:require_stable_backend(run,binding['host'],found)) if callable(pinned) else None
+            if isinstance(pinned,dict):require_stable_backend(run,binding['host'],pinned)
             context=discover(root,binding,request.get('refresh',False) or task_facts is not None,backend)
             if controlled_review:
                 from .review_dispatch import resolve_workflow_review

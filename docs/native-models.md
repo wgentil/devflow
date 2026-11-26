@@ -190,7 +190,11 @@ package's declared entry and starts that JavaScript file with native `node.exe`.
 Node is required for this npm form; native `.exe` installs do not require it.
 Missing, ambiguous or escaping package entries block startup. Arguments remain
 literal, including spaces, Unicode and shell metacharacters. Batch wrappers are
-never evaluated by the transport. Installed-host evidence and remaining acceptance
+never evaluated by the transport. The receipt `backend` keeps the shim's path and
+sha256, adds `launch` (sha256 of the node.exe and entry started) and `shim`: the entry
+named by a standard npm `.cmd`/`.ps1` line, hashed when read statically, or
+`target_resolution: shim-only`. A shim naming another entry than the package blocks
+startup. Installed-host evidence and remaining acceptance
 gates are listed in [Windows validation](windows-validation.md).
 
 ```mermaid
