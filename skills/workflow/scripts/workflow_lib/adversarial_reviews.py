@@ -71,9 +71,11 @@ def validate_adversarial_review(subject:dict,package:dict,review:dict)->dict:
     except WorkflowError as exc:
         if passing:raise
         compliance={'status':'block','reason_code':exc.code,'message':str(exc)}
+    from .pr_reviews import reviewer_findings
+    sealed={**review,'findings':reviewer_findings(package,review['findings'])}
     receipt=subject.get('model_receipts',{}).get(review.get('model_invocation_id'),{})
     if receipt.get('review_report_hash'):
-        need(receipt['review_report_hash']==semantic_report_hash(review),'Recorded report differs from actual reviewer output.')
+        need(receipt['review_report_hash']==semantic_report_hash(sealed),'Recorded report differs from actual reviewer output.')
     if passing:
         need(not diagnostic and prerequisites['status']=='allow','Diagnostic work or missing prerequisites cannot grant a pass.')
         reviewed=review.get('reviewed_inputs');expected=package.get('review_inputs')
@@ -83,7 +85,7 @@ def validate_adversarial_review(subject:dict,package:dict,review:dict)->dict:
         need(review.get('review_input_ref')==review_input_id(package),'Acknowledge the exact complete package artifact; a hash-only brief is insufficient.')
         receipt=subject.get('model_receipts',{}).get(review.get('model_invocation_id'),{})
         need(receipt.get('diagnostic') is False,'A diagnostic invocation cannot be relabelled as an accepted pass.')
-        need(receipt.get('review_report_hash')==semantic_report_hash(review),'Recorded report differs from the actual independent reviewer output.')
+        need(receipt.get('review_report_hash')==semantic_report_hash(sealed),'Recorded report differs from the actual independent reviewer output.')
         for finding in findings:
             need(finding['severity'] not in {'critical','important'},'Unresolved critical/important findings prevent a pass.')
             if finding['severity'] in {'minor','info'}:

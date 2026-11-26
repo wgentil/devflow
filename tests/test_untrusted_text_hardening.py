@@ -108,6 +108,20 @@ class UntrustedEnvelopeTests(unittest.TestCase):
         review = record_pr_review(run, 'pkg', reviewer, report)
         self.assertNotIn('source_tags', review['findings'][0])
 
+    def test_legacy_package_keeps_reviewer_human_decision(self):
+        run, reviewer, report = self._package(external=False)
+        report['verdict'] = 'changes-requested'
+        report['findings'][0]['human_decision'] = {'x': 1}
+        review = record_pr_review(run, 'pkg', reviewer, report)
+        self.assertEqual(review['findings'][0].get('human_decision'), {'x': 1})
+
+    def test_enveloped_package_refuses_reviewer_source_tags(self):
+        run, reviewer, report = self._package()
+        report['verdict'] = 'changes-requested'
+        report['findings'][0]['source_tags'] = ['internal']
+        with self.assertRaisesRegex(ValueError, 'source_tags are assigned by DevFlow'):
+            record_pr_review(run, 'pkg', reviewer, report)
+
     def test_external_finding_cannot_trigger_auto_repair(self):
         from skills.workflow.scripts.workflow_lib.pr_reviews import record_pr_human_decision
         run, reviewer, report = self._package()

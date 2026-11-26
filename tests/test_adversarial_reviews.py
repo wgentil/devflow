@@ -10,7 +10,7 @@ class AdversarialReviewTests(unittest.TestCase):
         self.assertIsNotNone(importlib.util.find_spec('workflow_lib.adversarial_reviews'))
         from workflow_lib import adversarial_reviews
         return adversarial_reviews
-    def fixture(self,role='item'):
+    def fixture(self,role='item',envelope=False):
         from test_test_challenges import ChallengeTests
         from workflow_lib.review_dispatch import specialist_scope
         from workflow_lib.implementation_contracts import contract_binding
@@ -25,6 +25,7 @@ class AdversarialReviewTests(unittest.TestCase):
         if role=='pr':
             package['changed_files']=['test.py']
             package['snapshot']={'checks':[{'status':'completed','conclusion':'success'}],'mergeable':True}
+            if envelope:package['untrusted_envelope']=1
         package['package_hash']=digest(package)
         subject['review_packages']={package['package_hash']:package};subject['model_receipts']={}
         reports=[]
@@ -277,6 +278,40 @@ class AdversarialReviewTests(unittest.TestCase):
                 'invocation_ref':report['invocation_ref'],'model_invocation_id':report['model_invocation_id'],'tool_available':True},report)
             _apply_event(state,{'kind':'review.recorded','payload':{'run_id':'r','review':actual}})
             self.assertEqual(self.api().review_coverage(state['data']['runs']['r'],'pr')['complete'],index==3)
+
+    def test_enveloped_pr_findings_seal_untagged_then_tag_and_replay(self):
+        from workflow_lib.pr_reviews import record_pr_review
+        from workflow_lib.store import _apply_event,_empty
+        subject,package,reports=self.fixture('pr',envelope=True)
+        code=next(r for r in reports if r['perspective']=='code')
+        code.update(verdict='changes-requested',findings=[{'id':'f1','severity':'minor','path':'test.py','line':1,
+            'reason':'r','acceptance_condition':'c','evidence_refs':['e'],'failure_scenario':'s','impact':'i','requested_correction':'fix'}])
+        subject['model_receipts'][code['model_invocation_id']]['review_report_hash']=self.api().semantic_report_hash(code)
+        base=copy.deepcopy(subject);state=_empty();state['data']['runs']={'r':subject};events=[]
+        for report in reports:
+            try:actual=record_pr_review(state['data']['runs']['r'],package['package_hash'],{'role':'pr','actor_id':report['actor_id'],
+                'invocation_ref':report['invocation_ref'],'model_invocation_id':report['model_invocation_id'],'tool_available':True},report)
+            except WorkflowError as exc:self.fail('sealed reviewer output refused: '+str(exc))
+            event={'kind':'review.recorded','payload':{'run_id':'r','review':actual}}
+            _apply_event(state,copy.deepcopy(event));events.append(event)
+        live=state['data']['runs']['r']
+        stored=next(r for r in live['reviews']['pr'] if r['perspective']=='code')
+        self.assertEqual(stored['findings'][0]['source_tags'],['external'])
+        self.assertEqual([f.get('source_tags') for f in live['unresolved_findings']],[['external']])
+        self.assertEqual(live['external_finding_packages'],{'f1':package['package_hash']})
+        self.assertEqual(self.api().review_coverage(live,'pr')['invalid'],{'code':'changes-requested'})
+        replay=_empty();replay['data']['runs']={'r':copy.deepcopy(base)}
+        for event in events:_apply_event(replay,copy.deepcopy(event),replay=True)
+        self.assertEqual(replay['data']['runs']['r']['reviews'],live['reviews'])
+        self.assertEqual(replay['data']['runs']['r']['unresolved_findings'],live['unresolved_findings'])
+        self.assertEqual(replay['data']['runs']['r']['external_finding_packages'],live['external_finding_packages'])
+        tampered=copy.deepcopy(events[0]);tampered['payload']['review']['findings'][0]['source_tags']=['external','x']
+        forged=_empty();forged['data']['runs']={'r':copy.deepcopy(base)}
+        with self.assertRaises(WorkflowError):_apply_event(forged,tampered,replay=True)
+        code['findings'][0]['severity']='info'
+        with self.assertRaisesRegex(WorkflowError,'differs from actual reviewer output'):
+            record_pr_review(copy.deepcopy(base),package['package_hash'],{'role':'pr','actor_id':code['actor_id'],
+                'invocation_ref':code['invocation_ref'],'model_invocation_id':code['model_invocation_id'],'tool_available':True},code)
 
     def test_pr_report_contract_retains_the_exact_pr_verdict_vocabulary(self):
         contract=self.api().report_contract('pr')

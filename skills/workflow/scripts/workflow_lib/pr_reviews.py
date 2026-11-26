@@ -258,8 +258,11 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
     findings = report.get('findings')
     if not isinstance(findings, list):
         raise ValueError('PR findings must be an array')
-    findings = [{k: v for k, v in row.items() if k != 'human_decision'} if isinstance(row, dict) else row
-                for row in findings]
+    enveloped = bool(package.get('untrusted_envelope'))
+    if enveloped:
+        # Reviewers cannot self-decide or assert provenance for hosted-text findings.
+        findings = [{k: v for k, v in row.items() if k != 'human_decision'} if isinstance(row, dict) else row
+                    for row in findings]
     ids = set()
     for finding in findings:
         if (not isinstance(finding, dict) or not isinstance(finding.get('id'), str)
@@ -272,6 +275,8 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
                 or not finding['acceptance_condition'].strip()):
             raise ValueError('PR finding needs unique ID, severity, location, reason, and acceptance condition')
         ids.add(finding['id'])
+        if enveloped and 'source_tags' in finding:
+            raise ValueError('PR finding source_tags are assigned by DevFlow for enveloped packages')
         if finding.get('source_tags') is not None and (not isinstance(finding['source_tags'], list)
                 or any(not isinstance(tag, str) for tag in finding['source_tags'])):
             raise ValueError('PR finding source_tags must be a list of strings')
@@ -287,8 +292,10 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
                        for option in finding['options'])
                 or len({option['choice'] for option in finding['options']}) != len(finding['options'])):
             raise ValueError('human decision needs distinct choices and consequences')
-    if package.get('untrusted_envelope'):
-        findings = [{**row, 'source_tags': sorted({*(row.get('source_tags') or []), 'external'})} for row in findings]
+    # The external tag is DevFlow provenance added after the reviewer's output; the
+    # model receipt seal is checked over reviewer_findings (the untagged form).
+    if enveloped:
+        findings = [{**row, 'source_tags': ['external']} for row in findings]
     if report['verdict'] in {'changes-requested', 'human-decision-required'} and not findings:
         raise ValueError('nonpassing PR verdict needs findings')
     blockers = report.get('blockers', [])
@@ -351,6 +358,18 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
         from .oracle_acceptance import validate_oracle_acceptance
         body['semantic_approvals']=validate_oracle_acceptance(run,package,body)
     return body
+
+
+def reviewer_findings(package: dict, findings):
+    """Recover the reviewer's untagged findings from a stored PR review record.
+
+    Only the exact tag record_pr_review adds is removed, so any other stored
+    source_tags value still differs from the sealed reviewer output."""
+    if package.get('role') != 'pr' or not package.get('untrusted_envelope') or not isinstance(findings, list):
+        return findings
+    return [{k: v for k, v in row.items() if k != 'source_tags'}
+            if isinstance(row, dict) and row.get('source_tags') == ['external'] else row
+            for row in findings]
 
 
 def record_pr_human_decision(run: dict, package_hash: str, actor_id: str,

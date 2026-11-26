@@ -438,14 +438,14 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
                            for key in ("review_id", "actor_id", "invocation_ref"))):
             raise WorkflowError("INVALID_EVENT", "review record has invalid role, verdict, or actor reference")
         if review['role'] == 'pr':
-            from .pr_reviews import record_pr_review
+            from .pr_reviews import record_pr_review, reviewer_findings
             try:
                 expected = record_pr_review(run, package_hash,
                     {'role': 'pr', 'actor_id': review['actor_id'],
                      'invocation_ref': review['invocation_ref'], 'tool_available': True},
                     {'package_hash': package_hash, 'verdict': review['verdict'],
                      'reviewed_files': review.get('reviewed_files'),
-                     'findings': review.get('findings'), 'blockers': review.get('blockers', []),
+                     'findings': reviewer_findings(package, review.get('findings')), 'blockers': review.get('blockers', []),
                      **{k:review[k] for k in ('perspective','test_quality','test_oracles','risk_confirmation','closure_dispositions','protected_dispositions','diagnostic','model_invocation_id','reviewed_inputs','review_input_ref','finding_equivalences','finding_partitions','finding_dispositions') if k in review}})
             except ValueError as exc:
                 raise WorkflowError('INVALID_EVENT', str(exc)) from exc
