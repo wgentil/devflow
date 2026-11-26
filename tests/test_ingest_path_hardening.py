@@ -112,4 +112,43 @@ class IngestPathHardeningTests(unittest.TestCase):
         self.assertEqual(paths, ['docs/ok.md'])
         self.assertEqual(reader.call_count, 1)
 
+    def _junction_flag(self, name):
+        """Report the directory called `name` as a junction, as Windows would, while it stays a real directory."""
+        from unittest import mock
+        from workflow_lib import ingestion
+        real = ingestion._link
+        return mock.patch('workflow_lib.ingestion._link', lambda path: path.name == name or real(path))
+
+    def test_file_under_junction_directory_not_read(self):
+        (self.repo / 'alias').mkdir(); (self.repo / 'alias/key.txt').write_text('secret\n')
+        with self._junction_flag('alias'):
+            out, paths = self.paths()
+        self.assertNotIn('alias/key.txt', paths)
+        self.assertIn({'path': 'alias', 'reason': 'INGEST_SYMLINK_REFUSED'}, out['omissions'])
+
+    def test_explicit_scope_beneath_junction_still_refused(self):
+        (self.repo / 'alias').mkdir(); (self.repo / 'alias/key.txt').write_text('secret\n')
+        with self._junction_flag('alias'):
+            with self.assertRaises(ValueError): self.paths(['alias/key.txt'])
+
+    def test_gitignored_directory_through_alias_not_read(self):
+        from unittest import mock
+        import os
+        (self.repo / '.gitignore').write_text('secret/\n')
+        (self.repo / 'secret').mkdir(); (self.repo / 'secret/key.txt').write_text('topsecret\n')
+        (self.repo / 'alias').symlink_to('secret')
+        real_walk = os.walk
+        def follow_walk(top, *a, **k): return real_walk(top, followlinks=True)
+        def follow_rglob(self_path, pattern):
+            for dirpath, dirnames, filenames in real_walk(self_path, followlinks=True):
+                for name in (*dirnames, *filenames): yield Path(dirpath) / name
+        # Simulate a platform that neither reports the alias as a link nor stops walking into it.
+        # Git for Windows may not refuse a junction path; model git as answering by literal path only.
+        literal_ignore = lambda root, rels: {r for r in rels if r.startswith('secret/')}
+        with self._as_undetected_links(), mock.patch('os.walk', follow_walk), mock.patch.object(Path, 'rglob', follow_rglob), \
+                mock.patch('workflow_lib.ingestion.ignored_paths', literal_ignore):
+            out, paths = self.paths()
+        self.assertNotIn('alias/key.txt', paths); self.assertNotIn('secret/key.txt', paths)
+        self.assertNotIn('topsecret', ''.join(s['text'] for s in out['sources']))
+
 if __name__ == '__main__': unittest.main()
