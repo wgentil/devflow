@@ -233,12 +233,6 @@ def _host_version(launch,project):
     return _BACKEND_CACHE[key]
 
 
-def backend_identity(host,project):
-    """Resolve the host executable once and describe it by path, content hash and version."""
-    launch=resolve_backend(host,project)
-    return {**launch['identity'],'version':_host_version(launch,project)}
-
-
 class _PinnedHost:
     """Resolves its host once; every process the backend starts runs that argv."""
     host=None

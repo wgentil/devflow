@@ -227,12 +227,23 @@ class SessionReviewPinningTests(unittest.TestCase):
         self.assertEqual(code_of(second), 'WORKER_BACKEND_CHANGED', second)
         self.assertFalse(second['dispatch'])
 
-    def test_backend_inside_the_session_artifacts_is_refused(self):
-        codex = stub(self.path.with_name(self.path.name + '.artifacts') / 'tools/codex', '1.0.0', 'codex-cli', reads_stdin=False)
-        result, processes, calls = self.dispatch(codex, 'security', 'inside')
-        self.assertEqual(processes, [], 'a host inside the session tree must not run')
-        self.assertEqual(calls, [])
-        self.assertEqual(code_of(result), 'NATIVE_UNAVAILABLE', result)
+    def test_backend_inside_the_session_stores_or_repository_is_refused(self):
+        from workflow_lib.review_sessions import read_session
+        repository = Path(read_session(self.path)['subject']['repositories']['repo-1']['location'])
+        places = {'artifacts': self.path.with_name(self.path.name + '.artifacts'),
+                  'leases': self.path.with_name(self.path.name + '.leases'),
+                  # Under .git, so the reviewed working-tree source stays unchanged.
+                  'repository': repository / '.git'}
+        for place, tree in places.items():
+            with self.subTest(place=place):
+                codex = stub(tree / 'tools-g4/codex', '1.0.0', 'codex-cli', reads_stdin=False)
+                try:
+                    result, processes, calls = self.dispatch(codex, 'security', 'inside-' + place)
+                finally:
+                    codex.unlink()
+                self.assertEqual(processes, [], 'a host inside the session %s must not run' % place)
+                self.assertEqual(calls, [])
+                self.assertEqual(code_of(result), 'NATIVE_UNAVAILABLE', result)
 
     def test_legacy_receipts_without_backend_still_load_and_replay(self):
         from workflow_lib.review_dispatch import dispatch_session_review
@@ -291,6 +302,34 @@ class SessionRepairPinningTests(unittest.TestCase):
         receipts = [r for r in read_session(path)['subject']['model_receipts'].values() if r.get('scope', {}).get('role') == 'implementer']
         self.assertEqual(receipts[0].get('backend'), {'path': '/fixture/bin/codex', 'sha256': 'a' * 64, 'version': '1.0.0', 'host': 'codex'})
         self.assertEqual([r['reason_code'] for r in receipts[1:]], ['WORKER_BACKEND_CHANGED'], receipts)
+
+
+class UnpinnedVersionProbeGuardTests(unittest.TestCase):
+    """Review minor 1: no helper may run the host's `--version` outside a pinned backend."""
+    ALLOWED = {('native_models.py', None, '_host_version'), ('native_models.py', '_PinnedHost', 'executable_identity'),
+               ('native_models.py', '_PinnedHost', 'host_version')}
+
+    def test_version_probe_is_reached_only_through_a_pinned_backend(self):
+        import ast
+        found = set()
+        for top in ('skills', 'scripts', 'adapters'):
+            for source in sorted((ROOT / top).rglob('*.py')):
+                tree = ast.parse(source.read_text(encoding='utf-8'))
+                def visit(node, owner, function):
+                    for child in ast.iter_child_nodes(node):
+                        if isinstance(child, ast.ClassDef):
+                            visit(child, child.name, function)
+                        elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                            visit(child, owner, child.name)
+                        else:
+                            if isinstance(child, ast.Call):
+                                name = getattr(child.func, 'id', None) or getattr(child.func, 'attr', None)
+                                if name in {'_cli_version', '_host_version'}:
+                                    found.add((source.name, owner, function))
+                            visit(child, owner, function)
+                visit(tree, None, None)
+        self.assertEqual(found - self.ALLOWED, set(), 'version probes outside a pinned backend')
+        self.assertFalse(hasattr(native_models, 'backend_identity'), 'the unpinned backend_identity helper is gone')
 
 
 class WindowsInstallVerifierTests(unittest.TestCase):
