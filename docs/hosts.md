@@ -158,9 +158,13 @@ interpreter that is itself a script (such as an asdf shim) and an `env -S` line 
 (`NATIVE_UNAVAILABLE`); install with the npm or native installer, or put a real `node` binary
 first on an absolute PATH entry outside the project. Known limit: a version-manager shim that is a native binary
 and picks `node` from project config (mise- or Volta-style) is accepted, and the `node` it picks is not hashed.
-Containment compares file identity, so letter case and links do not matter. Receipts record the host `backend` (path, sha256, version); a different
-executable within a run is refused with `WORKER_BACKEND_CHANGED` before a native invocation or run
-model probe starts any host process, the Codex app-server included.
+Containment compares file identity, so letter case and links do not matter. Run and standalone session receipts
+record the host `backend` (path, sha256, version, and `launch`/`shim` where recorded); a different executable
+within a run or session is refused with `WORKER_BACKEND_CHANGED`. Every entry point pins the host this way before
+it starts any host process, the Codex app-server, auth status, `--help` and `--version` included: native
+invocation, run model probe, `host model-discover`, handoff and repair discovery, and session reviews and
+repairs. A session's own artifact and lease stores and its repositories count as protected trees; session
+receipts recorded before this release have no `backend` and constrain nothing.
 The Codex app-server gets the minimal environment plus, when set, CODEX_HOME,
 OPENAI_API_KEY/BASE_URL/ORG_ID, proxy and CA settings; never GITHUB_TOKEN or GH_TOKEN.
 See [native usage and recovery](native-models.md).

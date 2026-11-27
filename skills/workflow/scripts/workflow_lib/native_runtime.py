@@ -124,8 +124,11 @@ def protected_roots(root,data,run):
 def pin_backend(backend,run,host,roots=()):
     """Resolve the backend's executable and check it against the run before any host process starts.
 
-    A host inside the project or `roots` is refused. Path and hashes are checked before the version probe
-    runs the host; the full identity is checked after.
+    `run` is any record holding `model_receipts`: a workflow run, or a standalone review session. A host
+    inside the project or `roots` is refused, and so is a wrapper (ruling R42). Path and hashes are checked
+    before the version probe runs the host; the full identity is checked after. Every entry point that
+    starts a backend calls this first: native invocation, run model probe, `host model-discover`, handoff
+    and repair discovery, and session reviews and repairs.
     """
     if roots:
         try:backend.protected_roots=tuple(roots)
@@ -168,9 +171,18 @@ def cached_context(root,binding):
     return NativeCache(root).get(binding['host'],pointer.get('account_key'),policy()['version'],release_descriptor()['fingerprint'],time.time())
 
 
-def discover(root,binding,refresh=False,backend=None):
+def discover(root,binding,refresh=False,backend=None,*,data=None):
+    """Discover the host's models. A backend made here is pinned before its first process starts.
+
+    A caller that passes `backend` has already pinned it; otherwise the binding's run (from `data`, or read
+    from the control root) supplies the earlier receipts and protected roots, as for a run model probe.
+    """
     owned=backend is None;backend=backend or (CodexBackend if binding['host']=='codex' else ClaudeBackend)(binding['project_dir'])
     try:
+        if owned:
+            if data is None:data=read_host(root,binding_id=binding['binding_id'])['data']
+            run=data.get('runs',{}).get(binding.get('run_id'))
+            pin_backend(backend,run if isinstance(run,dict) else {},binding['host'],protected_roots(root,data,run))
         identity=backend.identity();version=policy()['version'];release=release_descriptor()['fingerprint'];cache=NativeCache(root);now=time.time()
         context=None if refresh or not identity.get('cacheable') else cache.get(binding['host'],identity['account_key'],version,release,now)
         reused=context is not None
@@ -235,7 +247,7 @@ def _probe(root,binding,stage,refresh,data,before_invoke=None):
     backend=(CodexBackend if binding['host']=='codex' else ClaudeBackend)(binding['project_dir'])
     try:
         run=data.get('runs',{}).get(binding.get('run_id'))
-        if isinstance(run,dict):pin_backend(backend,run,binding['host'],protected_roots(root,data,run))
+        pin_backend(backend,run if isinstance(run,dict) else {},binding['host'],protected_roots(root,data,run))
         context=discover(root,binding,refresh,backend);decision=resolve(data,binding,stage,context)
         if not decision.get('resolved'):decision=candidate_intent(data,binding,stage,context)
         if decision['status'] not in {'allow','pending-access'} or not decision.get('resolved'):return decision
@@ -639,7 +651,7 @@ def handoff_preflight(root,data,target,*,probe_operation_id=None,estimated_cost=
     revision=len(data['runs'][target['run_id']].get('model_overrides',[]))
     if not request.get('pin') and request.get('mode','advisory')=='advisory' and not any(policy().get('hosts',{}).get(target['host'],{}).values()):
         return {**resolve(data,target,'implementation'),'policy_revision':revision}
-    context=discover(root,target)
+    context=discover(root,target,data=data)
     decision=resolve(data,target,'implementation',context)
     if request.get('mode','advisory')=='strict' and not context['capabilities'].get('observe'):
         return {**decision,'status':'block','reason_code':'EFFECTIVE_CONFIGURATION_UNOBSERVABLE','policy_revision':revision}

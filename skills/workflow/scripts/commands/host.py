@@ -123,7 +123,7 @@ def _dispatch(parsed):
         if parity['status']!='allow':raise WorkflowError('RELEASE_MISMATCH',parity['message'])
         from workflow_lib.native_runtime import discover, probe
         if parsed.host_command=='model-probe':return probe(Path(parsed.root),binding,parsed.stage,parsed.refresh,estimated_cost=parsed.estimated_cost,operation_id=parsed.operation_id)
-        return discover(Path(parsed.root),binding,parsed.refresh)
+        return discover(Path(parsed.root),binding,parsed.refresh,data=state['data'])
     if parsed.host_command == 'check':
         from workflow_lib.host_completion import check_completion
         state=read_host(Path(parsed.root),binding_id=getattr(parsed,'binding_id',None),host=getattr(parsed,'host',None),session_id=getattr(parsed,'session_id',None),operation_id=getattr(parsed,'operation_id',None),request=locals().get('request'),task_id=parsed.task_id)

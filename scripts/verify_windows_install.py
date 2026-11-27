@@ -15,7 +15,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
 from workflow_lib.releases import release_descriptor
-from workflow_lib.native_models import RPC, run_bounded
+from workflow_lib.native_models import RPC, resolve_backend, run_bounded
 from workflow_lib.utf8_io import write_utf8
 from verify_claude_install import find_installed_plugin
 
@@ -92,8 +92,11 @@ def main():
         gates['claude_install'] = verify_package(claude, expected)
         gates['codex_control_formats']=verify_control_formats(codex)
         gates['claude_control_formats']=verify_control_formats(claude)
+        # Resolve each host once, as workers do (absolute PATH entries, outside the checkout, no shell
+        # wrapper), and start only that file: its --version and the Codex app-server.
+        hosts = {host: resolve_backend(host, str(args.source_root))['argv'] for host in ('codex', 'claude')}
         for host in ('codex', 'claude'):
-            result = run_bounded([host, '--version'], args.source_root, 15)
+            result = run_bounded([*hosts[host], '--version'], args.source_root, 15)
             if result.returncode:
                 raise ValueError(host + ' installed executable startup failed')
             version = re.search(r'\d+\.\d+\.\d+', result.stdout)
@@ -102,7 +105,7 @@ def main():
             if host == 'claude' and tuple(map(int, version.group().split('.'))) < (2, 1, 295):
                 raise ValueError('Claude 2.1.295+ is required for mandatory launcher failure policy')
             gates[host + '_startup'] = {'status': 'PASS', 'version': version.group()}
-        rpc = RPC(args.source_root)
+        rpc = RPC(str(args.source_root), [*hosts['codex'], 'app-server'])
         try:
             status = rpc.request('account/read', {'refreshToken': False})
             if not isinstance(status, dict):

@@ -79,7 +79,9 @@ def reduce_model(subject,action,record):
             'diagnostic':row.get('diagnostic',True),'scope':{'role':'implementer' if row.get('purpose')=='repair' else 'session-reviewer','actor_id':row['actor_id'],'session_id':subject['id'],
                 'perspective':row['perspective'],'package_hash':row.get('package_hash'),'review_scope':row['scope']},
             'started_ms':row.get('started_ms'),'finished_ms':record['now_ms'],
-            **{k:deepcopy(result[k]) for k in ('observed','observation_source','usage','output_ref','review_report_hash','review_input_validation') if k in result}}
+            **{k:deepcopy(result[k]) for k in ('observed','observation_source','usage','output_ref','review_report_hash','review_input_validation') if k in result},
+            # The started host executable; receipts recorded before sessions pinned it have none.
+            **({'backend':deepcopy(result['backend'])} if isinstance(result.get('backend'),dict) else {})}
         if completed:
             from .model_policy import check_model_receipt
             receipt['status']='allow'
@@ -147,9 +149,12 @@ def dispatch(path,request,operation_id,*,purpose='review'):
                 'source_identity':subject['source_identity'],'estimated_cost':request.get('estimated_cost'),'now_ms':now()}
             _commit(path,state,identifier+':claim','session-model-claim',{'invocation_id':identifier,'owner_pid':os.getpid(),
                 'scope':scope,'purpose':purpose,'stage':'implementation' if purpose=='repair' else 'review','finding_ids':request.get('finding_ids',[]),'perspective':request.get('perspective'),'actor_id':request['actor_id'],'request_hash':digest(request),'claim':claim})
-            launched=False;invoked=False;configuration={};result=None
+            launched=False;invoked=False;configuration={};result=None;pinned=None
             try:
+                from .native_runtime import pin_backend,require_stable_backend
                 backend=(CodexBackend if request['host']=='codex' else ClaudeBackend)(subject['repositories']['repo-1']['location'])
+                # Pin before any host process (app-server, --help or --version) starts, as runs do.
+                pinned=pin_backend(backend,subject,request['host'],session_roots(path,subject))
                 context=backend.discover();preferences={**session_preferences(subject,request,stage='implementation' if purpose=='repair' else 'review'),
                     'host':request['host'],'stage':'implementation' if purpose=='repair' else 'review','mode':'strict',
                     **({'perspective':request['perspective'],'assessment':scope['assessment']} if purpose=='review' else {})}
@@ -180,8 +185,10 @@ def dispatch(path,request,operation_id,*,purpose='review'):
                 prompt=(specialist_prompt(task) if purpose=='review' else task)+'\n'+json.dumps({'review_input':artifact,'perspective':request.get('perspective'),'finding_ids':request.get('finding_ids',[]),'limitations':subject.get('limitations',[])},separators=(',',':'))
                 need(len(prompt.encode())<=20000,'Known specialist prompt exceeds budget; use bound artifacts.')
                 input_before=verify_review_input(path.with_name(path.name+'.artifacts'),package)
+                if pinned:require_stable_backend(latest,request['host'],pinned)
                 invoked=True
                 result=backend.invoke(decision['resolved'],prompt,request['actor_id'],'workspace-write' if purpose=='repair' else 'read-only',min(timeout,remaining))
+                if pinned:result['backend']={**pinned,'host':request['host']}
                 input_after=verify_review_input(path.with_name(path.name+'.artifacts'),package)
                 result['review_input_validation']={'before':input_before,'after':input_after}
                 output=result.pop('output','')
@@ -194,6 +201,7 @@ def dispatch(path,request,operation_id,*,purpose='review'):
                     result['transport_completed']=True
                     result['output_ref']=put_object(path.with_name(path.name+'.artifacts'),'session-model-output',str(result.pop('output','')).encode())
                 if not invoked:result['dispatch']=False
+                elif pinned:result['backend']={**pinned,'host':request['host']}
             state=read_session(path)
             _commit(path,state,identifier+':finish','session-model-finish',{'invocation_id':identifier,'result':result,'now_ms':now()})
             receipt=read_session(path)['subject']['model_receipts'][identifier]
@@ -202,6 +210,18 @@ def dispatch(path,request,operation_id,*,purpose='review'):
         try:
             if backend:backend.close()
         finally:SESSION_MODEL.reset(token)
+
+
+def session_roots(path,subject):
+    """Trees a session's host may not be installed in: its registered repositories and its own files.
+
+    The session's sibling stores are named exactly; the directory holding the session file is not, since
+    a session may sit in a broad directory such as a home directory."""
+    path=Path(path);roots=[str(path.with_name(path.name+suffix)) for suffix in ('.artifacts','.leases')]
+    repositories=subject.get('repositories')
+    if isinstance(repositories,dict):
+        roots+=[repo['location'] for repo in repositories.values() if isinstance(repo,dict) and isinstance(repo.get('location'),str)]
+    return tuple(roots)
 
 
 def finalize_receipt(path,identifier,*,replayed=False):

@@ -27,7 +27,7 @@ def _preflight_worker(root: Path, data: dict, binding: dict) -> dict:
         return {'status': 'block', 'reason_code': 'RELEASE_MISMATCH'}
     from .native_models import NativeError
     try:
-        context = discover(root, current)
+        context = discover(root, current, data=data)
         decision = resolve(data, current, 'implementation', context)
         if not decision.get('resolved'):
             decision = candidate_intent(data, current, 'implementation', context)
