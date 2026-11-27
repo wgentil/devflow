@@ -933,6 +933,24 @@ def _transact_once(root: Path, expected_version: int, operation_id: str, event: 
         return {"state": state, "event": committed, "replayed": False}
 
 
+def _guard_fresh_markers(data: dict, event: dict) -> None:
+    """Legacy authority shapes are for replay only. Committed events without the current marker
+    still reduce as before (reducers, full verify and projection rebuilds never call this guard);
+    fresh appends must carry it."""
+    kind, payload = event['kind'], event['payload']
+    if kind == 'review.package.prepared':
+        from .pr_reviews import require_enveloped_pr_package
+        require_enveloped_pr_package(payload.get('package'))
+    elif kind == 'review.recorded':
+        review = payload.get('review')
+        run = data.get('runs', {}).get(payload.get('run_id'))
+        package = (run.get('review_packages', {}).get(review.get('package_hash'))
+                   if isinstance(run, dict) and isinstance(review, dict) else None)
+        if package is not None:
+            from .pr_reviews import require_enveloped_pr_package
+            require_enveloped_pr_package(package, reporting=True)
+
+
 def _guard_enforcement_transaction(state: dict, event: dict, root=None) -> None:
     if (not isinstance(event, dict) or not isinstance(event.get('kind'), str)
             or not event['kind'].strip() or not isinstance(event.get('payload'), dict)):
@@ -942,6 +960,7 @@ def _guard_enforcement_transaction(state: dict, event: dict, root=None) -> None:
             raise WorkflowError('INVALID_EVENT', 'domain event requires a request')
         if not isinstance(event['payload']['request'], dict):
             raise WorkflowError('INVALID_EVENT', 'request must be an object')
+    _guard_fresh_markers(state['data'], event)
     from .review_evidence import event_request, verify_event_evidence
     verify_event_evidence(root,state['data'],event)
     if event['kind']=='domain.issues.start' and event['payload'].get('request',{}).get('intent')=='build':

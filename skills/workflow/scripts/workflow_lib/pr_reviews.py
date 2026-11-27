@@ -230,10 +230,27 @@ def read_pr_snapshot(client, pending: dict, governing_digest: str) -> dict:
             'governing_digest': governing_digest}
 
 
+def require_enveloped_pr_package(package, *, reporting=False) -> None:
+    """Fresh writes only: a PR package without `untrusted_envelope: 1` predates the hosted-text
+    envelope. Committed events that reference one replay as before; nothing new may be written
+    for it. Packages of other roles are not affected."""
+    from .stored_records import require_package
+    package = require_package(package)
+    if isinstance(package, dict) and package.get('role') == 'pr' and package.get('untrusted_envelope') != 1:
+        from .store import WorkflowError
+        raise WorkflowError('PR_PACKAGE_ENVELOPE_REQUIRED',
+            'This PR package was prepared before the hosted-text envelope; re-prepare it with review pr-prepare '
+            'and record the report against the new package.' if reporting else
+            'New PR review packages must carry the hosted-text envelope; prepare them with review pr-prepare.')
+
+
 def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict, *, control_root=None) -> dict:
     # Reducers call this pure validator without a root. Live commands also guard
     # recording and operation responses before reaching the locked append guard.
     if control_root is not None:
+        stored = run.get('review_packages', {}).get(package_hash)
+        if stored is not None:
+            require_enveloped_pr_package(stored, reporting=True)
         from .review_evidence import verify_review_evidence
         verify_review_evidence(control_root, run, {**report,
             'model_invocation_id': reviewer.get('model_invocation_id') or report.get('model_invocation_id'),
