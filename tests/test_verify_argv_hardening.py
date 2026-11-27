@@ -183,6 +183,25 @@ class VerifyArgvTests(unittest.TestCase):
         self.assertEqual(seen.read_text().strip(), str(link))
         self.assertEqual(red["runner"], {"path": str(link), "sha256": sha(real)})
 
+
+    def test_relative_venv_interpreter_verifies_with_its_prefix(self):
+        # Ruling R50: build verify accepts ./.venv/bin/python (its target is outside the repository), launches that
+        # path so the venv prefix applies, and records it with the hash of the interpreter it runs.
+        import test_subprocess_env_hardening as subprocess_env_tests
+        venv, python = subprocess_env_tests.make_venv(self, self.repo)
+        seen = self.tools / "seen-prefix"
+        reporter = self.tools / "venv_report.py"
+        reporter.write_text("import sys;open(sys.argv[2],'w').write(sys.prefix)\n" + REPORT)
+        relative = "./" + python.relative_to(self.repo).as_posix()
+        runner = {"path": str(self.repo.resolve() / relative[2:]), "sha256": sha(os.path.realpath(python))}
+        for phase, outcome in (("RED", "failed"), ("GREEN", "passed")):
+            with self.subTest(phase=phase):
+                seen.unlink(missing_ok=True)
+                proof = self.capture(phase, [relative, str(reporter), outcome, str(seen), "test_target.py"])
+                self.assertTrue(proof["passed"], proof)
+                self.assertEqual(proof["runner"], runner)
+                self.assertEqual(os.path.realpath(seen.read_text()), os.path.realpath(venv))
+
     def test_runner_swapped_during_the_source_checks_is_refused(self):
         # The runner is hashed after the repository fingerprint, just before launch, so a swap during the
         # repository and source checks is compared with the RED runner instead of being run.

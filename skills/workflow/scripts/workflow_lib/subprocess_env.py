@@ -72,19 +72,33 @@ def gate_env(allow=None, supplied: dict | None = None) -> dict[str, str]:
 def resolve_command(command: list[str], root: Path, env: dict[str, str]) -> list[str] | None:
     """Argv to execute, or None if unavailable.
 
-    A relative command containing a path separator is resolved against the repository root (and must
-    stay inside it); a bare name is looked up on the environment's PATH. Either way the absolute path
-    that was checked is the one executed.
+    A relative command containing a path separator is taken against the repository root (ruling R50). argv[0]
+    is the canonical root joined with the normalized command, whose own components stay unresolved: a venv
+    interpreter link keeps the path its prefix comes from, and every caller gets the same path whatever spelling
+    of the root it passes (harden configure records it; gates compare it). That path must stay inside the
+    repository, its directory must not leave it through a symlink, and its canonical target must be inside it
+    too, unless the path is a venv interpreter: ``<venv>/bin/python`` (or ``Scripts\\python.exe``) where
+    ``<venv>/pyvenv.cfg`` is inside the repository. launch_executable() hashes that canonical target.
+    A bare name is looked up on the environment's PATH. Either way the absolute path checked is the one executed.
     """
     first = command[0]
     if os.path.isabs(first):
         return list(command)
     if '/' in first or os.sep in first:
         base = Path(root).resolve()
-        target = (base / first).resolve()
-        if not (target.is_relative_to(base) and target.is_file() and os.access(target, os.X_OK)):
+        lexical = os.path.normpath(os.path.join(base, first))
+        directory = os.path.dirname(lexical)
+        if lexical == str(base) or not (Path(lexical).is_relative_to(base)
+                                        and Path(os.path.realpath(directory)).is_relative_to(base)):
             return None
-        return [str(target), *command[1:]]
+        if not Path(os.path.realpath(lexical)).is_relative_to(base):
+            # Outside the repository only as a venv interpreter link; the venv itself is in the repository.
+            marker = os.path.join(os.path.dirname(directory), 'pyvenv.cfg')
+            if not (os.path.isfile(marker) and Path(os.path.realpath(marker)).is_relative_to(base)):
+                return None
+        if not (os.path.isfile(lexical) and os.access(lexical, os.X_OK)):
+            return None
+        return [lexical, *command[1:]]
     base = Path(root).resolve()
     # Relative PATH entries (and a relative result) mean the repository, where the command runs, never
     # this process's working directory; the absolute path checked here is hashed and executed.

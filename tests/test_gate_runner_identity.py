@@ -18,6 +18,7 @@ from workflow_lib.store import read_state, transact, WorkflowError
 from workflow_lib import hardening
 import run as entry
 from commands import harden as harden_command
+import test_subprocess_env_hardening as subprocess_env_tests
 
 
 def sha(path):
@@ -269,6 +270,23 @@ class GateRunnerIdentityTests(unittest.TestCase):
         proof = hardening.verify_gate(self.repo, 'run', 'security', ['python'], expected_runner=expected, resolved=[str(link)])
         self.assertTrue(proof['passed'], proof)
         self.assertEqual(seen.read_text().strip(), str(link))
+
+    def test_relative_venv_runner_configures_its_lexical_path_and_gate_passes(self):
+        # Ruling R50: configure records the venv interpreter's own path (not its outside target), and the gate,
+        # resolving the same command, matches it instead of reporting GATE_RUNNER_CHANGED.
+        self.seed_repo()
+        venv, python = subprocess_env_tests.make_venv(self, self.repo)
+        subprocess_env_tests.commit_prefix_check(self.repo)
+        seen = Path(self.temp.name) / 'seen-prefix'
+        relative = './' + python.relative_to(self.repo).as_posix()
+        self.configure([relative, 'check.py', str(seen), str(venv)])
+        config = read_state(self.root)['data']['runs']['run']['hardening_config']['security']
+        lexical = str(self.repo.resolve() / relative[2:])
+        self.assertEqual(config['runner'], {'which': lexical, 'sha256': sha(os.path.realpath(python))})
+        result = self.gate()
+        self.assertTrue(result['proof']['passed'], result)
+        self.assertEqual(result['proof']['runner'], {'path': lexical, 'sha256': config['runner']['sha256']})
+        self.assertEqual(os.path.realpath(seen.read_text()), os.path.realpath(venv))
 
 
 if __name__ == '__main__':

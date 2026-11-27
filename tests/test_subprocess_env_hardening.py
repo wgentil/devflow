@@ -33,6 +33,31 @@ def git_repo(path: Path) -> Path:
     return path
 
 
+# Ruling R50: exits 0 only when run with the venv's prefix, and writes the prefix it saw (outside the repository).
+PREFIX_CHECK = ("import os,sys\nopen(sys.argv[1], 'w').write(sys.prefix)\n"
+                "sys.exit(0 if os.path.realpath(sys.prefix) == os.path.realpath(sys.argv[2]) else 3)\n")
+
+
+def make_venv(test, repo: Path, name: str = ".venv"):
+    """A real venv at repo/name (skipped when venv creation fails) and its interpreter; kept out of git."""
+    venv = repo / name
+    made = REAL_RUN([sys.executable, "-m", "venv", "--without-pip", str(venv)], capture_output=True, text=True)
+    interpreter = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if made.returncode != 0 or not interpreter.exists():
+        test.skipTest(f"cannot create a venv with {sys.executable} -m venv: {made.stderr.strip()}")
+    exclude = repo / ".git" / "info" / "exclude"
+    if exclude.parent.is_dir():
+        with exclude.open("a") as handle:
+            handle.write(f"/{name}/\n")
+    return venv, interpreter
+
+
+def commit_prefix_check(repo: Path, name: str = "check.py") -> None:
+    (repo / name).write_text(PREFIX_CHECK)
+    REAL_RUN(["git", "add", name], cwd=repo, check=True)
+    REAL_RUN(["git", "-c", "user.name=x", "-c", "user.email=x@y", "commit", "-qm", "prefix check"], cwd=repo, check=True)
+
+
 class MinimalEnvTests(unittest.TestCase):
     def test_base_and_extra_only(self):
         from workflow_lib.subprocess_env import minimal_env
@@ -324,6 +349,78 @@ class RunnerInputTests(unittest.TestCase):
         with inline_code_on_stdin(self.code):
             verifiers._run([sys.executable, "-", "t.py"], self.repo, 10)
         self.assertFalse(self.marker.exists(), "the verifier ran inline code read from stdin")
+
+
+class VenvCommandTests(unittest.TestCase):
+    """Ruling R50: a venv interpreter keeps its launch path (and so its prefix) however the command names it."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.repo = git_repo(self.temp / "repo")
+        self.venv, self.python = make_venv(self, self.repo)
+        commit_prefix_check(self.repo)
+        self.seen = self.temp / "seen-prefix"
+
+    def test_venv_interpreter_gate_keeps_its_prefix_for_every_command_form(self):
+        from workflow_lib.hardening import verify_gate
+        from workflow_lib.subprocess_env import resolve_command
+        relative = self.python.relative_to(self.repo).as_posix()
+        lexical = str(self.repo.resolve() / relative)
+        path = f"{self.python.parent}{os.pathsep}{os.environ.get('PATH', '')}"
+        forms = {"./" + relative: (lexical, {}), relative: (lexical, {}),
+                 str(self.python): (str(self.python), {}), "python": (str(self.python), {"PATH": path})}
+        for command, (launched, environment) in forms.items():
+            with self.subTest(command=command), mock.patch.dict(os.environ, environment):
+                self.seen.unlink(missing_ok=True)
+                argv = [command, "check.py", str(self.seen), str(self.venv)]
+                self.assertEqual(resolve_command(argv, self.repo, {"PATH": os.environ["PATH"]}),
+                                 [launched, *argv[1:]])
+                result = verify_gate(self.repo, "r", "g", argv)
+                self.assertTrue(result["passed"], result)
+                self.assertEqual(os.path.realpath(self.seen.read_text()), os.path.realpath(self.venv))
+                self.assertEqual(result["runner"]["path"], launched)
+                self.assertEqual(result["runner"]["sha256"],
+                                 hashlib.sha256(Path(os.path.realpath(self.python)).read_bytes()).hexdigest())
+
+    def test_in_repository_relative_link_is_launched_by_its_own_path(self):
+        from workflow_lib.hardening import verify_gate
+        seen = self.temp / "seen-argv0"
+        real = self.repo / "tools" / "real-check"
+        real.parent.mkdir()
+        real.write_text(f'#!/bin/sh\necho "$0" > {seen}\n')
+        real.chmod(0o755)
+        (self.repo / "tools" / "check").symlink_to("real-check")
+        REAL_RUN(["git", "add", "."], cwd=self.repo, check=True)
+        REAL_RUN(["git", "-c", "user.name=x", "-c", "user.email=x@y", "commit", "-qm", "tools"], cwd=self.repo, check=True)
+        result = verify_gate(self.repo, "r", "g", ["./tools/check"])
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(seen.read_text().strip(), str(self.repo.resolve() / "tools" / "check"))
+
+    def test_outside_link_without_pyvenv_cfg_is_unavailable(self):
+        from workflow_lib.hardening import verify_gate
+        fake = self.repo / "fake" / "bin"
+        fake.mkdir(parents=True)
+        (fake / "python").symlink_to(os.path.realpath(self.python))
+        for command in ("./fake/bin/python", "fake/bin/python"):
+            with self.subTest(command=command):
+                result = verify_gate(self.repo, "r", "g", [command, "check.py", str(self.seen), str(self.venv)])
+                self.assertEqual(result["failure"], "COMMAND_UNAVAILABLE", result)
+        self.assertFalse(self.seen.exists())
+
+    def test_venv_reached_through_a_directory_symlink_is_refused(self):
+        from workflow_lib.hardening import verify_gate
+        outside = self.temp / "outside"
+        outside.mkdir()
+        _, outside_python = make_venv(self, outside, "venv")
+        (self.repo / "linked").symlink_to(outside / "venv")
+        relative = outside_python.relative_to(outside / "venv").as_posix()
+        for command in ("./linked/" + relative, "linked/" + relative, "./linked/../.venv/../../outside/venv/" + relative):
+            with self.subTest(command=command):
+                result = verify_gate(self.repo, "r", "g", [command, "check.py", str(self.seen), str(self.venv)])
+                self.assertEqual(result["failure"], "COMMAND_UNAVAILABLE", result)
+        self.assertFalse(self.seen.exists())
 
 
 class TypedClientHashTests(unittest.TestCase):
