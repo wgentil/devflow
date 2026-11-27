@@ -345,16 +345,26 @@ class WindowsInstallVerifierTests(unittest.TestCase):
             argv = ['verify_windows_install.py', '--source-root', str(temp), '--codex-list', str(temp / 'c.json'),
                     '--codex-cache', str(temp), '--claude-list', str(temp / 'l.json'), '--output', str(temp / 'out.json')]
             (temp / 'c.json').write_text('{}'); (temp / 'l.json').write_text('{}')
-            with patch.object(sys, 'argv', argv), patch.object(verifier, 'release_descriptor', return_value={'plugin_version': '0.0.0'}), patch.object(verifier, 'find_codex_plugin', return_value=temp), \
+            with patch.dict(os.environ, {'NODE_OPTIONS': '--require /tmp/evil.js'}), \
+                    patch.object(sys, 'argv', argv), patch.object(verifier, 'release_descriptor', return_value={'plugin_version': '0.0.0'}), patch.object(verifier, 'find_codex_plugin', return_value=temp), \
                     patch.object(verifier, 'find_installed_plugin', return_value=temp), \
                     patch.object(verifier, 'verify_package', return_value={}), patch.object(verifier, 'verify_control_formats', return_value={}), \
                     patch.object(verifier, 'resolve_backend', side_effect=resolve, create=True), \
                     patch.object(verifier, 'run_bounded', run), patch.object(verifier, 'RPC', rpc), \
                     contextlib.redirect_stdout(io.StringIO()):
                 outcome(verifier.main)
+                from workflow_lib.native_models import codex_environment, worker_environment
+                expected = {'codex': codex_environment(), 'claude': worker_environment()}
         self.assertEqual([call.args[0] for call in run.call_args_list],
                          [['/hosts/bin/codex', '--version'], ['/hosts/bin/claude', '--version']])
         self.assertEqual(rpc.call_args.args, (str(temp), ['/hosts/bin/codex', 'app-server']))
+        # Codex re-review 2 finding 3: startup probes run under the worker environment, not the full one.
+        for call, host in zip(run.call_args_list, ('codex', 'claude')):
+            with self.subTest(host=host):
+                env = call.kwargs.get('env')
+                self.assertIsNotNone(env)
+                self.assertNotIn('NODE_OPTIONS', env)
+                self.assertEqual(env, expected[host])
 
 
 if __name__ == '__main__':

@@ -180,7 +180,7 @@ def resolve_backend(host,project,environment=None,*,platform_name=None,protected
     A host inside the project or `protected_roots` is refused even through an absolute entry (ruling R40).
     """
     source=os.environ if environment is None else environment
-    env=(codex_environment if host=='codex' else worker_environment)(source)
+    env=host_environment(host,source)
     search=env.get('PATH',absolute_path(os.defpath))
     found=find_executable(host,search,platform_name=platform_name,pathext=source.get('PATHEXT'))
     if not found:
@@ -266,6 +266,11 @@ def worker_environment(environment=None):
     names=[*WORKER_BASE_NAMES,*WORKER_CLAUDE_NAMES]
     if os.name=='nt':names+=WORKER_WINDOWS_NAMES
     return _absolute_launch_path(pick((*names,*CLAUDE_OVERRIDES),environment))
+
+
+def host_environment(host,environment=None):
+    """The narrowed environment a host's workers launch with: the Codex app-server's for codex, Claude workers' otherwise."""
+    return (codex_environment if host=='codex' else worker_environment)(environment)
 
 
 def _absolute_launch_path(env):

@@ -87,7 +87,8 @@ test tool `pyflakes==3.4.0` installed (`python -m pip install pyflakes==3.4.0`).
 
 `python scripts/verify_windows_install.py --source-root PACKAGE --codex-list CODEX.json --codex-cache CACHE --claude-list CLAUDE.json --output REPORT.json`
 checks enabled actual installations, eleven skills, exact package identity,
-startup, Codex RPC and installed hook scripts. Wrapped failures retain a bounded
+startup (each host resolved as workers resolve it and started with their narrowed
+environment), Codex RPC and installed hook scripts. Wrapped failures retain a bounded
 underlying cause; a cleanup failure remains a failed gate. Disposable host
 configurations must be outside the source package; regular user installations
 are left unchanged. These are developer checks, not onboarding steps.
