@@ -1,7 +1,7 @@
 """Configured local gates and stable cross-repository work ordering."""
 from __future__ import annotations
 from pathlib import Path
-import hashlib,os,subprocess
+import hashlib,subprocess
 import base64,time
 from .context import literal_repo_path
 from .subprocess_env import gate_env,resolve_command,launch_executable,selected_runner
