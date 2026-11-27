@@ -81,8 +81,10 @@ repair without a recorded human decision. Record it with `review pr-human-decisi
 (choice `accept`, `request-changes` or `reject`) for that package and finding, with
 `--provenance-json '{"kind":"user-message","ref":"..."}'` from a non-run actor.
 Findings from PR packages prepared before the envelope keep their original identity
-and are not tagged. Such packages only replay: a new report against one is refused
-with `PR_PACKAGE_ENVELOPE_REQUIRED`, so re-prepare it with `review pr-prepare`.
+and are not tagged. A new package without the envelope, or a new report against a
+pre-envelope package, is refused with `PR_PACKAGE_ENVELOPE_REQUIRED`; re-prepare with
+`review pr-prepare`. Committed reports on such a package stay valid, and human decisions,
+publication and delivery for them are still accepted.
 
 Attach a separate `pr-reviewer` host actor to the returned package and give it
 all batches plus the approved spec, governing rules, acceptance criteria,

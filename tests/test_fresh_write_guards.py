@@ -118,6 +118,28 @@ class FreshPrPackageTests(unittest.TestCase):
                               'reviewed_files': ['a.py'], 'findings': []}, control_root=Path(tmp))
         self.assertEqual(caught.exception.code, 'PR_PACKAGE_ENVELOPE_REQUIRED')
 
+    def test_cli_record_refuses_markerless_package_before_evidence_or_snapshot(self):
+        """`review record` names the actionable refusal before evidence inspection or any GitHub call."""
+        import argparse
+        from commands import review as review_commands
+        from workflow_lib import review_evidence
+        legacy = self.pr_package(envelope=False)
+        report = {'package_hash': legacy['package_hash'], 'verdict': 'pass', 'reviewed_files': ['a.py'], 'findings': []}
+        with control('v2') as root:
+            self.seed(root, [legacy])
+            with patch.object(review_commands, 'read_pr_snapshot') as snapshot, \
+                    patch.object(review_commands, 'GithubClient') as client, \
+                    patch.object(review_evidence, 'verify_review_evidence') as evidence, \
+                    self.assertRaises(WorkflowError) as caught:
+                review_commands.dispatch(argparse.Namespace(
+                    root=str(root), run_id='run', review_command='record',
+                    package_hash=legacy['package_hash'], actor_id='fresh', invocation_ref='i',
+                    tool_available=True, report_json=json.dumps(report),
+                    operation_id='review-1', operation_id_explicit=True))
+            self.assertEqual(caught.exception.code, 'PR_PACKAGE_ENVELOPE_REQUIRED')
+            snapshot.assert_not_called(); client.assert_not_called(); evidence.assert_not_called()
+            self.assertEqual(store.read_state(root)['version'], 1)
+
     def test_committed_markerless_stream_still_replays(self):
         """Replay reads committed events without the fresh guard (legacy behaviour kept)."""
         from workflow_lib.storage_maintenance import verify_store

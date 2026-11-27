@@ -265,6 +265,10 @@ def dispatch(parsed: argparse.Namespace) -> dict:
                     != (report_hash(requested_report), parsed.actor_id, parsed.invocation_ref, requested_receipt)):
                 raise WorkflowError('OPERATION_CONFLICT','Review retry belongs to different report or reviewer inputs.')
             return {**previous["payload"]["review"], "state_version": state["version"], "replayed": True}
+        if reviewer['role'] == 'pr':
+            # Pre-envelope packages only take committed reports; refuse before evidence or GitHub reads.
+            from workflow_lib.pr_reviews import require_enveloped_pr_package
+            require_enveloped_pr_package(run['review_packages'][parsed.package_hash], reporting=True)
         verify_review_evidence(root, run, {**report, 'model_invocation_id': reviewer['model_invocation_id'] or report.get('model_invocation_id'), 'invocation_ref': reviewer['invocation_ref']})
         if reviewer['role'] == 'pr':
             from workflow_lib.host_completion import package_current
