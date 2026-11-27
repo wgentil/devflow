@@ -158,5 +158,78 @@ class RepairRuntimeTests(unittest.TestCase):
         self.assertIs(proof['proof']['passed'], True, proof)
 
 
+    def _env_gate_fixture(self, env_allow, script):
+        repo = self.root / 'app'
+        repo.mkdir()
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+        subprocess.run(['git', '-C', str(repo), 'config', 'user.email', 'test@example.invalid'], check=True)
+        subprocess.run(['git', '-C', str(repo), 'config', 'user.name', 'Test'], check=True)
+        (repo / 'f.txt').write_text('x')
+        subprocess.run(['git', '-C', str(repo), 'add', 'f.txt'], check=True)
+        subprocess.run(['git', '-C', str(repo), 'commit', '-qm', 'fixture'], check=True)
+        state = read_state(self.root)
+        run = state['data']['runs']['r']
+        run['plan']['work_items'] = [{'id': 'W1', 'repo_id': 'app'}]
+        transact(self.root, state['version'], 'repo', {'kind': 'fixture', 'payload': {
+            'repositories': {'app': {'location': str(repo)}}, 'runs': {'r': run}}})
+        request = {'run_id': 'r', 'actor_id': 'worker', 'gates': {'security': {
+            'repo_id': 'app', 'command': [sys.executable, '-c', script], 'env_allow': env_allow}}}
+        state = read_state(self.root)
+        transact(self.root, state['version'], 'config',
+                 {'kind': 'domain.harden.configure', 'payload': {'request': request}})
+
+    def test_internal_cli_never_gets_gate_env_allow_variables(self):
+        """Re-review 5: PYTHONPATH and LD_PRELOAD on env_allow reach the gate, never DevFlow's own CLI."""
+        import os
+        site = self.root / 'site'
+        site.mkdir()
+        marker = self.root / 'loaded.txt'
+        # Any Python started with this PYTHONPATH runs sitecustomize first and records its argv.
+        (site / 'sitecustomize.py').write_text(
+            'import sys\nwith open(%r, "a", encoding="utf-8") as f: f.write(" ".join(sys.argv) + "\\n")\n' % str(marker))
+        preload = str(self.root / 'absent-preload.so')
+        script = ("import os,sys; sys.exit(0 if os.environ.get('PYTHONPATH')==%r and "
+                  "os.environ.get('LD_PRELOAD')==%r else 1)" % (str(site), preload))
+        self._env_gate_fixture(['PYTHONPATH', 'LD_PRELOAD'], script)
+        launches = []
+        real_run = subprocess.run
+
+        def spy(*args, **kwargs):
+            launches.append(kwargs.get('env'))
+            return real_run(*args, **kwargs)
+
+        with patch.dict(os.environ, {'PYTHONPATH': str(site), 'LD_PRELOAD': preload}), \
+             patch('workflow_lib.repair_runtime.subprocess.run', side_effect=spy):
+            proof = _run_gate(self.root, 'r', 'security', 'env-boundary-gate')
+        self.assertEqual(len(launches), 1)
+        self.assertIsNotNone(launches[0])
+        self.assertNotIn('PYTHONPATH', launches[0])
+        self.assertNotIn('LD_PRELOAD', launches[0])
+        loaded = marker.read_text(encoding='utf-8') if marker.exists() else ''
+        self.assertNotIn('run.py', loaded)
+        self.assertIs(proof['proof']['passed'], True, proof)
+
+    def test_gate_env_data_channel_refuses_names_not_on_env_allow(self):
+        """Values sent as data are applied only for names on the gate's env_allow."""
+        import os
+        script = "import os,sys; sys.exit(0 if 'DF_OTHER' not in os.environ else 1)"
+        self._env_gate_fixture(['DF_PROBE'], script)
+        path = self.root / 'gate.json'
+        path.write_text(json.dumps({'run_id': 'r', 'gate_id': 'security'}))
+        entry = Path(__file__).resolve().parents[1] / 'skills/workflow/scripts/run.py'
+        result = subprocess.run([sys.executable, '-B', str(entry), 'harden', 'gate', '--root', str(self.root),
+                                 '--input', str(path), '--operation-id', 'smuggle', '--gate-env-stdin'],
+                                input=json.dumps({'DF_PROBE': '1', 'DF_OTHER': '1'}), capture_output=True,
+                                text=True, encoding='utf-8', env={k: v for k, v in os.environ.items()
+                                                                 if k not in ('DF_PROBE', 'DF_OTHER')})
+        try:
+            payload = json.loads(result.stdout)
+        except ValueError:
+            payload = {}
+        self.assertEqual(payload.get('error'), 'GATE_ENV_NOT_ALLOWED', result.stderr)
+        self.assertEqual(payload.get('names'), ['DF_OTHER'])
+        self.assertNotIn('smuggle:start', read_state(self.root)['operations'])
+
+
 if __name__ == '__main__':
     unittest.main()

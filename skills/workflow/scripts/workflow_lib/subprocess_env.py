@@ -47,6 +47,26 @@ def minimal_env(extra: dict[str, str] | None = None, *, allow=None, environment=
     return env
 
 
+def gate_env(allow=None, supplied: dict | None = None) -> dict[str, str]:
+    """A gate's environment: minimal_env(allow=allow), with values supplied as data for names on ``allow``.
+
+    Auto-repair sends env_allow values this way so DevFlow's own CLI never runs with them in its
+    environment (a PYTHONPATH or LD_PRELOAD meant for the gate would otherwise run code in DevFlow).
+    A supplied name not on ``allow`` is refused, never applied.
+    """
+    env = minimal_env(allow=allow)
+    if supplied:
+        if not isinstance(supplied, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in supplied.items()):
+            raise WorkflowError('INVALID_GATE_ENV', 'gate environment values must be an object of strings')
+        names = set(validate_env_allow(list(allow))) if allow else set()
+        refused = sorted(set(supplied) - names)
+        if refused:
+            raise WorkflowError('GATE_ENV_NOT_ALLOWED', 'gate environment values name variables not on env_allow',
+                                {'names': refused})
+        env.update(supplied)
+    return env
+
+
 def resolve_command(command: list[str], root: Path, env: dict[str, str]) -> list[str] | None:
     """Argv to execute, or None if unavailable.
 

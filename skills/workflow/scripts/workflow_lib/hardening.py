@@ -4,7 +4,7 @@ from pathlib import Path
 import hashlib,subprocess
 import base64,time
 from .context import literal_repo_path
-from .subprocess_env import minimal_env,resolve_command,runner_identity
+from .subprocess_env import gate_env,resolve_command,runner_identity
 from .store import WorkflowError
 from .gate_reports import parse_gate_report
 
@@ -25,20 +25,20 @@ def check_gate_runner(argv:list[str],expected:dict|None)->dict|None:
    {'configured':{'path':which,'sha256':sha},'current':now})
  return identity
 
-def resolve_gate_runner(root:Path,command:list[str],env_allow:list[str]|None,expected:dict|None)->list[str]|None:
+def resolve_gate_runner(root:Path,command:list[str],env_allow:list[str]|None,expected:dict|None,env_values:dict|None=None)->list[str]|None:
  """The gate's single lookup: the argv execution will use (None when unavailable), already checked against the configured runner.
 
  Pass the result to verify_gate(resolved=...) so the executed, hashed and recorded runner is this exact path.
  """
  if not command:return None
- argv=resolve_command(command,literal_repo_path(root),minimal_env(allow=env_allow))
+ argv=resolve_command(command,literal_repo_path(root),gate_env(env_allow,env_values))
  if argv is not None:check_gate_runner(argv,expected)
  return argv
 
-def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict|None=None,*,artifacts_root:Path|None=None,timeout_seconds:int|None=None,env_allow:list[str]|None=None,expected_runner:dict|None=None,resolved=RESOLVE)->dict:
+def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict|None=None,*,artifacts_root:Path|None=None,timeout_seconds:int|None=None,env_allow:list[str]|None=None,expected_runner:dict|None=None,resolved=RESOLVE,env_values:dict|None=None)->dict:
  root=literal_repo_path(root)
  if not command:return {'passed':False,'failure':'COMMAND_UNAVAILABLE'}
- env=minimal_env(allow=env_allow)
+ env=gate_env(env_allow,env_values)
  # One lookup only: this argv is hashed, compared, executed as argv[0] and recorded; nothing resolves the name again.
  argv=resolve_command(command,root,env) if resolved is RESOLVE else resolved
  if argv is None:return {'passed':False,'failure':'COMMAND_UNAVAILABLE'}

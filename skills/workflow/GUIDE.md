@@ -102,7 +102,7 @@ Invalid values refuse with `INVALID_GATE_TIMEOUT`. Configure records each gate's
 `"interpreter_allow":["python -c"]` (or a shell name such as `"pwsh"`) permits that interpreter for `build verify`
 ([argv binding](../build-work/REFERENCE.md#verification-and-rework)). Gate and test commands run with a minimal
 environment (PATH, HOME, LANG, LC_ALL, TMPDIR); add project variables with `"env_allow":["JAVA_HOME"]`
-(`--env-allow-json` on `build verify*`). The GitHub CLI gets its token (`GH_TOKEN`, else
+(`--env-allow-json` on `build verify*`); auto-repair sends their values to `harden gate` as data, never its environment. The GitHub CLI gets its token (`GH_TOKEN`, else
 `GITHUB_TOKEN`) plus `GH_HOST`, `GH_ENTERPRISE_TOKEN`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`,
 `DBUS_SESSION_BUS_ADDRESS`, proxy variables and `SSL_CERT_FILE` when set. For structured scanners, use
 `"contract":{"kind":"json-report","version":1}`; see

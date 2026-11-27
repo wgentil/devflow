@@ -14,7 +14,7 @@ from .host_projection import read_host
 from .storage_pins import reservation
 from .store import WorkflowError, transact
 from .native_runtime import invoke
-from .subprocess_env import minimal_env
+from .subprocess_env import minimal_env, pick, validate_env_allow
 
 
 def _preflight_worker(root: Path, data: dict, binding: dict) -> dict:
@@ -57,9 +57,13 @@ def _run_gate(root: Path, run_id: str, gate_id: str, operation_id: str) -> dict:
     except (KeyError, TypeError, AttributeError):
         allow = None
     try:
+        # The gate's env_allow values travel as data on stdin; DevFlow's own CLI runs with the trusted
+        # minimal environment only, so a PYTHONPATH or LD_PRELOAD meant for the gate never loads into it.
+        values = pick(validate_env_allow(list(allow))) if allow else {}
         result = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / 'run.py'),
                                  'harden', 'gate', '--root', str(root), '--input', str(path),
-                                 '--operation-id', operation_id], capture_output=True, text=True, encoding='utf-8', env=minimal_env(allow=allow))
+                                 '--operation-id', operation_id, '--gate-env-stdin'], input=json.dumps(values),
+                                capture_output=True, text=True, encoding='utf-8', env=minimal_env())
         if result.returncode:
             raise WorkflowError('REPAIR_VERIFICATION_FAILED', result.stderr or result.stdout)
         return json.loads(result.stdout)

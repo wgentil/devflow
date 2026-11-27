@@ -9,17 +9,33 @@ from workflow_lib.evidence import repository_fingerprint
 from workflow_lib.gate_reports import normalize_contract
 from workflow_lib.journal_domains import digest
 from workflow_lib.store import WorkflowError
-from workflow_lib.subprocess_env import is_noop_command, minimal_env, resolve_command, runner_identity
+from workflow_lib.subprocess_env import gate_env, is_noop_command, minimal_env, resolve_command, runner_identity
 
 
 def register_commands(parser):
     command = parser.add_parser('harden')
     command.add_argument('operation', choices=['configure','gate','schedule'])
     command.add_argument('--input', required=True)
+    # Auto-repair's channel for env_allow values: a JSON object on stdin, never this process's environment.
+    command.add_argument('--gate-env-stdin', action='store_true')
     add_journal_options(command)
 
 
+def _read_gate_env(parsed):
+    """The env_allow values sent as data on stdin (read once), or None."""
+    if parsed.operation != 'gate' or not getattr(parsed, 'gate_env_stdin', False):
+        return None
+    import sys
+    from workflow_lib.cli_input import cli_json
+    raw = sys.stdin.read((1 << 20) + 1)
+    values = cli_json(raw) if len(raw) <= 1 << 20 else None
+    if not isinstance(values, dict):
+        raise WorkflowError('INVALID_GATE_ENV', 'gate environment values must be one JSON object of strings')
+    return values
+
+
 def dispatch(parsed):
+    parsed.gate_env = _read_gate_env(parsed)
     result = _dispatch(parsed)
     if parsed.operation == 'gate':
         from workflow_lib.lifecycle_hooks import verification_projection
@@ -81,6 +97,11 @@ def _dispatch(parsed):
         if previous['kind'] != 'domain.harden.record' or stored.get('execution') != request:
             raise WorkflowError('OPERATION_CONFLICT', 'gate operation ID belongs to another request')
         return {**state['data']['domain_receipts'][parsed.operation_id], 'replayed': True, 'state_version': state['version']}
+    supplied = getattr(parsed, 'gate_env', None)
+    if supplied:
+        # Refused before any claim or start record: only names on the gate's env_allow may be supplied.
+        gate_env((state['data'].get('runs', {}).get(request.get('run_id'), {}).get('hardening_config', {})
+                  .get(request.get('gate_id')) or {}).get('env_allow'), supplied)
     from workflow_lib.review_policy import review_version
     from workflow_lib.tool_execution import CURRENT_TOOL,execution
     subject=state['data'].get('runs',{}).get(request.get('run_id'),{})
@@ -100,7 +121,7 @@ def _dispatch(parsed):
     contract = normalize_contract(config)
     contract_hash = digest(contract)
     # The gate's only lookup; verify_gate executes, hashes and records this argv without resolving the name again.
-    argv = resolve_gate_runner(repo, config['command'], config.get('env_allow'), config.get('runner'))
+    argv = resolve_gate_runner(repo, config['command'], config.get('env_allow'), config.get('runner'), supplied)
     fingerprint = repository_fingerprint(repo)
     token = uuid4().hex
     original_id = parsed.operation_id
@@ -111,7 +132,7 @@ def _dispatch(parsed):
                     'repository_fingerprint': fingerprint})
     if started['replayed']:
         raise WorkflowError('EXECUTION_INTERRUPTED', 'another process reserved this gate execution')
-    proof = verify_gate(repo, request['run_id'], request['gate_id'], config['command'], contract, artifacts_root=Path(parsed.root), timeout_seconds=config.get('timeout_seconds'), env_allow=config.get('env_allow'), expected_runner=config.get('runner'), resolved=argv)
+    proof = verify_gate(repo, request['run_id'], request['gate_id'], config['command'], contract, artifacts_root=Path(parsed.root), timeout_seconds=config.get('timeout_seconds'), env_allow=config.get('env_allow'), expected_runner=config.get('runner'), resolved=argv, env_values=supplied)
     proof['argv'] = config['command']
     proof['contract_hash'] = contract_hash
     if review_version(run)==1:
