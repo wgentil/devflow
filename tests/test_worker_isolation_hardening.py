@@ -169,6 +169,52 @@ class WorkerIsolationTests(unittest.TestCase):
             self.assertNotIn('GITHUB_TOKEN', call.kwargs.get('env', HOSTILE))
             self.assertIn('env', call.kwargs)
 
+    def test_claude_workers_and_probes_receive_user(self):
+        # Wave J: on macOS the Claude CLI finds its claude.ai keychain login through USER; without it every
+        # Claude worker is "Not logged in". USER is a Claude worker name only.
+        from workflow_lib import native_models
+        from workflow_lib.native_models import ClaudeBackend, codex_environment, worker_environment, host_environment
+        from workflow_lib.subprocess_env import BASE_NAMES, WORKER_BASE_NAMES, WORKER_CODEX_NAMES, gate_env, minimal_env
+        env = launch(environment={'USER': 'fixture-user'})[0].call_args.kwargs['env']
+        self.assertEqual(env.get('USER'), 'fixture-user')
+        native_models._BACKEND_CACHE.clear()  # a memoised version would skip the --version probe
+        ok = Mock(returncode=0, stdout=json.dumps({'loggedIn': True}), stderr='')
+        with patch.dict(os.environ, {**HOSTILE, 'USER': 'fixture-user'}, clear=True), \
+                patch('workflow_lib.native_models.run_bounded', return_value=ok) as runner, FIXTURE_LAUNCH:
+            backend = ClaudeBackend('.')
+            backend.identity(); backend.discover(); backend.executable_identity()
+            self.assertEqual(worker_environment().get('USER'), 'fixture-user')
+            self.assertEqual(host_environment('claude').get('USER'), 'fixture-user')
+            self.assertNotIn('USER', codex_environment())
+            self.assertNotIn('USER', host_environment('codex'))
+            self.assertNotIn('USER', minimal_env())
+            self.assertNotIn('USER', gate_env())
+        self.assertEqual([call.args[0][1:] for call in runner.call_args_list],
+                         [['auth', 'status', '--json'], ['--help'], ['--version']])
+        for call in runner.call_args_list:
+            self.assertEqual(call.kwargs['env'].get('USER'), 'fixture-user', call.args[0])
+        for names in (WORKER_BASE_NAMES, WORKER_CODEX_NAMES, BASE_NAMES):
+            self.assertNotIn('USER', names)
+
+    def test_codex_version_probe_uses_the_codex_environment(self):
+        # Wave J: the shared --version probe runs under the host's own environment, so Codex never receives
+        # USER (or Claude's names).
+        from workflow_lib import native_models
+        from workflow_lib.native_models import CodexBackend, codex_environment
+        native_models._BACKEND_CACHE.clear()
+        ok = Mock(returncode=0, stdout='codex-cli 1.2.3\n', stderr='')
+        planted = {**HOSTILE, 'USER': 'fixture-user', 'ANTHROPIC_API_KEY': 'k', 'CODEX_HOME': '/c', 'TMPDIR': '/t'}
+        with patch.dict(os.environ, planted, clear=True), \
+                patch('workflow_lib.native_models.run_bounded', return_value=ok) as runner, FIXTURE_LAUNCH:
+            identity = CodexBackend('.').executable_identity()
+            expected = codex_environment()
+        self.assertEqual(identity['version'], '1.2.3')
+        self.assertEqual(runner.call_args.args[0], ['/fixture/codex', '--version'])
+        env = runner.call_args.kwargs['env']
+        self.assertEqual(env, expected)
+        self.assertNotIn('USER', env)
+        self.assertNotIn('ANTHROPIC_API_KEY', env)
+
     def test_runtime_refuses_changed_backend_before_launch_and_records_it(self):
         from workflow_lib.native_runtime import invoke
         from workflow_lib.store import transact, read_state

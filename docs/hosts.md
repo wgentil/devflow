@@ -141,9 +141,10 @@ and journal actual host model observations; Claude effective effort is unknown.
 Claude workers launch isolated: prompt on stdin, `--setting-sources ""`, a `--settings`
 file that disables hooks and allows only the working directory (plus read-only access to
 the control root's `context-artifacts` and the repositories a review package cites), a minimal environment
-(PATH, HOME, LANG, the three Claude routing overrides and, when set, CLAUDE_CONFIG_DIR,
+(PATH, HOME, LANG, the three Claude routing overrides and, when set, USER, CLAUDE_CONFIG_DIR,
 ANTHROPIC_API_KEY/AUTH_TOKEN/BASE_URL, proxy and CA settings; never GITHUB_TOKEN or GH_TOKEN) and no Bash unless an
-allowlist is given. Each backend resolves its host once, on the absolute entries of the PATH its launch
+allowlist is given. USER is passed because on macOS the Claude CLI finds its claude.ai login in the keychain through
+it; without it the worker reports "Not logged in". Codex launches and the Codex `--version` probe never receive USER. Each backend resolves its host once, on the absolute entries of the PATH its launch
 uses, and starts that absolute path; relative and empty PATH entries (and, on Windows, the current
 directory) are never searched and are dropped from the worker and Codex launch PATH, so a project cannot
 supply its own host or `node`. A host whose real path, or any file it launches, is inside the project, the

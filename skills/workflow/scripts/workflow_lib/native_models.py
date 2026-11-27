@@ -25,15 +25,15 @@ from .native_executables import npm_shim_reading, resolve_native_argv
 MAX_OUTPUT=2*1024*1024
 
 
-def _cli_version(argv, project):
-    """The version the pinned argv a backend resolved reports; a bare name is not accepted."""
+def _cli_version(argv, project, host='claude'):
+    """The version the pinned argv a backend resolved reports, under that host's environment; no bare name."""
     if isinstance(argv, str) or not argv:
         raise TypeError('_cli_version needs the pinned host argv')
     if not os.path.isabs(argv[0]):
         raise ValueError('_cli_version needs an absolute, resolved argv[0]')
     argv = list(argv)
     try:
-        result = run_bounded([*argv, '--version'], project, 5, env=worker_environment())
+        result = run_bounded([*argv, '--version'], project, 5, env=host_environment(host))
     except NativeError:
         return None
     match = re.search(r'\d+(?:\.\d+)+', result.stdout) if result.returncode == 0 else None
@@ -227,9 +227,9 @@ def refuse_project_supplied(host,launch,roots):
                               'control root or a registered repository; the backend must be installed outside the project.')
 
 
-def _host_version(launch,project):
-    key=('version',json.dumps(launch['identity'],sort_keys=True),tuple(launch['argv']))
-    if key not in _BACKEND_CACHE:_BACKEND_CACHE[key]=_cli_version(launch['argv'],project)
+def _host_version(launch,project,host='claude'):
+    key=('version',host,json.dumps(launch['identity'],sort_keys=True),tuple(launch['argv']))
+    if key not in _BACKEND_CACHE:_BACKEND_CACHE[key]=_cli_version(launch['argv'],project,host)
     return _BACKEND_CACHE[key]
 
 
@@ -249,10 +249,10 @@ class _PinnedHost:
         """Path and hashes go to `check` before any host process runs; then the pinned argv reports its version."""
         launch=self.launch();identity=dict(launch['identity'])
         if check is not None:check(identity)
-        identity['version']=_host_version(launch,self.project)
+        identity['version']=_host_version(launch,self.project,self.host)
         return identity
     def host_version(self):
-        try:return _host_version(self.launch(),self.project)
+        try:return _host_version(self.launch(),self.project,self.host)
         except NativeError:return None
 
 
