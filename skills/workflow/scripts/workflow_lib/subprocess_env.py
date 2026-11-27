@@ -344,6 +344,18 @@ def _windows_shell_noop(name: str, arguments: list[str]) -> bool:
     return False
 
 
+def launch_executable(argv: list[str]) -> str:
+    """The file a resolved argv launches: argv[0]'s realpath, fixed once so a symlink retargeted later is not followed.
+
+    Callers hash this file and pass it to subprocess as executable=, keeping argv[0] for the program's own name."""
+    return os.path.realpath(argv[0])
+
+
+def selected_runner(argv: list[str], executable: str) -> dict:
+    """The proof/config identity of a resolved runner: path argv[0] as resolved, sha256 of the file that is launched."""
+    return {'path': argv[0], 'sha256': runner_identity(executable)['sha256']}
+
+
 def runner_identity(executable: str) -> dict:
     """The resolved runner path and the sha256 of the bytes it executes."""
     import hashlib

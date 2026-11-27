@@ -4,7 +4,7 @@ from pathlib import Path
 import hashlib,os,subprocess
 import base64,time
 from .context import literal_repo_path
-from .subprocess_env import gate_env,resolve_command,runner_identity
+from .subprocess_env import gate_env,resolve_command,launch_executable,selected_runner
 from .store import WorkflowError
 from .gate_reports import parse_gate_report
 
@@ -17,7 +17,7 @@ def check_gate_runner(argv:list[str],expected:dict|None,executable:str|None=None
  path stays argv[0], as harden configure recorded it. Returns that identity (path, sha256), or None when it cannot be
  read. A missing or empty expected runner (a configuration recorded before runner identities existed) is never compared.
  """
- try:identity={'path':argv[0],'sha256':runner_identity(executable or os.path.realpath(argv[0]))['sha256']}
+ try:identity=selected_runner(argv,executable or launch_executable(argv))
  except OSError:identity=None
  which=(expected or {}).get('which');sha=(expected or {}).get('sha256')
  if which and sha and (identity is None or identity['path']!=which or identity['sha256']!=sha):
@@ -44,7 +44,7 @@ def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict
  argv=resolve_command(command,root,env) if resolved is RESOLVE else resolved
  if argv is None:return {'passed':False,'failure':'COMMAND_UNAVAILABLE'}
  # The launched file is argv[0]'s realpath, fixed now: subprocess never re-follows a symlink retargeted after hashing.
- executable=os.path.realpath(argv[0])
+ executable=launch_executable(argv)
  try:
   from .evidence import repository_fingerprint
   before=repository_fingerprint(root)

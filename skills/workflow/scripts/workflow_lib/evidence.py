@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from .action_policy import enforcement_version
-from .subprocess_env import forbidden_interpreter, minimal_env, resolve_command, runner_identity, validate_env_allow
+from .subprocess_env import (forbidden_interpreter, launch_executable, minimal_env, resolve_command, selected_runner,
+                             validate_env_allow)
 
 from datetime import datetime, timezone
 import hashlib
@@ -253,9 +254,16 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
     before_tests = {name: _sha(data) for name, data in contents.items()}
     bind_argv_inputs(command, test_paths, contents)
     env = minimal_env(allow=env_allow)
+    # One lookup only (as for configured gates): this argv is checked for interpreters, hashed, compared with the RED
+    # runner and launched; `executable` is its realpath, fixed now, so a symlink retargeted later is not followed.
     argv = resolve_command(command, repo, env)
+    executable = launch_executable(argv) if argv is not None else None
     def locate(name: str) -> str | None:
-        """Where a program name points, for detection only: a path is not confined, so a symlink anywhere is seen."""
+        """Where a program name points, for detection only: a path is not confined, so a symlink anywhere is seen.
+
+        The command's own program is the selection above, never looked up again."""
+        if executable is not None and name == command[0]:
+            return executable
         if os.path.isabs(name) or '/' in name or os.sep in name:
             return str(repo / name)
         return (resolve_command([name], repo, env) or [None])[0]
@@ -280,10 +288,6 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         red_source = select_red_source(state['data'],run_id,item_id,contract,red_proof_id,red_run_id)
     if argv is None:
         return {"passed": False, "failure": "COMMAND_FAILED", "message": "command not found", "exit_code": None}
-    try:
-        runner = runner_identity(argv[0])
-    except OSError as exc:
-        return {"passed": False, "failure": "COMMAND_FAILED", "message": str(exc), "exit_code": None}
     red = [proof for proof in run.get("verification_proofs", {}).values()
            if proof.get("phase") == "RED" and proof.get("token") == token
            and proof.get("item_id") == item_id and proof.get("passed") is True]
@@ -292,7 +296,6 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
             baselines = [state['data']['runs'][red_source['run_id']]['verification_proofs'][red_source['proof_id']]]
         else:
             baselines = [proof for proof in red if proof.get("test_hashes") == before_tests]
-        refuse_changed_runner(runner, baselines)
         refuse_unpaired_interpreter(interpreter, baselines)
     before_repo = repository_fingerprint(repo)
     before_observation = None
@@ -309,9 +312,13 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         from .review_orchestration import remaining_seconds
         remaining=remaining_seconds(read_current(root,run_id=run_id)['data']['runs'][run_id],int(time.time()*1000))
         if remaining is not None:timeout=min(timeout,remaining)
+        # Hashed after the repository and source checks, just before launch; an unreadable runner is COMMAND_FAILED.
+        runner = selected_runner(argv, executable)
+        if phase == 'GREEN':
+            refuse_changed_runner(runner, baselines)
         mark_tool_started()
-        completed = subprocess.run(argv, cwd=repo, capture_output=True, env=env, stdin=subprocess.DEVNULL,
-                                   timeout=timeout, check=False)
+        completed = subprocess.run(argv, executable=executable, cwd=repo, capture_output=True, env=env,
+                                   stdin=subprocess.DEVNULL, timeout=timeout, check=False)
         mark_tool_ended()
         exit_code, stdout_raw, stderr_raw = completed.returncode, completed.stdout, completed.stderr
     except subprocess.TimeoutExpired as exc:

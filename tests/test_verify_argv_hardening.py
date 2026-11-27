@@ -138,6 +138,67 @@ class VerifyArgvTests(unittest.TestCase):
         tool.write_text(f"#!/bin/sh\n# replaced\nexec {sys.executable} \"$@\"\n")
         self.refused("VERIFY_RUNNER_CHANGED", "GREEN", [str(tool), str(self.reporter), "passed", "test_target.py"])
 
+    def python_runner(self, directory, body=""):
+        directory.mkdir(parents=True, exist_ok=True)
+        tool = directory / "verify-runner"
+        tool.write_text(f"#!/bin/sh\n{body}exec {sys.executable} \"$@\"\n")
+        tool.chmod(0o755)
+        return tool
+
+    def test_symlink_retargeted_after_hashing_still_runs_the_hashed_file(self):
+        # Codex re-review 2 finding 2: GREEN hashed the approved symlink target, then launched the symlink, so a
+        # retarget in between ran the replacement while recording the approved hash.
+        approved = self.python_runner(self.tools / "approved")
+        marker = self.tools / "replacement-ran"
+        replacement = self.python_runner(self.tools / "replacement", f"touch {marker}\n")
+        link = self.tools / "links" / "verify-runner"
+        link.parent.mkdir()
+        link.symlink_to(approved)
+        self.assertTrue(self.capture("RED", [str(link), str(self.reporter), "failed", "test_target.py"])["passed"])
+        from workflow_lib import tool_execution
+        real_started = tool_execution.started
+
+        def retarget_then_start():
+            link.unlink()
+            link.symlink_to(replacement)
+            return real_started()
+        with mock.patch.object(tool_execution, "started", side_effect=retarget_then_start):
+            green = self.capture("GREEN", [str(link), str(self.reporter), "passed", "test_target.py"])
+        self.assertFalse(marker.exists(), "GREEN launched the retargeted symlink instead of the file it hashed")
+        self.assertTrue(green["passed"], green)
+        self.assertEqual(green["runner"], {"path": str(link), "sha256": sha(approved)})
+
+    def test_runner_swapped_during_the_source_checks_is_refused(self):
+        # The runner is hashed after the repository fingerprint, just before launch, so a swap during the
+        # repository and source checks is compared with the RED runner instead of being run.
+        tool = self.python_runner(self.tools / "approved")
+        self.assertTrue(self.capture("RED", [str(tool), str(self.reporter), "failed", "test_target.py"])["passed"])
+        from workflow_lib import evidence
+        real_fingerprint = evidence.repository_fingerprint
+
+        def swap_then_fingerprint(root):
+            if "swapped" not in tool.read_text():
+                tool.write_text(f"#!/bin/sh\n# swapped\nexec {sys.executable} \"$@\"\n")
+            return real_fingerprint(root)
+        with mock.patch.object(evidence, "repository_fingerprint", side_effect=swap_then_fingerprint):
+            self.refused("VERIFY_RUNNER_CHANGED", "GREEN", [str(tool), str(self.reporter), "passed", "test_target.py"])
+
+    def test_interpreter_check_uses_the_selected_executable(self):
+        # The shell check judges the very file that is launched: the command name is looked up once.
+        shell = self.tools / "shell" / "verify-runner"
+        shell.parent.mkdir()
+        shell.symlink_to("/bin/sh")
+        harmless = self.python_runner(self.tools / "harmless")
+        from workflow_lib import evidence
+        calls = []
+
+        def switching(command, root, env):
+            calls.append(list(command))
+            return [str(shell if len(calls) == 1 else harmless), *command[1:]]
+        with mock.patch.object(evidence, "resolve_command", side_effect=switching):
+            self.refused("VERIFY_INTERPRETER_FORBIDDEN", "RED", ["verify-runner", str(self.reporter), "failed", "test_target.py"])
+        self.assertEqual(calls, [["verify-runner", str(self.reporter), "failed", "test_target.py"]])
+
     def test_legacy_red_without_runner_pairs_with_new_green(self):
         red = self.capture("RED", self.runner("failed", "test_target.py"))
         state = read_state(self.root)
