@@ -183,7 +183,6 @@ class VerifyArgvTests(unittest.TestCase):
         self.assertEqual(seen.read_text().strip(), str(link))
         self.assertEqual(red["runner"], {"path": str(link), "sha256": sha(real)})
 
-
     def test_relative_venv_interpreter_verifies_with_its_prefix(self):
         # Ruling R50: build verify accepts ./.venv/bin/python (its target is outside the repository), launches that
         # path so the venv prefix applies, and records it with the hash of the interpreter it runs.

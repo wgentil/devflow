@@ -422,6 +422,52 @@ class VenvCommandTests(unittest.TestCase):
                 self.assertEqual(result["failure"], "COMMAND_UNAVAILABLE", result)
         self.assertFalse(self.seen.exists())
 
+    def outside_tool(self):
+        tool = self.temp / "outside-tools" / "curl"
+        tool.parent.mkdir(exist_ok=True)
+        tool.write_text("#!/bin/sh\nexit 0\n")
+        tool.chmod(0o755)
+        return tool
+
+    def test_venv_exception_needs_a_bin_or_scripts_directory(self):
+        # Review M1: a pyvenv.cfg at the repository root does not make ./tool/curl a venv interpreter.
+        from workflow_lib.hardening import verify_gate
+        from workflow_lib.subprocess_env import resolve_command
+        (self.repo / "pyvenv.cfg").write_text("home = /usr/bin\n")
+        (self.repo / "tool").mkdir()
+        (self.repo / "tool" / "curl").symlink_to(self.outside_tool())
+        for command in ("./tool/curl", "tool/curl"):
+            with self.subTest(command=command):
+                self.assertIsNone(resolve_command([command], self.repo, {"PATH": os.defpath}))
+                self.assertEqual(verify_gate(self.repo, "r", "g", [command])["failure"], "COMMAND_UNAVAILABLE")
+
+    def test_linked_pyvenv_cfg_outside_the_repository_is_refused(self):
+        from workflow_lib.subprocess_env import resolve_command
+        outside_cfg = self.temp / "outside-pyvenv.cfg"
+        outside_cfg.write_text("home = /usr/bin\n")
+        (self.repo / "lcfg" / "bin").mkdir(parents=True)
+        (self.repo / "lcfg" / "pyvenv.cfg").symlink_to(outside_cfg)
+        (self.repo / "lcfg" / "bin" / "python").symlink_to(os.path.realpath(self.python))
+        self.assertIsNone(resolve_command(["./lcfg/bin/python"], self.repo, {"PATH": os.defpath}))
+
+    def test_repository_root_link_cannot_use_a_marker_above_the_repository(self):
+        # The marker would be the repository's parent; a root named bin is checked too, so only the marker refuses it.
+        from workflow_lib.subprocess_env import resolve_command
+        base = os.path.realpath(self.python)
+        (self.repo / "python").symlink_to(base)
+        (self.temp / "pyvenv.cfg").write_text("home = /usr/bin\n")
+        self.assertIsNone(resolve_command(["./python"], self.repo, {"PATH": os.defpath}))
+        holder = self.temp / "holder"
+        bin_repo = git_repo(holder / "bin")
+        (holder / "pyvenv.cfg").write_text("home = /usr/bin\n")
+        (bin_repo / "python").symlink_to(base)
+        self.assertIsNone(resolve_command(["./python"], bin_repo, {"PATH": os.defpath}))
+
+    def test_repository_root_and_directories_are_unavailable(self):
+        from workflow_lib.subprocess_env import resolve_command
+        for command in ("./", "./.venv/..", ".venv/bin/", "./.venv/bin/."):
+            with self.subTest(command=command):
+                self.assertIsNone(resolve_command([command], self.repo, {"PATH": os.defpath}))
 
 class TypedClientHashTests(unittest.TestCase):
     def test_absent_env_allow_keeps_the_pre_change_client_hash(self):
