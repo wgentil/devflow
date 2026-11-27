@@ -234,6 +234,17 @@ class FreshGateRunnerTests(unittest.TestCase):
                     self.assertEqual(state['version'], 1)
                     self.assertNotIn('hardening_config', state['data']['runs']['run'])
 
+    def test_malformed_gates_keep_the_reducer_error(self):
+        # Review H Minor 1: the runner check leaves gates the reducer refuses to the reducer (INVALID_EVENT).
+        for name, gate in {'string': 'a-string', 'list': ['list'],
+                           'unhashable-repo': {'repo_id': ['x'], 'command': ['./tools/check']}}.items():
+            with self.subTest(gate=name), control('v2') as root:
+                self.seed(root)
+                with self.assertRaises(Exception) as caught:
+                    store.transact(root, 1, 'configure', {'kind': 'domain.harden.configure', 'payload': {'request': {
+                        'run_id': 'run', 'actor_id': 'human', 'gates': {'security': gate}}}})
+                self.assertEqual(getattr(caught.exception, 'code', type(caught.exception).__name__), 'INVALID_EVENT')
+
     def test_fresh_configuration_with_a_runner_is_accepted(self):
         for layout in LAYOUTS:
             with self.subTest(layout=layout), control(layout) as root:

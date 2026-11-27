@@ -977,8 +977,10 @@ def _require_gate_runners(data: dict, request) -> None:
     Gates whose shape the reducer refuses anyway (unregistered repository, invalid argv) are left to it."""
     gates = request.get('gates') if isinstance(request, dict) else None
     for identifier, config in (gates.items() if isinstance(gates, dict) else ()):
-        command = config.get('command') if isinstance(config, dict) else None
-        if (config.get('repo_id') in data.get('repositories', {}) and isinstance(command, list) and command
+        if not isinstance(config, dict):
+            continue
+        command, repo_id = config.get('command'), config.get('repo_id')
+        if (isinstance(repo_id, str) and repo_id in data.get('repositories', {}) and isinstance(command, list) and command
                 and all(isinstance(a, str) for a in command) and not gate_runner_complete(config.get('runner'))):
             raise unresolved_gate_runner(identifier, command, 'has no complete runner in this configuration')
 
