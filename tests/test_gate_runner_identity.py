@@ -288,6 +288,19 @@ class GateRunnerIdentityTests(unittest.TestCase):
         self.assertEqual(result['proof']['runner'], {'path': lexical, 'sha256': config['runner']['sha256']})
         self.assertEqual(os.path.realpath(seen.read_text()), os.path.realpath(venv))
 
+    def test_venv_reached_by_leaving_and_returning_to_the_repository_is_unresolved(self):
+        # Codex re-review 4: a directory that leaves the repository and links back is refused at configure.
+        self.seed_repo()
+        venv, _ = subprocess_env_tests.make_venv(self, self.repo)
+        subprocess_env_tests.commit_prefix_check(self.repo)
+        command = subprocess_env_tests.bounce_topology(self.repo, Path(self.temp.name) / 'outside')
+        self.input.write_text(json.dumps({'run_id': 'run', 'actor_id': 'human', 'gates': {'security': {
+            'repo_id': 'r', 'command': [command, 'check.py', str(Path(self.temp.name) / 'seen'), str(venv)]}}}))
+        result = subprocess.run([sys.executable, str(ENTRY), 'harden', 'configure', '--root', str(self.root),
+                                 '--input', str(self.input), '--operation-id', 'config'], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(json.loads(result.stdout)['error'], 'GATE_RUNNER_UNRESOLVED', result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

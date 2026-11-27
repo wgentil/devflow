@@ -52,6 +52,26 @@ def make_venv(test, repo: Path, name: str = ".venv"):
     return venv, interpreter
 
 
+def bounce_topology(repo: Path, outside: Path) -> str:
+    """Codex re-review 4: <repo>/bounce -> outside/venv, whose bin and pyvenv.cfg link back into <repo>/.venv.
+
+    The command's final directory and marker resolve inside the repository, but `bounce` leaves it."""
+    venv = outside / "venv"
+    venv.mkdir(parents=True)
+    (venv / "bin").symlink_to(repo / ".venv" / "bin")
+    (venv / "pyvenv.cfg").symlink_to(repo / ".venv" / "pyvenv.cfg")
+    (repo / "bounce").symlink_to(venv)
+    exclude_from_git(repo, "/bounce")
+    return "./bounce/bin/python"
+
+
+def exclude_from_git(repo: Path, pattern: str) -> None:
+    exclude = repo / ".git" / "info" / "exclude"
+    if exclude.parent.is_dir():
+        with exclude.open("a") as handle:
+            handle.write(pattern + "\n")
+
+
 def commit_prefix_check(repo: Path, name: str = "check.py") -> None:
     (repo / name).write_text(PREFIX_CHECK)
     REAL_RUN(["git", "add", name], cwd=repo, check=True)
@@ -468,6 +488,27 @@ class VenvCommandTests(unittest.TestCase):
         for command in ("./", "./.venv/..", ".venv/bin/", "./.venv/bin/."):
             with self.subTest(command=command):
                 self.assertIsNone(resolve_command([command], self.repo, {"PATH": os.defpath}))
+
+    def test_directory_that_leaves_and_returns_to_the_repository_is_refused(self):
+        from workflow_lib.hardening import verify_gate
+        from workflow_lib.subprocess_env import resolve_command
+        command = bounce_topology(self.repo, self.temp / "outside")
+        argv = [command, "check.py", str(self.seen), str(self.venv)]
+        self.assertIsNone(resolve_command(argv, self.repo, {"PATH": os.defpath}))
+        self.assertEqual(verify_gate(self.repo, "r", "g", argv)["failure"], "COMMAND_UNAVAILABLE")
+        self.assertFalse(self.seen.exists())
+
+    def test_in_repository_directory_link_to_the_venv_is_allowed(self):
+        from workflow_lib.hardening import verify_gate
+        from workflow_lib.subprocess_env import resolve_command
+        (self.repo / "alias").symlink_to(".venv")
+        exclude_from_git(self.repo, "/alias")
+        argv = ["./alias/bin/python", "check.py", str(self.seen), str(self.venv)]
+        self.assertEqual(resolve_command(argv, self.repo, {"PATH": os.defpath}),
+                         [str(self.repo.resolve() / "alias" / "bin" / "python"), *argv[1:]])
+        result = verify_gate(self.repo, "r", "g", argv)
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(os.path.realpath(self.seen.read_text()), os.path.realpath(self.venv))
 
 class TypedClientHashTests(unittest.TestCase):
     def test_absent_env_allow_keeps_the_pre_change_client_hash(self):

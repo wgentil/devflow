@@ -201,6 +201,15 @@ class VerifyArgvTests(unittest.TestCase):
                 self.assertEqual(proof["runner"], runner)
                 self.assertEqual(os.path.realpath(seen.read_text()), os.path.realpath(venv))
 
+    def test_venv_reached_by_leaving_and_returning_to_the_repository_is_not_found(self):
+        # Codex re-review 4: build verify refuses a directory that leaves the repository and links back.
+        import test_subprocess_env_hardening as subprocess_env_tests
+        subprocess_env_tests.make_venv(self, self.repo)
+        command = subprocess_env_tests.bounce_topology(self.repo, self.tools / "outside")
+        proof = self.capture("RED", [command, str(self.reporter), "failed", "test_target.py"])
+        self.assertFalse(proof["passed"], proof)
+        self.assertEqual((proof["failure"], proof.get("message")), ("COMMAND_FAILED", "command not found"), proof)
+
     def test_runner_swapped_during_the_source_checks_is_refused(self):
         # The runner is hashed after the repository fingerprint, just before launch, so a swap during the
         # repository and source checks is compared with the RED runner instead of being run.

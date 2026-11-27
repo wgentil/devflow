@@ -76,10 +76,11 @@ def resolve_command(command: list[str], root: Path, env: dict[str, str]) -> list
     is the canonical root joined with the normalized command, whose own components stay unresolved: a venv
     interpreter link keeps the path its prefix comes from, and every caller gets the same path whatever spelling
     of the root it passes (harden configure records it; gates compare it). That path must stay inside the
-    repository, its directory must not leave it through a symlink, and its canonical target must be inside it
-    too, unless the path is a venv interpreter: a file in ``<venv>/bin`` (``<venv>\\Scripts`` on Windows, any case)
-    where ``<venv>/pyvenv.cfg`` is inside the repository. launch_executable() hashes that canonical target.
-    A bare name is looked up on the environment's PATH. Either way the absolute path checked is the one executed.
+    repository, no directory on it (from the root down) may resolve outside it, and its canonical target must be
+    inside it too, unless the path is a venv interpreter: a file in ``<venv>/bin`` (``<venv>\\Scripts`` on Windows,
+    any case) where ``<venv>`` and ``<venv>/pyvenv.cfg`` resolve inside the repository.
+    launch_executable() hashes that canonical target. A bare name is looked up on the environment's PATH. Either
+    way the absolute path checked is the one executed.
     """
     first = command[0]
     if os.path.isabs(first):
@@ -88,16 +89,27 @@ def resolve_command(command: list[str], root: Path, env: dict[str, str]) -> list
         base = Path(root).resolve()
         lexical = os.path.normpath(os.path.join(base, first))
         directory = os.path.dirname(lexical)
-        if lexical == str(base) or not (Path(lexical).is_relative_to(base)
-                                        and Path(os.path.realpath(directory)).is_relative_to(base)):
+        if lexical == str(base) or not Path(lexical).is_relative_to(base):
             return None
-        if not Path(os.path.realpath(lexical)).is_relative_to(base):
+
+        def inside(path) -> bool:
+            return Path(os.path.realpath(path)).is_relative_to(base)
+        # Every directory from the root down to the file's must resolve inside: a link that leaves the repository
+        # and links back (bounce -> /outside/venv, whose bin links into the repository) is refused.
+        prefix = base
+        for part in Path(directory).relative_to(base).parts:
+            prefix = prefix / part
+            if not inside(prefix):
+                return None
+        if not inside(lexical):
             # Outside the repository only as a venv interpreter link: in <venv>/bin (Scripts on Windows, any case),
-            # with the venv itself in the repository.
+            # with the venv root and its pyvenv.cfg in the repository.
             name = os.path.basename(directory)
             scripts = name.lower() == 'scripts' if os.name == 'nt' else name == 'bin'
-            marker = os.path.join(os.path.dirname(directory), 'pyvenv.cfg')
-            if not (scripts and os.path.isfile(marker) and Path(os.path.realpath(marker)).is_relative_to(base)):
+            venv = os.path.dirname(directory)
+            marker = os.path.join(venv, 'pyvenv.cfg')
+            if not (scripts and Path(venv).is_relative_to(base) and inside(venv)
+                    and os.path.isfile(marker) and inside(marker)):
                 return None
         if not (os.path.isfile(lexical) and os.access(lexical, os.X_OK)):
             return None
