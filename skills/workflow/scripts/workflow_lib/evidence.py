@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from .action_policy import enforcement_version
-from .subprocess_env import (forbidden_interpreter, launch_executable, minimal_env, resolve_command, selected_runner,
-                             validate_env_allow)
+from .subprocess_env import (forbidden_interpreter, launch_executable, minimal_env, resolve_command, runner_still_selected,
+                             selected_runner, validate_env_allow)
 
 from datetime import datetime, timezone
 import hashlib
@@ -255,7 +255,8 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
     bind_argv_inputs(command, test_paths, contents)
     env = minimal_env(allow=env_allow)
     # One lookup only (as for configured gates): this argv is checked for interpreters, hashed, compared with the RED
-    # runner and launched; `executable` is its realpath, fixed now, so a symlink retargeted later is not followed.
+    # runner and launched as argv[0] (ruling R47: symlinked venvs need that path); `executable` is its realpath, fixed now,
+    # hashed before launch and checked again after the run.
     argv = resolve_command(command, repo, env)
     executable = launch_executable(argv) if argv is not None else None
     def locate(name: str) -> str | None:
@@ -317,7 +318,7 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         if phase == 'GREEN':
             refuse_changed_runner(runner, baselines)
         mark_tool_started()
-        completed = subprocess.run(argv, executable=executable, cwd=repo, capture_output=True, env=env,
+        completed = subprocess.run(argv, cwd=repo, capture_output=True, env=env,
                                    stdin=subprocess.DEVNULL, timeout=timeout, check=False)
         mark_tool_ended()
         exit_code, stdout_raw, stderr_raw = completed.returncode, completed.stdout, completed.stderr
@@ -331,6 +332,11 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
     except OSError as exc:
         return {"passed": False, "failure": "COMMAND_FAILED", "message": str(exc), "exit_code": None}
     finished = _now()
+    if not runner_still_selected(argv, executable, runner):
+        # argv[0] was retargeted or its file rewritten during the run: what ran is not what was hashed and compared.
+        return {"passed": False, "failure": "VERIFY_RUNNER_CHANGED", "exit_code": exit_code,
+                "started_at": started, "finished_at": finished,
+                "stdout_ref": _blob(root, stdout_raw), "stderr_ref": _blob(root, stderr_raw)}
     try:
         stdout = stdout_raw.decode('utf-8')
         stderr = stderr_raw.decode('utf-8', errors='strict' if report_format == 'unittest' else 'replace')

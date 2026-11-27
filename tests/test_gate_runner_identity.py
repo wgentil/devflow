@@ -232,11 +232,12 @@ class GateRunnerIdentityTests(unittest.TestCase):
         self.assertEqual(proof.get('error'), 'GATE_RUNNER_CHANGED', proof)
         self.assertEqual(self.executed_runners(run_mock, tool.resolve()), [])
 
-    def test_symlink_retargeted_after_hashing_still_runs_the_hashed_file(self):
-        # Review G2 Minor 1: the launch uses the realpath that was hashed, so a retargeted symlink is not re-followed.
+    def test_symlink_retargeted_after_hashing_is_refused(self):
+        # Review G2 Minor 1, ruling R47: the launch keeps argv[0] (symlinked venvs need it), so a symlink retargeted
+        # after hashing is detected after the run and the gate fails GATE_RUNNER_CHANGED, even if the replacement passes.
         self.seed_repo()
         approved = self.script(Path(self.temp.name) / 'trusted', 'check', 'exit 0\n')
-        evil = self.script(Path(self.temp.name) / 'other', 'check', 'exit 7\n')
+        evil = self.script(Path(self.temp.name) / 'other', 'check', 'exit 0\n')
         links = Path(self.temp.name) / 'links'
         links.mkdir()
         link = links / 'check'
@@ -250,8 +251,24 @@ class GateRunnerIdentityTests(unittest.TestCase):
             return real_started()
         with mock.patch.object(tool_execution, 'started', side_effect=retarget_then_start):
             proof = hardening.verify_gate(self.repo, 'run', 'security', ['check'], expected_runner=expected, resolved=[str(link)])
-        self.assertTrue(proof['passed'], proof)
+        self.assertFalse(proof['passed'], proof)
+        self.assertEqual(proof['failure'], 'GATE_RUNNER_CHANGED', proof)
         self.assertEqual(proof['runner'], {'path': str(link), 'sha256': sha(approved)})
+
+    def test_symlinked_runner_is_launched_by_its_argv0_path(self):
+        # Ruling R47: a venv's bin/python is a symlink whose prefix comes from the path it is exec'd as, so the
+        # gate launches argv[0] as resolved, never its realpath.
+        self.seed_repo()
+        seen = Path(self.temp.name) / 'seen'
+        real = self.script(Path(self.temp.name) / 'base', 'python', f'echo "$0" > {seen}\n')
+        venv = Path(self.temp.name) / 'venv' / 'bin'
+        venv.mkdir(parents=True)
+        link = venv / 'python'
+        link.symlink_to(real)
+        expected = {'which': str(link), 'sha256': sha(real)}
+        proof = hardening.verify_gate(self.repo, 'run', 'security', ['python'], expected_runner=expected, resolved=[str(link)])
+        self.assertTrue(proof['passed'], proof)
+        self.assertEqual(seen.read_text().strip(), str(link))
 
 
 if __name__ == '__main__':

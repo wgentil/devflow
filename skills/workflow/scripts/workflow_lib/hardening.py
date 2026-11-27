@@ -4,7 +4,7 @@ from pathlib import Path
 import hashlib,subprocess
 import base64,time
 from .context import literal_repo_path
-from .subprocess_env import gate_env,resolve_command,launch_executable,selected_runner
+from .subprocess_env import gate_env,resolve_command,launch_executable,runner_still_selected,selected_runner
 from .store import WorkflowError
 from .gate_reports import parse_gate_report
 
@@ -43,7 +43,7 @@ def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict
  # One lookup only: this argv is hashed, compared, executed as argv[0] and recorded; nothing resolves the name again.
  argv=resolve_command(command,root,env) if resolved is RESOLVE else resolved
  if argv is None:return {'passed':False,'failure':'COMMAND_UNAVAILABLE'}
- # The launched file is argv[0]'s realpath, fixed now: subprocess never re-follows a symlink retargeted after hashing.
+ # argv[0]'s realpath, fixed now: it is hashed before launch and must still be what argv[0] leads to after the run.
  executable=launch_executable(argv)
  try:
   from .evidence import repository_fingerprint
@@ -81,7 +81,7 @@ def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict
  identity=check_gate_runner(argv,expected_runner,executable)
  runner_fields={'runner':identity} if identity else {}
  try:
-  started();result=subprocess.run(argv,executable=executable,cwd=root,capture_output=True,timeout=timeout,check=False,env=env,stdin=subprocess.DEVNULL);ended()
+  started();result=subprocess.run(argv,cwd=root,capture_output=True,timeout=timeout,check=False,env=env,stdin=subprocess.DEVNULL);ended()
  except subprocess.TimeoutExpired as exc:return failed_command(exc,True)
  except OSError as exc:return failed_command(exc,False)
  digest=hashlib.sha256(result.stdout+result.stderr).hexdigest()
@@ -91,6 +91,9 @@ def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict
  if artifacts_root is not None:
   from .evidence import _blob
   refs={'stdout_ref':_blob(artifacts_root,result.stdout),'stderr_ref':_blob(artifacts_root,result.stderr),'exit_code':result.returncode}
+ # Launched as argv[0] (ruling R47); a symlink retargeted or a runner rewritten during the run fails the gate.
+ if identity is not None and not runner_still_selected(argv,executable,identity):
+  return {'passed':False,'failure':'GATE_RUNNER_CHANGED','run_id':run_id,'gate_id':gate_id,'output_hash':digest,**refs,**timeout_fields,**runner_fields}
  if after!=before:return {'passed':False,'failure':'STALE_CONFIGURATION','run_id':run_id,'gate_id':gate_id,'output_hash':digest,**refs,**timeout_fields,**runner_fields}
  selected=contract or {'kind':'exit-status'}
  try:

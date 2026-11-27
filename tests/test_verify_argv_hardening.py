@@ -145,9 +145,10 @@ class VerifyArgvTests(unittest.TestCase):
         tool.chmod(0o755)
         return tool
 
-    def test_symlink_retargeted_after_hashing_still_runs_the_hashed_file(self):
+    def test_symlink_retargeted_after_hashing_is_refused(self):
         # Codex re-review 2 finding 2: GREEN hashed the approved symlink target, then launched the symlink, so a
-        # retarget in between ran the replacement while recording the approved hash.
+        # retarget in between ran the replacement while recording the approved hash. Ruling R47: argv[0] is still
+        # launched (symlinked venvs need it), and the retarget is detected after the run, so GREEN cannot pass.
         approved = self.python_runner(self.tools / "approved")
         marker = self.tools / "replacement-ran"
         replacement = self.python_runner(self.tools / "replacement", f"touch {marker}\n")
@@ -164,9 +165,23 @@ class VerifyArgvTests(unittest.TestCase):
             return real_started()
         with mock.patch.object(tool_execution, "started", side_effect=retarget_then_start):
             green = self.capture("GREEN", [str(link), str(self.reporter), "passed", "test_target.py"])
-        self.assertFalse(marker.exists(), "GREEN launched the retargeted symlink instead of the file it hashed")
-        self.assertTrue(green["passed"], green)
-        self.assertEqual(green["runner"], {"path": str(link), "sha256": sha(approved)})
+        self.assertFalse(green["passed"], green)
+        self.assertEqual(green["failure"], "VERIFY_RUNNER_CHANGED", green)
+        proofs = read_state(self.root)["data"]["runs"]["run-1"].get("verification_proofs", {}).values()
+        self.assertFalse([p for p in proofs if p.get("phase") == "GREEN" and p.get("passed")])
+
+    def test_symlinked_runner_is_launched_by_its_argv0_path(self):
+        # Ruling R47: a venv's bin/python is a symlink whose prefix comes from the path it is exec'd as, so
+        # verification launches argv[0] as resolved, never its realpath.
+        seen = self.tools / "seen"
+        real = self.python_runner(self.tools / "base", f'echo "$0" > {seen}\n')
+        link = self.tools / "venv" / "bin" / "verify-runner"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(real)
+        red = self.capture("RED", [str(link), str(self.reporter), "failed", "test_target.py"])
+        self.assertTrue(red["passed"], red)
+        self.assertEqual(seen.read_text().strip(), str(link))
+        self.assertEqual(red["runner"], {"path": str(link), "sha256": sha(real)})
 
     def test_runner_swapped_during_the_source_checks_is_refused(self):
         # The runner is hashed after the repository fingerprint, just before launch, so a swap during the

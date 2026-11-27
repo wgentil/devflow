@@ -345,10 +345,20 @@ def _windows_shell_noop(name: str, arguments: list[str]) -> bool:
 
 
 def launch_executable(argv: list[str]) -> str:
-    """The file a resolved argv launches: argv[0]'s realpath, fixed once so a symlink retargeted later is not followed.
+    """The file a resolved argv runs: argv[0]'s realpath, taken once before launch and hashed.
 
-    Callers hash this file and pass it to subprocess as executable=, keeping argv[0] for the program's own name."""
+    The process is still launched as argv[0] (ruling R47): a symlinked venv interpreter finds its prefix from the path
+    it is exec'd as. runner_still_selected() checks after the run that argv[0] still led to this same file."""
     return os.path.realpath(argv[0])
+
+
+def runner_still_selected(argv: list[str], executable: str, identity: dict) -> bool:
+    """After the run: argv[0] still resolves to the file hashed before launch, with the same sha256 (no new lookup)."""
+    try:
+        current = launch_executable(argv)
+        return current == executable and runner_identity(current)['sha256'] == identity['sha256']
+    except OSError:
+        return False
 
 
 def selected_runner(argv: list[str], executable: str) -> dict:
