@@ -8,7 +8,7 @@ from workflow_lib.hardening import verify_gate, repository_schedule, resolve_gat
 from workflow_lib.evidence import repository_fingerprint
 from workflow_lib.gate_reports import normalize_contract
 from workflow_lib.journal_domains import digest
-from workflow_lib.store import WorkflowError
+from workflow_lib.store import WorkflowError, unresolved_gate_runner
 from workflow_lib.subprocess_env import gate_env, is_noop_command, minimal_env, resolve_command, runner_identity
 
 
@@ -46,7 +46,9 @@ def dispatch(parsed):
 def _configure_runners(parsed, request):
     """Refuse no-op gates and record which command[0] resolves to and its sha256 (GATE-3).
 
-    An operation recorded before runner identities existed replays with its stored request.
+    A command that does not resolve to a readable file is refused (GATE_RUNNER_UNRESOLVED); the shared append
+    guard refuses any fresh configuration without a complete runner. An operation recorded before runner
+    identities existed replays with its stored request.
     """
     for config in request['gates'].values():
         command = config.get('command')
@@ -76,6 +78,9 @@ def _configure_runners(parsed, request):
                 identity = None
             if identity is not None:
                 runner = {'which': identity['path'], 'sha256': identity['sha256']}
+            elif previous is None:
+                # Without an identity the gate would never be compared, so any later runner would pass.
+                raise unresolved_gate_runner(identifier, command)
         gates[identifier] = {**config, 'runner': runner}
     return {**request, 'gates': gates}
 

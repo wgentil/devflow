@@ -131,11 +131,15 @@ class SQLiteStoreTests(unittest.TestCase):
         streams = list(basic_event_streams()) + captured_event_streams() + list(supplemental_domain_streams())
         covered = set()
         for index, events in enumerate(streams):
-            # Frozen pre-envelope PR streams predate the fresh-write marker guard (covered by
-            # test_fresh_write_guards); every other stream runs with that guard active.
+            # Frozen pre-envelope PR streams and gate configurations without a runner identity predate the
+            # fresh-write marker guard (covered by test_fresh_write_guards); every other stream runs with it active.
             pre_envelope = any(e['kind'] == 'review.package.prepared'
                                and e['payload'].get('package', {}).get('role') == 'pr'
                                and 'untrusted_envelope' not in e['payload']['package'] for e in events)
+            pre_envelope = pre_envelope or any(
+                e['kind'] == 'domain.harden.configure'
+                and not all(store.gate_runner_complete(c.get('runner'))
+                            for c in e['payload']['request'].get('gates', {}).values()) for e in events)
             from contextlib import nullcontext
             with self.subTest(stream=index), patch.object(store, '_guard_spec_approval'), \
                     (patch.object(store, '_guard_fresh_markers') if pre_envelope else nullcontext()):

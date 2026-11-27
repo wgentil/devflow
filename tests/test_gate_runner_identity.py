@@ -95,8 +95,56 @@ class GateRunnerIdentityTests(unittest.TestCase):
         run = state['data']['runs']['run']
         legacy = {'repo_id': 'r', 'command': ['./tools/check'], 'contract': {'kind': 'exit-status'}}
         request = {'run_id': 'run', 'actor_id': 'human', 'gates': {'security': legacy}}
-        transact(self.root, state['version'], 'legacy-cfg', {'kind': 'domain.harden.configure', 'payload': {'request': request}})
+        from workflow_lib import store  # a committed legacy event: fresh appends now need a runner
+        with mock.patch.object(store, '_guard_fresh_markers'):
+            transact(self.root, state['version'], 'legacy-cfg', {'kind': 'domain.harden.configure', 'payload': {'request': request}})
         self.assertNotIn('runner', read_state(self.root)['data']['runs']['run']['hardening_config']['security'])
+        tool.write_text('#!/bin/sh\necho changed\n')
+        result = self.gate()
+        self.assertTrue(result['proof']['passed'], result)
+
+    def test_fresh_configure_of_an_unresolvable_runner_is_refused(self):
+        # Codex re-review 2 finding 1: a fresh configuration that records no runner identity would skip the
+        # comparison for good, so whichever runner later resolves (here via a changed PATH) would pass.
+        self.seed_repo()
+        base = {**os.environ}
+        unreadable = self.script(Path(self.temp.name) / 'locked', 'devflow-locked-check', 'echo locked\n')
+        unreadable.chmod(0o111)
+        cases = {'unhashable': (['devflow-locked-check'], f'{unreadable.parent}{os.pathsep}{base["PATH"]}'),
+                 'missing': (['devflow-h1-check'], base['PATH'])}
+        for name, (command, path) in cases.items():
+            with self.subTest(name):
+                self.input.write_text(json.dumps({'run_id': 'run', 'actor_id': 'human',
+                                      'gates': {'security': {'repo_id': 'r', 'command': command}}}))
+                configured = subprocess.run([sys.executable, str(ENTRY), 'harden', 'configure', '--root', str(self.root),
+                                             '--input', str(self.input), '--operation-id', 'config-' + name],
+                                            capture_output=True, text=True, env={**base, 'PATH': path})
+                result = json.loads(configured.stdout)
+                self.assertEqual(result.get('error'), 'GATE_RUNNER_UNRESOLVED', result)
+                self.assertIn('harden configure', result['message'])
+                self.assertIn('resolvable', result['message'])
+                self.assertNotIn('hardening_config', read_state(self.root)['data']['runs']['run'])
+        later = self.script(Path(self.temp.name) / 'later', 'devflow-h1-check', 'echo other\n')
+        result = self.gate(env={**base, 'PATH': f'{later.parent}{os.pathsep}{base["PATH"]}'})
+        self.assertNotIn('proof', result)
+        self.assertEqual(result.get('error'), 'GATE_NOT_CONFIGURED', result)
+
+    def test_committed_null_runner_configuration_still_runs(self):
+        # A configuration committed with a null runner (before this check) replays and runs as before.
+        self.seed_repo()
+        tool = self.script(self.repo / 'tools', 'check', 'echo ok\n')
+        state = read_state(self.root)
+        config = {'repo_id': 'r', 'command': ['./tools/check'], 'contract': {'kind': 'exit-status'},
+                  'runner': {'which': None, 'sha256': None}}
+        request = {'run_id': 'run', 'actor_id': 'human', 'gates': {'security': config}}
+        from workflow_lib import store
+        with mock.patch.object(store, '_guard_fresh_markers'):
+            transact(self.root, state['version'], 'legacy-null', {'kind': 'domain.harden.configure', 'payload': {'request': request}})
+        self.assertEqual(read_state(self.root)['data']['runs']['run']['hardening_config']['security']['runner'],
+                         {'which': None, 'sha256': None})
+        from workflow_lib.storage_maintenance import verify_store
+        verified = verify_store(self.root, full=True)
+        self.assertTrue(verified['valid'], verified)
         tool.write_text('#!/bin/sh\necho changed\n')
         result = self.gate()
         self.assertTrue(result['proof']['passed'], result)

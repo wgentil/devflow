@@ -949,12 +949,38 @@ def _guard_fresh_markers(data: dict, event: dict) -> None:
         if package is not None:
             from .pr_reviews import require_enveloped_pr_package
             require_enveloped_pr_package(package, reporting=True)
+    elif kind == 'domain.harden.configure':
+        _require_gate_runners(data, payload.get('request'))
     elif kind == 'domain.enforcement.propose-protected-change':
         record = payload.get('request', {}).get('record')
         if isinstance(record, dict) and record.get('proposal_version') != 2:
             # Unversioned journal proposals replay last-writer-wins; a fresh one would erase membership.
             raise WorkflowError('PROPOSAL_VERSION_REQUIRED',
                 'New protected-change proposals must carry proposal_version 2; use enforcement propose-protected-change.')
+
+
+def gate_runner_complete(runner) -> bool:
+    """A recorded gate runner identity names the resolved path and its sha256 (both non-empty)."""
+    return isinstance(runner, dict) and all(isinstance(runner.get(f), str) and runner[f] for f in ('which', 'sha256'))
+
+
+def unresolved_gate_runner(identifier, command, reason='does not resolve to a readable executable') -> WorkflowError:
+    return WorkflowError('GATE_RUNNER_UNRESOLVED',
+        f'Gate {identifier}: command {command[0]!r} {reason}, so it has no runner identity (which, sha256) to check '
+        'at run time. Make the command resolvable (install it, or fix the repository path, PATH or env_allow) '
+        'and re-run harden configure, which records it.', {'gate_id': identifier, 'command': command})
+
+
+def _require_gate_runners(data: dict, request) -> None:
+    """A fresh gate configuration records each runner's identity; one committed without it still replays and runs.
+
+    Gates whose shape the reducer refuses anyway (unregistered repository, invalid argv) are left to it."""
+    gates = request.get('gates') if isinstance(request, dict) else None
+    for identifier, config in (gates.items() if isinstance(gates, dict) else ()):
+        command = config.get('command') if isinstance(config, dict) else None
+        if (config.get('repo_id') in data.get('repositories', {}) and isinstance(command, list) and command
+                and all(isinstance(a, str) for a in command) and not gate_runner_complete(config.get('runner'))):
+            raise unresolved_gate_runner(identifier, command, 'has no complete runner in this configuration')
 
 
 def _guard_enforcement_transaction(state: dict, event: dict, root=None) -> None:

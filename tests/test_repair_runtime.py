@@ -13,6 +13,12 @@ from workflow_lib.repair_runtime import _run_gate
 from workflow_lib.store import read_state, transact
 
 
+
+def _python_runner():
+    """The runner identity harden configure records for an absolute sys.executable command (fresh configs need one)."""
+    import hashlib
+    return {'which': sys.executable, 'sha256': hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest()}
+
 class RepairRuntimeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -114,7 +120,7 @@ class RepairRuntimeTests(unittest.TestCase):
         script = ("import json,pathlib; print(json.dumps({'findings': [] if "
                   "pathlib.Path('flag.txt').read_text(encoding='utf-8') == 'PASS' else [{'id':'F'}]}))")
         request = {'run_id': 'r', 'actor_id': 'worker', 'gates': {'security': {
-            'repo_id': 'app', 'command': [sys.executable, '-c', script],
+            'repo_id': 'app', 'command': [sys.executable, '-c', script], 'runner': _python_runner(),
             'contract': {'kind': 'json-report', 'version': 1}}}}
         state = read_state(self.root)
         transact(self.root, state['version'], 'config',
@@ -149,7 +155,7 @@ class RepairRuntimeTests(unittest.TestCase):
         script = ("import os,sys; sys.exit(0 if os.environ.get('DF_PROBE')=='1' and "
                   "'DF_OTHER' not in os.environ else 1)")
         request = {'run_id': 'r', 'actor_id': 'worker', 'gates': {'security': {
-            'repo_id': 'app', 'command': [sys.executable, '-c', script], 'env_allow': ['DF_PROBE']}}}
+            'repo_id': 'app', 'command': [sys.executable, '-c', script], 'runner': _python_runner(), 'env_allow': ['DF_PROBE']}}}
         state = read_state(self.root)
         transact(self.root, state['version'], 'config',
                  {'kind': 'domain.harden.configure', 'payload': {'request': request}})
@@ -173,7 +179,7 @@ class RepairRuntimeTests(unittest.TestCase):
         transact(self.root, state['version'], 'repo', {'kind': 'fixture', 'payload': {
             'repositories': {'app': {'location': str(repo)}}, 'runs': {'r': run}}})
         request = {'run_id': 'r', 'actor_id': 'worker', 'gates': {'security': {
-            'repo_id': 'app', 'command': [sys.executable, '-c', script], 'env_allow': env_allow}}}
+            'repo_id': 'app', 'command': [sys.executable, '-c', script], 'runner': _python_runner(), 'env_allow': env_allow}}}
         state = read_state(self.root)
         transact(self.root, state['version'], 'config',
                  {'kind': 'domain.harden.configure', 'payload': {'request': request}})

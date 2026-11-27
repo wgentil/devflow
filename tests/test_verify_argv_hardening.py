@@ -414,8 +414,10 @@ class VerifyArgvTests(unittest.TestCase):
             # A configure operation recorded before runner identities existed still replays exactly.
             legacy = {"run_id": "run-1", "actor_id": "human",
                       "gates": {"g": {"repo_id": "repo-1", "command": ["devflow-check"], "contract": {"kind": "exit-status"}}}}
-            transact(self.root, read_state(self.root)["version"], "legacy-cfg",
-                     {"kind": "domain.harden.configure", "payload": {"request": legacy}})
+            from workflow_lib import store  # committed history: fresh appends now need a runner identity
+            with mock.patch.object(store, "_guard_fresh_markers"):
+                transact(self.root, read_state(self.root)["version"], "legacy-cfg",
+                         {"kind": "domain.harden.configure", "payload": {"request": legacy}})
             replay = self.configure("legacy-cfg", {"g": {"repo_id": "repo-1", "command": ["devflow-check"]}})
             self.assertTrue(json.loads(replay.stdout)["replayed"], replay.stdout)
 

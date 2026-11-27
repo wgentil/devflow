@@ -203,5 +203,55 @@ class FreshProposalVersionTests(unittest.TestCase):
                 self.assertNotIn('protected_change_proposals', store.read_state(root)['data']['runs']['r'])
 
 
+
+class FreshGateRunnerTests(unittest.TestCase):
+    """Codex re-review 2 finding 1: a fresh gate configuration must carry a complete runner identity."""
+
+    def seed(self, root):
+        store.transact(root, 0, 'seed', {'kind': 'fixture', 'payload': {
+            'repositories': {'r': {'location': '/owned/r'}},
+            'runs': {'run': {'id': 'run', 'status': 'active', 'plan': {'work_items': [{'id': 'w', 'repo_id': 'r'}]}}}}})
+
+    def configure(self, root, operation, **runner):
+        config = {'repo_id': 'r', 'command': ['./tools/check'], 'contract': {'kind': 'exit-status'}, **runner}
+        return store.transact(root, 1, operation, {'kind': 'domain.harden.configure', 'payload': {'request': {
+            'run_id': 'run', 'actor_id': 'human', 'gates': {'security': config}}}})
+
+    def test_fresh_configuration_without_a_complete_runner_is_refused(self):
+        incomplete = {'omitted': {}, 'null': {'runner': {'which': None, 'sha256': None}},
+                      'empty': {'runner': {'which': '', 'sha256': ''}},
+                      'no-hash': {'runner': {'which': '/owned/r/tools/check', 'sha256': None}},
+                      'not-an-object': {'runner': 'check'}}
+        for layout in LAYOUTS:
+            for name, runner in incomplete.items():
+                with self.subTest(layout=layout, runner=name), control(layout) as root:
+                    self.seed(root)
+                    with self.assertRaises(WorkflowError) as caught:
+                        self.configure(root, 'configure-' + name, **runner)
+                    self.assertEqual(caught.exception.code, 'GATE_RUNNER_UNRESOLVED')
+                    self.assertIn('harden configure', str(caught.exception))
+                    state = store.read_state(root)
+                    self.assertEqual(state['version'], 1)
+                    self.assertNotIn('hardening_config', state['data']['runs']['run'])
+
+    def test_fresh_configuration_with_a_runner_is_accepted(self):
+        for layout in LAYOUTS:
+            with self.subTest(layout=layout), control(layout) as root:
+                self.seed(root)
+                runner = {'which': '/owned/r/tools/check', 'sha256': 'a' * 64}
+                self.configure(root, 'configure', runner=runner)
+                self.assertEqual(store.read_state(root)['data']['runs']['run']['hardening_config']['security']['runner'], runner)
+
+    def test_committed_configuration_without_a_runner_still_replays(self):
+        from workflow_lib.storage_maintenance import verify_store
+        with control('v2') as root:
+            self.seed(root)
+            with patch.object(store, '_guard_fresh_markers'):
+                self.configure(root, 'legacy')
+            self.assertNotIn('runner', store.read_state(root)['data']['runs']['run']['hardening_config']['security'])
+            result = verify_store(root, full=True)
+            self.assertTrue(result['valid'], result)
+
+
 if __name__ == '__main__':
     unittest.main()
