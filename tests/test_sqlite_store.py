@@ -131,9 +131,12 @@ class SQLiteStoreTests(unittest.TestCase):
         streams = list(basic_event_streams()) + captured_event_streams() + list(supplemental_domain_streams())
         covered = set()
         for index, events in enumerate(streams):
-            with self.subTest(stream=index), patch.object(store, '_guard_spec_approval'):
+            with self.subTest(stream=index), patch.object(store, '_guard_spec_approval'), \
+                    patch.object(store, '_guard_fresh_markers'):
                 # External repository approval is independently covered by the existing
                 # live guard tests. This compares pure replay of frozen logical events.
+                # Frozen pre-envelope PR streams predate the fresh-write marker guard
+                # (covered by test_fresh_write_guards).
                 target = self.root / f'v2-{index}'
                 sql.initialize_store(target)
                 old = store._empty()
