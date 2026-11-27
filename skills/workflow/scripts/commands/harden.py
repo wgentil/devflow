@@ -98,10 +98,12 @@ def _dispatch(parsed):
             raise WorkflowError('OPERATION_CONFLICT', 'gate operation ID belongs to another request')
         return {**state['data']['domain_receipts'][parsed.operation_id], 'replayed': True, 'state_version': state['version']}
     supplied = getattr(parsed, 'gate_env', None)
-    if supplied:
+    supplied_config = (state['data'].get('runs', {}).get(request.get('run_id'), {}).get('hardening_config', {})
+                       .get(request.get('gate_id')))
+    if supplied and supplied_config is not None:
         # Refused before any claim or start record: only names on the gate's env_allow may be supplied.
-        gate_env((state['data'].get('runs', {}).get(request.get('run_id'), {}).get('hardening_config', {})
-                  .get(request.get('gate_id')) or {}).get('env_allow'), supplied)
+        # An unconfigured gate skips this check so GATE_NOT_CONFIGURED is reported below.
+        gate_env(supplied_config.get('env_allow'), supplied)
     from workflow_lib.review_policy import review_version
     from workflow_lib.tool_execution import CURRENT_TOOL,execution
     subject=state['data'].get('runs',{}).get(request.get('run_id'),{})

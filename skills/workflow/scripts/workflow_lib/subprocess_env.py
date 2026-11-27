@@ -56,8 +56,10 @@ def gate_env(allow=None, supplied: dict | None = None) -> dict[str, str]:
     """
     env = minimal_env(allow=allow)
     if supplied:
-        if not isinstance(supplied, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in supplied.items()):
-            raise WorkflowError('INVALID_GATE_ENV', 'gate environment values must be an object of strings')
+        # A NUL cannot be in an environment value; refused here, before any gate record, not at launch.
+        if not isinstance(supplied, dict) or not all(isinstance(k, str) and isinstance(v, str) and '\x00' not in v
+                                                     for k, v in supplied.items()):
+            raise WorkflowError('INVALID_GATE_ENV', 'gate environment values must be an object of strings without NUL')
         names = set(validate_env_allow(list(allow))) if allow else set()
         refused = sorted(set(supplied) - names)
         if refused:

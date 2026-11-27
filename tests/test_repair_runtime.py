@@ -231,5 +231,33 @@ class RepairRuntimeTests(unittest.TestCase):
         self.assertNotIn('smuggle:start', read_state(self.root)['operations'])
 
 
+    def _gate_cli(self, operation_id, gate_id, values):
+        import os
+        path = self.root / (operation_id + '.json')
+        path.write_text(json.dumps({'run_id': 'r', 'gate_id': gate_id}))
+        entry = Path(__file__).resolve().parents[1] / 'skills/workflow/scripts/run.py'
+        result = subprocess.run([sys.executable, '-B', str(entry), 'harden', 'gate', '--root', str(self.root),
+                                 '--input', str(path), '--operation-id', operation_id, '--gate-env-stdin'],
+                                input=json.dumps(values), capture_output=True, text=True, encoding='utf-8',
+                                env={k: v for k, v in os.environ.items() if k != 'DF_PROBE'})
+        try:
+            return json.loads(result.stdout), result.stderr
+        except ValueError:
+            return {}, result.stderr
+
+    def test_gate_env_value_with_nul_is_refused_before_any_record(self):
+        self._env_gate_fixture(['DF_PROBE'], 'import sys; sys.exit(0)')
+        payload, stderr = self._gate_cli('nul', 'security', {'DF_PROBE': 'a\x00b'})
+        self.assertEqual(payload.get('error'), 'INVALID_GATE_ENV', (payload, stderr))
+        operations = read_state(self.root)['operations']
+        self.assertNotIn('nul:start', operations)
+        self.assertNotIn('nul', operations)
+
+    def test_gate_env_on_unconfigured_gate_reports_gate_not_configured(self):
+        payload, stderr = self._gate_cli('unconfigured', 'missing', {'DF_PROBE': '1'})
+        self.assertEqual(payload.get('error'), 'GATE_NOT_CONFIGURED', (payload, stderr))
+        self.assertNotIn('unconfigured:start', read_state(self.root)['operations'])
+
+
 if __name__ == '__main__':
     unittest.main()
