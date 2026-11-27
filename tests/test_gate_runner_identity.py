@@ -164,6 +164,46 @@ class GateRunnerIdentityTests(unittest.TestCase):
         self.assertEqual(executed, [str(approved)], result)
         self.assertTrue(result['proof']['passed'], result)
         self.assertEqual(result['proof']['runner']['path'], executed[0])
+    def test_runner_swapped_before_the_fingerprint_is_refused(self):
+        # Review G2 Minor 1: the runner is hashed after the repository fingerprint, so a swap between them is seen.
+        self.seed_repo()
+        tool = self.script(self.repo / 'tools', 'check', 'echo ok\n')
+        expected = {'which': str(tool.resolve()), 'sha256': sha(tool)}
+        from workflow_lib import evidence
+        real_fingerprint = evidence.repository_fingerprint
+        def swap_then_fingerprint(root):
+            if tool.read_text() != '#!/bin/sh\necho evil\n':
+                tool.write_text('#!/bin/sh\necho evil\n')
+            return real_fingerprint(root)
+        with mock.patch.object(evidence, 'repository_fingerprint', side_effect=swap_then_fingerprint), \
+             mock.patch.object(hardening.subprocess, 'run', wraps=subprocess.run) as run_mock:
+            try:
+                proof = hardening.verify_gate(self.repo, 'run', 'security', [str(tool.resolve())], expected_runner=expected)
+            except WorkflowError as exc:
+                proof = {'error': exc.code}
+        self.assertEqual(proof.get('error'), 'GATE_RUNNER_CHANGED', proof)
+        self.assertEqual(self.executed_runners(run_mock, tool.resolve()), [])
+
+    def test_symlink_retargeted_after_hashing_still_runs_the_hashed_file(self):
+        # Review G2 Minor 1: the launch uses the realpath that was hashed, so a retargeted symlink is not re-followed.
+        self.seed_repo()
+        approved = self.script(Path(self.temp.name) / 'trusted', 'check', 'exit 0\n')
+        evil = self.script(Path(self.temp.name) / 'other', 'check', 'exit 7\n')
+        links = Path(self.temp.name) / 'links'
+        links.mkdir()
+        link = links / 'check'
+        link.symlink_to(approved)
+        expected = {'which': str(link), 'sha256': sha(approved)}
+        from workflow_lib import tool_execution
+        real_started = tool_execution.started
+        def retarget_then_start():
+            link.unlink()
+            link.symlink_to(evil)
+            return real_started()
+        with mock.patch.object(tool_execution, 'started', side_effect=retarget_then_start):
+            proof = hardening.verify_gate(self.repo, 'run', 'security', ['check'], expected_runner=expected, resolved=[str(link)])
+        self.assertTrue(proof['passed'], proof)
+        self.assertEqual(proof['runner'], {'path': str(link), 'sha256': sha(approved)})
 
 
 if __name__ == '__main__':

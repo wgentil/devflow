@@ -1,7 +1,7 @@
 """Configured local gates and stable cross-repository work ordering."""
 from __future__ import annotations
 from pathlib import Path
-import hashlib,subprocess
+import hashlib,os,subprocess
 import base64,time
 from .context import literal_repo_path
 from .subprocess_env import gate_env,resolve_command,runner_identity
@@ -10,13 +10,14 @@ from .gate_reports import parse_gate_report
 
 RESOLVE=object()  # verify_gate's default: look the command up itself (exactly once)
 
-def check_gate_runner(argv:list[str],expected:dict|None)->dict|None:
- """Hash the already-resolved argv[0] (never looked up again) and refuse GATE_RUNNER_CHANGED when it is not the configured runner.
+def check_gate_runner(argv:list[str],expected:dict|None,executable:str|None=None)->dict|None:
+ """Hash the already-resolved runner (never looked up again) and refuse GATE_RUNNER_CHANGED when it is not the configured one.
 
- Returns that runner's identity (path, sha256), or None when it cannot be read. A missing or empty expected runner
- (a configuration recorded before runner identities existed) is never compared.
+ `executable` is the file that will be launched (argv[0]'s realpath by default); its bytes are hashed while the identity's
+ path stays argv[0], as harden configure recorded it. Returns that identity (path, sha256), or None when it cannot be
+ read. A missing or empty expected runner (a configuration recorded before runner identities existed) is never compared.
  """
- try:identity=runner_identity(argv[0])
+ try:identity={'path':argv[0],'sha256':runner_identity(executable or os.path.realpath(argv[0]))['sha256']}
  except OSError:identity=None
  which=(expected or {}).get('which');sha=(expected or {}).get('sha256')
  if which and sha and (identity is None or identity['path']!=which or identity['sha256']!=sha):
@@ -42,8 +43,8 @@ def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict
  # One lookup only: this argv is hashed, compared, executed as argv[0] and recorded; nothing resolves the name again.
  argv=resolve_command(command,root,env) if resolved is RESOLVE else resolved
  if argv is None:return {'passed':False,'failure':'COMMAND_UNAVAILABLE'}
- identity=check_gate_runner(argv,expected_runner)
- runner_fields={'runner':identity} if identity else {}
+ # The launched file is argv[0]'s realpath, fixed now: subprocess never re-follows a symlink retargeted after hashing.
+ executable=os.path.realpath(argv[0])
  try:
   from .evidence import repository_fingerprint
   before=repository_fingerprint(root)
@@ -75,8 +76,12 @@ def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict
   else:
    details.update(stdout_base64=base64.b64encode(stdout).decode("ascii"),stderr_base64=base64.b64encode(stderr).decode("ascii"),stdout_bytes=len(stdout),stderr_bytes=len(stderr))
   return details
+ # Hash and compare after the `before` fingerprint, just before launch: a swap before the fingerprint is refused here,
+ # one after it is STALE_CONFIGURATION.
+ identity=check_gate_runner(argv,expected_runner,executable)
+ runner_fields={'runner':identity} if identity else {}
  try:
-  started();result=subprocess.run(argv,cwd=root,capture_output=True,timeout=timeout,check=False,env=env,stdin=subprocess.DEVNULL);ended()
+  started();result=subprocess.run(argv,executable=executable,cwd=root,capture_output=True,timeout=timeout,check=False,env=env,stdin=subprocess.DEVNULL);ended()
  except subprocess.TimeoutExpired as exc:return failed_command(exc,True)
  except OSError as exc:return failed_command(exc,False)
  digest=hashlib.sha256(result.stdout+result.stderr).hexdigest()
