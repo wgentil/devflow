@@ -189,6 +189,8 @@ Membership is reducer-owned: a proposal record that supplies `repo_ids` is refus
 repository joins only through its own proposal. The command records `proposal_version: 2`;
 other versions are refused. Workflow-journal proposals without a version were written before
 membership existed and replay as before: the latest proposing repository replaces the earlier one.
+A new workflow proposal without `proposal_version: 2` is refused with `PROPOSAL_VERSION_REQUIRED`
+by the shared append guard, whatever path submits it.
 
 Workflow actions take `--root` and `--input`; mutations require explicit
 `--operation-id` and may use `--expected-version`. `decide` reads persisted state;

@@ -949,6 +949,12 @@ def _guard_fresh_markers(data: dict, event: dict) -> None:
         if package is not None:
             from .pr_reviews import require_enveloped_pr_package
             require_enveloped_pr_package(package, reporting=True)
+    elif kind == 'domain.enforcement.propose-protected-change':
+        record = payload.get('request', {}).get('record')
+        if isinstance(record, dict) and record.get('proposal_version') != 2:
+            # Unversioned journal proposals replay last-writer-wins; a fresh one would erase membership.
+            raise WorkflowError('PROPOSAL_VERSION_REQUIRED',
+                'New protected-change proposals must carry proposal_version 2; use enforcement propose-protected-change.')
 
 
 def _guard_enforcement_transaction(state: dict, event: dict, root=None) -> None:

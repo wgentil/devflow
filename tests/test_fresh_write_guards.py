@@ -136,5 +136,50 @@ class FreshPrPackageTests(unittest.TestCase):
             self.assertTrue(result['valid'], result)
 
 
+class FreshProposalVersionTests(unittest.TestCase):
+    def seed(self, root):
+        baseline = {'inventory_hash': 'h', 'files': {}}
+        run = {'id': 'r', 'status': 'active', 'active_attempt': None,
+               'enforcement': {'protocol': 'devflow.python-enforcement/v1', 'policy_version': 1},
+               'repositories': {'A': {'location': '/owned/a'}, 'B': {'location': '/owned/b'}},
+               'protected_inventories': {'A': {'baseline': baseline}, 'B': {'baseline': baseline}}}
+        observation = {'before': baseline, 'baseline_hash': digest(baseline), 'changed_paths': ['x']}
+        observation['observation_hash'] = digest(observation)
+        store.transact(root, 0, 'seed', {'kind': 'fixture', 'payload': {'runs': {'r': run}}})
+        return observation
+
+    def propose(self, root, version, repo, observation, operation, **marker):
+        record = {'repo_id': repo, 'observation': observation, **marker}
+        return store.transact(root, version, operation, {'kind': 'domain.enforcement.propose-protected-change',
+                                                          'payload': {'request': {'run_id': 'r', 'record': record}}})
+
+    def test_fresh_unversioned_proposal_cannot_erase_membership(self):
+        """Codex reproduction: after v2 proposals from A and B, a fresh unversioned proposal
+        from A replaced the proposal and deleted B's membership."""
+        for layout in LAYOUTS:
+            with self.subTest(layout=layout), control(layout) as root:
+                observation = self.seed(root)
+                self.propose(root, 1, 'A', observation, 'propose-A', proposal_version=2)
+                self.propose(root, 2, 'B', observation, 'propose-B', proposal_version=2)
+                key = observation['observation_hash']
+                before = copy.deepcopy(store.read_state(root)['data']['runs']['r']['protected_change_proposals'])
+                self.assertEqual(before[key]['repo_ids'], ['A', 'B'])
+                with self.assertRaises(WorkflowError) as caught:
+                    self.propose(root, 3, 'A', observation, 'propose-A-again')
+                self.assertEqual(caught.exception.code, 'PROPOSAL_VERSION_REQUIRED')
+                state = store.read_state(root)
+                self.assertEqual(state['version'], 3)
+                self.assertEqual(state['data']['runs']['r']['protected_change_proposals'], before)
+
+    def test_fresh_unversioned_first_proposal_is_refused(self):
+        for layout in LAYOUTS:
+            with self.subTest(layout=layout), control(layout) as root:
+                observation = self.seed(root)
+                with self.assertRaises(WorkflowError) as caught:
+                    self.propose(root, 1, 'A', observation, 'propose-A')
+                self.assertEqual(caught.exception.code, 'PROPOSAL_VERSION_REQUIRED')
+                self.assertNotIn('protected_change_proposals', store.read_state(root)['data']['runs']['r'])
+
+
 if __name__ == '__main__':
     unittest.main()
