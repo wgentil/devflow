@@ -38,11 +38,15 @@ PREFIX_CHECK = ("import os,sys\nopen(sys.argv[1], 'w').write(sys.prefix)\n"
                 "sys.exit(0 if os.path.realpath(sys.prefix) == os.path.realpath(sys.argv[2]) else 3)\n")
 
 
+# A venv's interpreter directory and file name on this platform (Scripts\\python.exe on Windows).
+VENV_BIN, VENV_PYTHON = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")
+
+
 def make_venv(test, repo: Path, name: str = ".venv"):
     """A real venv at repo/name (skipped when venv creation fails) and its interpreter; kept out of git."""
     venv = repo / name
     made = REAL_RUN([sys.executable, "-m", "venv", "--without-pip", str(venv)], capture_output=True, text=True)
-    interpreter = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    interpreter = venv / VENV_BIN / VENV_PYTHON
     if made.returncode != 0 or not interpreter.exists():
         test.skipTest(f"cannot create a venv with {sys.executable} -m venv: {made.stderr.strip()}")
     exclude = repo / ".git" / "info" / "exclude"
@@ -53,16 +57,16 @@ def make_venv(test, repo: Path, name: str = ".venv"):
 
 
 def bounce_topology(repo: Path, outside: Path) -> str:
-    """Codex re-review 4: <repo>/bounce -> outside/venv, whose bin and pyvenv.cfg link back into <repo>/.venv.
+    """Codex re-review 4: <repo>/bounce -> outside/venv, whose bin (Scripts) and pyvenv.cfg link back into <repo>/.venv.
 
     The command's final directory and marker resolve inside the repository, but `bounce` leaves it."""
     venv = outside / "venv"
     venv.mkdir(parents=True)
-    (venv / "bin").symlink_to(repo / ".venv" / "bin")
+    (venv / VENV_BIN).symlink_to(repo / ".venv" / VENV_BIN, target_is_directory=True)
     (venv / "pyvenv.cfg").symlink_to(repo / ".venv" / "pyvenv.cfg")
-    (repo / "bounce").symlink_to(venv)
+    (repo / "bounce").symlink_to(venv, target_is_directory=True)
     exclude_from_git(repo, "/bounce")
-    return "./bounce/bin/python"
+    return f"./bounce/{VENV_BIN}/{VENV_PYTHON}"
 
 
 def exclude_from_git(repo: Path, pattern: str) -> None:
@@ -420,10 +424,10 @@ class VenvCommandTests(unittest.TestCase):
 
     def test_outside_link_without_pyvenv_cfg_is_unavailable(self):
         from workflow_lib.hardening import verify_gate
-        fake = self.repo / "fake" / "bin"
+        fake = self.repo / "fake" / VENV_BIN
         fake.mkdir(parents=True)
-        (fake / "python").symlink_to(os.path.realpath(self.python))
-        for command in ("./fake/bin/python", "fake/bin/python"):
+        (fake / VENV_PYTHON).symlink_to(os.path.realpath(self.python))
+        for command in (f"./fake/{VENV_BIN}/{VENV_PYTHON}", f"fake/{VENV_BIN}/{VENV_PYTHON}"):
             with self.subTest(command=command):
                 result = verify_gate(self.repo, "r", "g", [command, "check.py", str(self.seen), str(self.venv)])
                 self.assertEqual(result["failure"], "COMMAND_UNAVAILABLE", result)
@@ -434,7 +438,7 @@ class VenvCommandTests(unittest.TestCase):
         outside = self.temp / "outside"
         outside.mkdir()
         _, outside_python = make_venv(self, outside, "venv")
-        (self.repo / "linked").symlink_to(outside / "venv")
+        (self.repo / "linked").symlink_to(outside / "venv", target_is_directory=True)
         relative = outside_python.relative_to(outside / "venv").as_posix()
         for command in ("./linked/" + relative, "linked/" + relative, "./linked/../.venv/../../outside/venv/" + relative):
             with self.subTest(command=command):
@@ -465,27 +469,28 @@ class VenvCommandTests(unittest.TestCase):
         from workflow_lib.subprocess_env import resolve_command
         outside_cfg = self.temp / "outside-pyvenv.cfg"
         outside_cfg.write_text("home = /usr/bin\n")
-        (self.repo / "lcfg" / "bin").mkdir(parents=True)
+        (self.repo / "lcfg" / VENV_BIN).mkdir(parents=True)
         (self.repo / "lcfg" / "pyvenv.cfg").symlink_to(outside_cfg)
-        (self.repo / "lcfg" / "bin" / "python").symlink_to(os.path.realpath(self.python))
-        self.assertIsNone(resolve_command(["./lcfg/bin/python"], self.repo, {"PATH": os.defpath}))
+        (self.repo / "lcfg" / VENV_BIN / VENV_PYTHON).symlink_to(os.path.realpath(self.python))
+        self.assertIsNone(resolve_command([f"./lcfg/{VENV_BIN}/{VENV_PYTHON}"], self.repo, {"PATH": os.defpath}))
 
     def test_repository_root_link_cannot_use_a_marker_above_the_repository(self):
-        # The marker would be the repository's parent; a root named bin is checked too, so only the marker refuses it.
+        # The marker would be the repository's parent; a root named bin (Scripts) is checked too, so only the
+        # marker refuses it.
         from workflow_lib.subprocess_env import resolve_command
         base = os.path.realpath(self.python)
-        (self.repo / "python").symlink_to(base)
+        (self.repo / VENV_PYTHON).symlink_to(base)
         (self.temp / "pyvenv.cfg").write_text("home = /usr/bin\n")
-        self.assertIsNone(resolve_command(["./python"], self.repo, {"PATH": os.defpath}))
+        self.assertIsNone(resolve_command(["./" + VENV_PYTHON], self.repo, {"PATH": os.defpath}))
         holder = self.temp / "holder"
-        bin_repo = git_repo(holder / "bin")
+        bin_repo = git_repo(holder / VENV_BIN)
         (holder / "pyvenv.cfg").write_text("home = /usr/bin\n")
-        (bin_repo / "python").symlink_to(base)
-        self.assertIsNone(resolve_command(["./python"], bin_repo, {"PATH": os.defpath}))
+        (bin_repo / VENV_PYTHON).symlink_to(base)
+        self.assertIsNone(resolve_command(["./" + VENV_PYTHON], bin_repo, {"PATH": os.defpath}))
 
     def test_repository_root_and_directories_are_unavailable(self):
         from workflow_lib.subprocess_env import resolve_command
-        for command in ("./", "./.venv/..", ".venv/bin/", "./.venv/bin/."):
+        for command in ("./", "./.venv/..", f".venv/{VENV_BIN}/", f"./.venv/{VENV_BIN}/."):
             with self.subTest(command=command):
                 self.assertIsNone(resolve_command([command], self.repo, {"PATH": os.defpath}))
 
@@ -501,14 +506,16 @@ class VenvCommandTests(unittest.TestCase):
     def test_in_repository_directory_link_to_the_venv_is_allowed(self):
         from workflow_lib.hardening import verify_gate
         from workflow_lib.subprocess_env import resolve_command
-        (self.repo / "alias").symlink_to(".venv")
+        (self.repo / "alias").symlink_to(".venv", target_is_directory=True)
         exclude_from_git(self.repo, "/alias")
-        argv = ["./alias/bin/python", "check.py", str(self.seen), str(self.venv)]
+        suffix = self.python.relative_to(self.venv)
+        argv = ["./alias/" + suffix.as_posix(), "check.py", str(self.seen), str(self.venv)]
         self.assertEqual(resolve_command(argv, self.repo, {"PATH": os.defpath}),
-                         [str(self.repo.resolve() / "alias" / "bin" / "python"), *argv[1:]])
+                         [str(self.repo.resolve() / "alias" / suffix), *argv[1:]])
         result = verify_gate(self.repo, "r", "g", argv)
         self.assertTrue(result["passed"], result)
         self.assertEqual(os.path.realpath(self.seen.read_text()), os.path.realpath(self.venv))
+
 
 class TypedClientHashTests(unittest.TestCase):
     def test_absent_env_allow_keeps_the_pre_change_client_hash(self):
