@@ -98,7 +98,7 @@ a new ID. Exact successful retries return committed proof without running again.
 Gates default to `exit-status`: exit zero passes; output stays raw. Optional
 `timeout_seconds` is an integer 1–1200 (default 900), capped by remaining run time.
 Invalid values refuse with `INVALID_GATE_TIMEOUT`. Configure records each gate's resolved
-`runner` (`which`, `sha256`) and refuses `true`, `:` or `exit 0` (`GATE_COMMAND_NOOP`). `harden gate` re-resolves the command as it will run (same cwd, PATH and repository-relative lookup) and refuses `GATE_RUNNER_CHANGED` when its path or sha256 differs from the configured `runner`; re-run `harden configure`. The gate proof records the executed `runner` (`path`, `sha256`); configurations with no recorded runner run as before. A top-level
+`runner` (`which`, `sha256`) and refuses `true`, `:` or `exit 0` (`GATE_COMMAND_NOOP`). `harden gate` resolves the command once, as it will run (same cwd, PATH and repository-relative lookup), and refuses `GATE_RUNNER_CHANGED` when that path or its sha256 differs from the configured `runner`; re-run `harden configure`. That same path is executed and recorded as the proof's `runner` (`path`, `sha256`), never looked up again; configurations with no recorded runner run as before. A top-level
 `"interpreter_allow":["python -c"]` (or a shell name such as `"pwsh"`) permits that interpreter for `build verify`
 ([argv binding](../build-work/REFERENCE.md#verification-and-rework)). Gate and test commands run with a minimal
 environment (PATH, HOME, LANG, LC_ALL, TMPDIR); add project variables with `"env_allow":["JAVA_HOME"]`

@@ -8,15 +8,14 @@ from .subprocess_env import minimal_env,resolve_command,runner_identity
 from .store import WorkflowError
 from .gate_reports import parse_gate_report
 
-def check_gate_runner(root:Path,command:list[str],env_allow:list[str]|None,expected:dict|None)->dict|None:
- """Resolve command exactly as execution will; refuse GATE_RUNNER_CHANGED when it differs from the configured runner.
+RESOLVE=object()  # verify_gate's default: look the command up itself (exactly once)
 
- Returns the current runner identity (path, sha256) or None when it cannot be determined. A missing or empty
- expected runner (a configuration recorded before runner identities existed) is never compared.
+def check_gate_runner(argv:list[str],expected:dict|None)->dict|None:
+ """Hash the already-resolved argv[0] (never looked up again) and refuse GATE_RUNNER_CHANGED when it is not the configured runner.
+
+ Returns that runner's identity (path, sha256), or None when it cannot be read. A missing or empty expected runner
+ (a configuration recorded before runner identities existed) is never compared.
  """
- if not command:return None
- argv=resolve_command(command,literal_repo_path(root),minimal_env(allow=env_allow))
- if argv is None:return None
  try:identity=runner_identity(argv[0])
  except OSError:identity=None
  which=(expected or {}).get('which');sha=(expected or {}).get('sha256')
@@ -26,13 +25,24 @@ def check_gate_runner(root:Path,command:list[str],env_allow:list[str]|None,expec
    {'configured':{'path':which,'sha256':sha},'current':now})
  return identity
 
-def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict|None=None,*,artifacts_root:Path|None=None,timeout_seconds:int|None=None,env_allow:list[str]|None=None,expected_runner:dict|None=None)->dict:
+def resolve_gate_runner(root:Path,command:list[str],env_allow:list[str]|None,expected:dict|None)->list[str]|None:
+ """The gate's single lookup: the argv execution will use (None when unavailable), already checked against the configured runner.
+
+ Pass the result to verify_gate(resolved=...) so the executed, hashed and recorded runner is this exact path.
+ """
+ if not command:return None
+ argv=resolve_command(command,literal_repo_path(root),minimal_env(allow=env_allow))
+ if argv is not None:check_gate_runner(argv,expected)
+ return argv
+
+def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict|None=None,*,artifacts_root:Path|None=None,timeout_seconds:int|None=None,env_allow:list[str]|None=None,expected_runner:dict|None=None,resolved=RESOLVE)->dict:
  root=literal_repo_path(root)
  if not command:return {'passed':False,'failure':'COMMAND_UNAVAILABLE'}
  env=minimal_env(allow=env_allow)
- argv=resolve_command(command,root,env)
+ # One lookup only: this argv is hashed, compared, executed as argv[0] and recorded; nothing resolves the name again.
+ argv=resolve_command(command,root,env) if resolved is RESOLVE else resolved
  if argv is None:return {'passed':False,'failure':'COMMAND_UNAVAILABLE'}
- identity=check_gate_runner(root,command,env_allow,expected_runner)
+ identity=check_gate_runner(argv,expected_runner)
  runner_fields={'runner':identity} if identity else {}
  try:
   from .evidence import repository_fingerprint

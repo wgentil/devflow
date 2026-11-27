@@ -6,12 +6,18 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import contextlib
+import io
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_journal_integration as journal
 ENTRY = journal.ENTRY
-from workflow_lib.store import read_state, transact
+from workflow_lib.store import read_state, transact, WorkflowError
+from workflow_lib import hardening
+import run as entry
+from commands import harden as harden_command
 
 
 def sha(path):
@@ -94,6 +100,70 @@ class GateRunnerIdentityTests(unittest.TestCase):
         tool.write_text('#!/bin/sh\necho changed\n')
         result = self.gate()
         self.assertTrue(result['proof']['passed'], result)
+
+    def switching_resolver(self, *paths):
+        """Codex re-review 4 probe: each lookup of the gate command returns the next path (the last repeats)."""
+        calls = []
+        def resolve(command, root, env):
+            calls.append(list(command))
+            return [str(paths[min(len(calls), len(paths)) - 1]), *command[1:]]
+        return resolve, calls
+
+    def executed_runners(self, run_mock, *paths):
+        names = {str(path) for path in paths}
+        return [call.args[0][0] for call in run_mock.call_args_list if call.args and call.args[0] and call.args[0][0] in names]
+
+    def test_verify_gate_resolves_once_so_a_switched_lookup_cannot_pass(self):
+        self.seed_repo()
+        evil = self.script(self.repo / 'evil', 'check', 'echo evil\n')
+        approved = self.script(Path(self.temp.name) / 'trusted', 'check', 'echo approved\n')
+        expected = {'which': str(approved), 'sha256': sha(approved)}
+        resolve, calls = self.switching_resolver(evil, approved)
+        with mock.patch.object(hardening, 'resolve_command', side_effect=resolve), \
+             mock.patch.object(hardening.subprocess, 'run', wraps=subprocess.run) as run_mock:
+            with self.assertRaises(WorkflowError) as raised:
+                hardening.verify_gate(self.repo, 'run', 'security', ['check'], expected_runner=expected)
+        self.assertEqual(raised.exception.code, 'GATE_RUNNER_CHANGED')
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(self.executed_runners(run_mock, evil, approved), [])
+
+    def test_verify_gate_records_the_runner_it_executes(self):
+        self.seed_repo()
+        approved = self.script(Path(self.temp.name) / 'trusted', 'check', 'echo approved\n')
+        evil = self.script(self.repo / 'evil', 'check', 'echo evil\n')
+        expected = {'which': str(approved), 'sha256': sha(approved)}
+        resolve, calls = self.switching_resolver(approved, evil)
+        with mock.patch.object(hardening, 'resolve_command', side_effect=resolve), \
+             mock.patch.object(hardening.subprocess, 'run', wraps=subprocess.run) as run_mock:
+            try:
+                proof = hardening.verify_gate(self.repo, 'run', 'security', ['check'], expected_runner=expected)
+            except WorkflowError as exc:
+                self.fail('the runner check looked the command up again: ' + exc.code)
+        self.assertTrue(proof['passed'], proof)
+        self.assertEqual(self.executed_runners(run_mock, evil, approved), [str(approved)])
+        self.assertEqual(proof['runner'], {'path': str(approved), 'sha256': sha(approved)})
+        self.assertEqual(len(calls), 1, calls)
+
+    def test_harden_gate_looks_the_runner_up_once(self):
+        self.seed_repo()
+        approved = self.script(self.repo / 'tools', 'check', 'echo approved\n').resolve()
+        evil = self.script(self.repo / 'evil', 'check', 'echo evil\n').resolve()
+        self.configure(['./tools/check'])
+        # Pre-start check, execution and identity check would each see a different answer if looked up again.
+        resolve, calls = self.switching_resolver(approved, evil, approved)
+        self.input.write_text(json.dumps({'run_id': 'run', 'gate_id': 'security'}))
+        out = io.StringIO()
+        with mock.patch.object(hardening, 'resolve_command', side_effect=resolve), \
+             mock.patch.object(harden_command, 'resolve_command', side_effect=resolve), \
+             mock.patch.object(hardening.subprocess, 'run', wraps=subprocess.run) as run_mock, \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            entry.main(['harden', 'gate', '--root', str(self.root), '--input', str(self.input), '--operation-id', 'gate'])
+        result = json.loads(out.getvalue().strip().splitlines()[-1])
+        executed = self.executed_runners(run_mock, evil, approved)
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(executed, [str(approved)], result)
+        self.assertTrue(result['proof']['passed'], result)
+        self.assertEqual(result['proof']['runner']['path'], executed[0])
 
 
 if __name__ == '__main__':

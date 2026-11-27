@@ -4,7 +4,7 @@ from pathlib import Path
 from workflow_lib.storage_access import read_command, read_current, operation_lookup, read_history, read_entity
 from uuid import uuid4
 from .journal import add_journal_options, commit
-from workflow_lib.hardening import verify_gate, repository_schedule, check_gate_runner
+from workflow_lib.hardening import verify_gate, repository_schedule, resolve_gate_runner
 from workflow_lib.evidence import repository_fingerprint
 from workflow_lib.gate_reports import normalize_contract
 from workflow_lib.journal_domains import digest
@@ -99,7 +99,8 @@ def _dispatch(parsed):
     repo = Path(state['data']['repositories'][config['repo_id']]['location'])
     contract = normalize_contract(config)
     contract_hash = digest(contract)
-    check_gate_runner(repo, config['command'], config.get('env_allow'), config.get('runner'))
+    # The gate's only lookup; verify_gate executes, hashes and records this argv without resolving the name again.
+    argv = resolve_gate_runner(repo, config['command'], config.get('env_allow'), config.get('runner'))
     fingerprint = repository_fingerprint(repo)
     token = uuid4().hex
     original_id = parsed.operation_id
@@ -110,7 +111,7 @@ def _dispatch(parsed):
                     'repository_fingerprint': fingerprint})
     if started['replayed']:
         raise WorkflowError('EXECUTION_INTERRUPTED', 'another process reserved this gate execution')
-    proof = verify_gate(repo, request['run_id'], request['gate_id'], config['command'], contract, artifacts_root=Path(parsed.root), timeout_seconds=config.get('timeout_seconds'), env_allow=config.get('env_allow'), expected_runner=config.get('runner'))
+    proof = verify_gate(repo, request['run_id'], request['gate_id'], config['command'], contract, artifacts_root=Path(parsed.root), timeout_seconds=config.get('timeout_seconds'), env_allow=config.get('env_allow'), expected_runner=config.get('runner'), resolved=argv)
     proof['argv'] = config['command']
     proof['contract_hash'] = contract_hash
     if review_version(run)==1:
