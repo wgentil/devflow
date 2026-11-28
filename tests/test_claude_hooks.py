@@ -56,8 +56,9 @@ class HookTests(unittest.TestCase):
         state = read_state(self.root)
         transact(self.root, state['version'], 'missing-spec', {'kind': 'fixture', 'payload': {'spec': None}})
         result = self.call(event='UserPromptSubmit')
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertNotIn('additionalContext', result.stdout)
+        # AUT-2: the refusal reaches the agent as an advisory, so the reply that fixes it is not blocked.
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('SPEC_NOT_APPROVED', json.loads(result.stdout)['hookSpecificOutput']['additionalContext'])
         self.assertIn('SPEC_NOT_APPROVED', result.stderr)
     def test_corrupt_and_missing_locator_mapped_fail_closed(self):
         self.attach();path=locator_path(self.project,'claude','s1');path.write_text('{')
@@ -181,7 +182,15 @@ class AdapterTimeoutTests(unittest.TestCase):
             for label, result in cases.items():
                 with self.subTest(event=event, failure=label):
                     code, output, err = self.invoke(event, result)
-                    self.assertEqual((code, output), (2, ''))
+                    if event == 'UserPromptSubmit' and label == 'policy':
+                        # AUT-2: a state refusal is an advisory on a prompt.
+                        self.assertEqual(code, 0)
+                        self.assertIn('SPEC_NOT_APPROVED', json.loads(output)['hookSpecificOutput']['additionalContext'])
+                    elif event == 'UserPromptSubmit' and label == 'json':
+                        # AUT-2: unusable helper output is an advisory on a prompt.
+                        self.assertEqual((code, output), (0, ''))
+                    else:
+                        self.assertEqual((code, output), (2, ''))
                     self.assertTrue(err.getvalue())
 
     def test_real_stalled_helper_preserves_prompt_and_completion_policy(self):

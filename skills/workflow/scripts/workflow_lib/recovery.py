@@ -258,9 +258,22 @@ def _plan_stale(details, context):
                          '--operation-id', ctx.op('iac-plan')],
                         {'--plan-argv-json': {'schema': 'argv', 'why': 'repeat the plan against the current repository'},
                          '--policy-argv-json': {'schema': 'argv'}})]
-    return [command(['plan', 'validate', '--root', ctx.root, '--file', '<plan.json>',
-                     '--operation-id', ctx.op('plan')],
-                    {'--file': {'schema': 'plan', 'against': 'the currently approved specification hash'}})]
+    validate = command(['plan', 'validate', '--root', ctx.root, '--file', '<plan.json>',
+                        '--operation-id', ctx.op('plan')],
+                       {'--file': {'schema': 'plan', 'against': 'the currently approved specification hash'}})
+    if details.get('run_plan'):
+        # The run's own plan is fixed at its start: validating a plan does not change it. Only a new run clears the
+        # refusal, and the session then attaches to that run.
+        return [validate,
+                command(['run', 'start', '--root', ctx.root, '--run-id', '<new-run-id>', '--operation-id', ctx.op('new-run')],
+                        {'--run-id': {'new': True, 'why': 'a run keeps the plan it started with'}}),
+                command(['host', 'detach', '--root', ctx.root, '--file', '<detach.json>', '--operation-id', ctx.op('detach')],
+                        {'--file': {'schema': 'host-detach', 'binding_id': ctx.binding_id, 'revision': ctx.revision}}),
+                command(['host', 'attach', '--root', ctx.root, '--file', '<attachment.json>', '--loaded-release', '<release>',
+                         '--operation-id', ctx.op('attach')],
+                        {'--file': {'schema': 'host-attachment', 'binding_id': '<new-binding-id>', 'run_id': '<new-run-id>'},
+                         '--loaded-release': {'from': 'the installed release descriptor'}})]
+    return [validate]
 
 
 def _attach_binding(details, context):

@@ -13,8 +13,8 @@ from .stored_records import working_identity
 from .repo_input_gate import preflight_inputs
 
 
-def _require(ok,message,code='CONTEXT_PREPARATION_STALE'):
-    if not ok:raise WorkflowError(code,message,{'phase':'preflight','action':'Retry preparation from current authoritative inputs.'})
+def _require(ok,message,code='CONTEXT_PREPARATION_STALE',**details):
+    if not ok:raise WorkflowError(code,message,{'phase':'preflight','action':'Retry preparation from current authoritative inputs.',**details})
 
 
 def _file_hash(path):
@@ -150,7 +150,7 @@ def _prepare_context(root:Path,run:dict,envelope:dict,item_ids:list[str],*,stage
     from .specs import content_hash
     from .task_views import governing_selections,PACKAGE_ROOT
     from .documentation import load_documentation_policy
-    spec=data['spec'];_require(run.get('plan',{}).get('spec_hash')==content_hash(spec),'Task plan uses an older specification.','PLAN_STALE')
+    spec=data['spec'];_require(run.get('plan',{}).get('spec_hash')==content_hash(spec),'Task plan uses an older specification.','PLAN_STALE',run_plan=True)
     policy=load_documentation_policy(PACKAGE_ROOT)
     stage=normalize_stage(stage)
     _require(stage in policy['stage_reads'],'Stage has no declared documentation route.','CONTEXT_STAGE_UNAVAILABLE')

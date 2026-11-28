@@ -259,8 +259,12 @@ shared check explicitly; automatic Codex hook enforcement is not claimed.
 
 A prompt context-refresh timeout warns and lets the conversation continue. Ask
 the harness to check attachment and required context before starting workflow
-work; prompt acceptance does not waive those prerequisites. Explicit policy
-blocks and task-completion failures still block. See
+work; prompt acceptance does not waive those prerequisites. A prompt refused for
+project state (unapproved or stale specification, stale plan, context over budget,
+detached or mismatched binding) is delivered with a `DevFlow advisory` that names
+the reason code and the recovery command, so the agent can run it in the same
+session. Reference, scope and preparation refusals and task-completion failures
+still block. See
 [hook refresh and timeout behavior](hosts.md#prompt-refresh-and-timeouts).
 
 Hooks never run tests or change ownership. Stop permits pauses and human-input

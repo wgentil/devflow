@@ -33,8 +33,11 @@ SETTINGS_BUDGET=3 # all settings reads together; a slower git leaves the default
 
 
 def helper_timeout(effective,started):
+    """Seconds the helper may run. With no time left before the deadline the helper is not started: the caller takes
+    its timeout branch (advisory on a prompt, blocking on a completion) rather than overrun the host's own timeout."""
     remaining=HOOK_TIMEOUT-DEADLINE_MARGIN-(time.monotonic()-started)
-    return max(0.5,min(effective,remaining))
+    if remaining<=0:raise subprocess.TimeoutExpired('host hook-evaluate',0)
+    return min(effective,remaining)
 
 
 def limits_context(payload,started):
@@ -51,13 +54,13 @@ def limits_context(payload,started):
     try:
         top=repository_top(Path(payload['cwd']),runner=runner)
         data=None
-        if not isinstance(top,str):
+        if not isinstance(top,str) and time.monotonic()<end: # a spent settings budget skips the unbounded attached-state read
             try:
                 from workflow_lib.host_locators import read_locator
                 from workflow_lib.host_projection import read_host
                 from workflow_lib.hosts import binding_for_session
                 locator=read_locator(top,'claude',payload['session_id'])
-                if locator:
+                if locator and time.monotonic()<end:
                     data=read_host(Path(locator['control_root']),host='claude',session_id=payload['session_id'],hint_binding_id=locator['binding_id'])['data']
                     binding=binding_for_session(data,'claude',payload['session_id'])
                     run=data.get('runs',{}).get(binding['run_id']) if binding else None
@@ -91,8 +94,18 @@ def recovery_text(decision,payload,*,code=None):
     return recovery_parts(decision,payload,code=code)[1]
 
 
-# Internal DevFlow failures only; authority, protection, budget and reference refusals always block.
+# Internal DevFlow failures: the prompt continues with the diagnostic on stderr only.
 ADVISORY_PROMPT_REASONS=frozenset({'HOOK_OUTPUT_INVALID','HOOK_DEADLINE_EXCEEDED','HOOK_INTERNAL_ERROR'})
+# Project state the reply to the agent can repair: the prompt continues and the agent receives the advisory with its
+# recovery. Reference, scope and preparation refusals, and every TaskCompleted refusal, still block.
+PROMPT_STATE_ADVISORIES=frozenset({'SPEC_NOT_APPROVED','SPEC_APPROVAL_STALE','PLAN_STALE','CONTEXT_BUDGET_EXCEEDED',
+    'BINDING_DETACHED','LOCATOR_BINDING_MISMATCH','PROJECT_BINDING_MISMATCH'})
+
+
+def state_advisory(reason,decision,steps):
+    text=f"DevFlow advisory: {reason}. {decision.get('message') or 'Inspect host status.'}"
+    return json.dumps({'hookSpecificOutput':{'hookEventName':'UserPromptSubmit',
+        'additionalContext':text+(' Recovery: '+steps if steps else '')}},separators=(',',':'))+'\n'
 
 
 def main():
@@ -121,9 +134,17 @@ def main():
               '--project-dir',payload['cwd'],'--session-id',payload['session_id'],'--event',event]
         if event == 'TaskCompleted':argv+=['--task-id',payload['task_id']]
         result=subprocess.run(argv,capture_output=True,timeout=helper_timeout(effective['timeout']['value'],started))
-        if len(result.stdout)>effective['io']['value'] or len(result.stderr)>effective['io']['value']:
-            raise limit_error('HOOK_OUTPUT_OVER_LIMIT',IO_LIMIT.name,max(len(result.stdout),len(result.stderr)),effective['io'],'helper output exceeds budget; inspect host status')
-        decision=json.loads(result.stdout)
+        try:
+            if len(result.stdout)>effective['io']['value'] or len(result.stderr)>effective['io']['value']:
+                raise limit_error('HOOK_OUTPUT_OVER_LIMIT',IO_LIMIT.name,max(len(result.stdout),len(result.stderr)),effective['io'],'helper output exceeds budget; inspect host status')
+            decision=json.loads(result.stdout)
+            if not isinstance(decision,dict):raise ValueError('helper output is not a decision object')
+        except (WorkflowError,ValueError) as exc:
+            if event!='UserPromptSubmit':raise
+            # A helper that returned unusable output cannot say the prompt is unsafe: continue and say why.
+            write_utf8('DevFlow advisory: helper output unusable on a prompt ('+(exc.code if isinstance(exc,WorkflowError) else 'HOOK_OUTPUT_INVALID')
+                +'): '+str(exc)[:500]+'. Inspect attachment before starting workflow work.\n',stream=sys.stderr)
+            return 0
         if decision.get('advisory') and not advisories:write_utf8('DevFlow advisory: '+str(decision['advisory'])[:1000]+'\n',stream=sys.stderr)
         if result.returncode or decision.get('status') == 'block':
             reason=decision.get('reason_code') or decision.get('error') or 'HOST_CHECK_FAILED'
@@ -135,6 +156,8 @@ def main():
                 +('Blockers: '+', '.join(str(b) for b in blockers[:8])+(f' (+{len(blockers)-8} more)' if len(blockers)>8 else '')+'\n' if blockers else '')
                 +(steps+'\n' if steps else ''),stream=sys.stderr)
             if event=='UserPromptSubmit' and reason in ADVISORY_PROMPT_REASONS:return 0
+            if event=='UserPromptSubmit' and reason in PROMPT_STATE_ADVISORIES:
+                write_utf8(state_advisory(reason,decision,steps));return 0
             return 2 if event in {'TaskCompleted', 'UserPromptSubmit'} else 0
         if decision.get('brief'):
             from workflow_lib.bootstrap import discover_project

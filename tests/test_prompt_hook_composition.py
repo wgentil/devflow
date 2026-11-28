@@ -99,8 +99,13 @@ class CompositionTests(unittest.TestCase):
                        'SPEC_NOT_APPROVED', 'CONTEXT_BUDGET_EXCEEDED', 'BINDING_DETACHED'):
             with self.subTest(reason=reason):
                 code, out, err = self.adapter('UserPromptSubmit', {'status': 'block', 'reason_code': reason, 'message': 'refused'})
-                self.assertEqual((code, out), (2, ''))
-                self.assertIn(reason, err)
+                if reason in ('SPEC_NOT_APPROVED', 'CONTEXT_BUDGET_EXCEEDED', 'BINDING_DETACHED'):
+                    # AUT-2 (gap G6): a state the agent can repair reaches it as an advisory instead of a block.
+                    self.assertEqual(code, 0)
+                    self.assertIn(reason, json.loads(out)['hookSpecificOutput']['additionalContext'])
+                else:
+                    self.assertEqual((code, out), (2, ''))
+                    self.assertIn(reason, err)
 
     def test_task_completed_still_blocks_on_error(self):
         for reason in ('HOOK_OUTPUT_INVALID', 'HOOK_DEADLINE_EXCEEDED', 'HOOK_INTERNAL_ERROR'):

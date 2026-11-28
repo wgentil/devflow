@@ -116,7 +116,8 @@ def _evaluate(project_dir, session_id, event, task_id, notes):
     except WorkflowError as exc:
         return {'status':'block','reason_code':exc.code,'message':str(exc),'evidence_refs':['journal:'+binding['run_id']],
             **({k:exc.details[k] for k in BUDGET_FIELDS if k in exc.details}
-               if exc.code=='CONTEXT_BUDGET_EXCEEDED' else {})}
+               if exc.code=='CONTEXT_BUDGET_EXCEEDED' else {}),
+            **({'run_plan':True} if exc.code=='PLAN_STALE' and exc.details.get('run_plan') else {})}
     if event != 'SessionStart' and prior.get('fingerprint') == brief['fingerprint']:return {'status':'inactive','reason_code':'BRIEF_UNCHANGED'}
     from .context_checkpoints import checkpoint_read
     try:
@@ -128,7 +129,8 @@ def _evaluate(project_dir, session_id, event, task_id, notes):
     except WorkflowError as exc:
         return {'status':'block','reason_code':exc.code,'message':str(exc),
             **({k:exc.details[k] for k in BUDGET_FIELDS if k in exc.details}
-               if exc.code=='CONTEXT_BUDGET_EXCEEDED' else {})}
+               if exc.code=='CONTEXT_BUDGET_EXCEEDED' else {}),
+            **({'run_plan':True} if exc.code=='PLAN_STALE' and exc.details.get('run_plan') else {})}
     context_limit=brief['budget']['max_bytes']
     from .limits import effective_limit,hook_settings,limit_error
     project_settings=hook_settings(state)[0];bound_run=state.get('runs',{}).get(binding['run_id'])

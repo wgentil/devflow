@@ -293,10 +293,22 @@ A UserPromptSubmit helper timeout emits a best-effort UTF-8 warning and lets the
 prompt continue, without successful-context output. SessionStart timeouts remain
 advisory. A returned internal-failure block (`HOOK_OUTPUT_INVALID`,
 `HOOK_DEADLINE_EXCEEDED`, `HOOK_INTERNAL_ERROR`) is advisory on UserPromptSubmit:
-exit 0 with the diagnostic on stderr. Any other returned policy, authority or
-context block (for example `HOOK_REFERENCE_INVALID`, `CONTEXT_SCOPE_CHANGED`,
-`SPEC_NOT_APPROVED`, `CONTEXT_BUDGET_EXCEEDED`) still blocks the prompt;
-helper/launcher failures and malformed mandatory input still block. An uncaught
+exit 0 with the diagnostic on stderr. A returned refusal about project state
+(`SPEC_NOT_APPROVED`, `SPEC_APPROVAL_STALE`, `PLAN_STALE`, `CONTEXT_BUDGET_EXCEEDED`,
+`BINDING_DETACHED`, `LOCATOR_BINDING_MISMATCH`, `PROJECT_BINDING_MISMATCH`) is also
+advisory, because only a reply to the agent can repair it: exit 0, the diagnostic on
+stderr, and the advisory on stdout as `additionalContext`
+(`DevFlow advisory: <CODE>. <message> Recovery: <exact next step>`), so the agent
+can run the recovery. A `PLAN_STALE` advisory about the run's own plan names the
+real sequence: `plan validate`, `run start` with a new run ID, then `host detach`
+and `host attach` to that run, because a run keeps the plan it started with.
+Reference, scope and preparation refusals (`HOOK_REFERENCE_INVALID`,
+`CONTEXT_SCOPE_CHANGED`, `CONTEXT_PREPARATION_STALE`) still block the prompt, as do
+helper/launcher failures and malformed mandatory input. Helper output that is
+non-JSON, not a decision object or over the adapter I/O limit is advisory on a
+prompt and blocks TaskCompleted. TaskCompleted blocks exactly as before, and the
+mutating helpers (`run next`, `build verify`, `review record`, `delivery prepare`)
+keep refusing the same codes. An uncaught
 exception inside `host hook-evaluate` returns a JSON `HOOK_INTERNAL_ERROR` block,
 but a malformed worker result is an authority failure (`HOOK_REFERENCE_INVALID`), and
 `OSError`/`ValueError` raised outside the hook pipeline still block (a conservative
@@ -305,6 +317,10 @@ verified control-root checkpoint.
 When the parent-verified composition inputs equal those of the last delivered
 brief, UserPromptSubmit reports `BRIEF_UNCHANGED` without spawning the
 composition worker; SessionStart always composes.
+The adapter never lets slow pre-helper work push it past the host's own timeout:
+once its settings budget is spent it skips the attached-state read, and when no time
+is left before the deadline (the host limit less one second) it does not start the
+helper and takes the timeout branch (advisory on a prompt, blocking on TaskCompleted).
 TaskCompleted timeouts and errors remain blocking. Descriptor `onFailure: block`
 and the ten-second host limit are unchanged: this is not a host-launch failure
 bypass or a new configurable timeout.
