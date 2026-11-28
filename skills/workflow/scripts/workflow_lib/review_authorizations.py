@@ -49,7 +49,7 @@ def expected_basis(record):
 
 def propose_authorization(subject: dict, selection: dict) -> dict:
     _subject(subject)
-    bounded(selection)
+    bounded(selection,run=subject)
     need(isinstance(selection, dict) and set(selection) ==
          {'host', 'provider', 'model', 'profile', 'effort', 'roles', 'perspectives'},
          'Declare the exact host/provider/model, deep profile/high effort and review scopes only.')
@@ -96,7 +96,7 @@ def _proposal_current(subject, proposal):
 
 
 def record_authorization(subject: dict, record: dict) -> dict:
-    bounded(record)
+    bounded(record,run=subject)
     need(isinstance(record, dict) and set(record) == {'proposal', 'confirmed_hash', 'actor_id', 'provenance'},
          'Exact proposal and actual human confirmation required.')
     _proposal_current(subject, record['proposal'])
@@ -115,7 +115,7 @@ def record_authorization(subject: dict, record: dict) -> dict:
 
 def revoke_authorization(subject: dict, record: dict) -> dict:
     _subject(subject)
-    bounded(record)
+    bounded(record,run=subject)
     need(isinstance(record, dict) and set(record) == {'authorization_hash', 'actor_id', 'reason', 'provenance'},
          'Name one exact authorization and the human revocation reason.')
     _human(subject, record)

@@ -237,7 +237,7 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
     state = read_current(root, run_id=run_id, run_ids=(red_run_id,) if red_run_id else ())
     run = state["data"].get("runs", {}).get(run_id)
     if run and enforcement_version(run) is not None and CURRENT_TOOL.get() is None:
-        with execution(root,run_id,token,operation_id,client_hash) as tool:
+        with execution(root,run_id,token,operation_id,client_hash,timeout_seconds=timeout) as tool:
             result=capture_evidence(root,run_id,token,phase,command,test_paths,target_ids,timeout,report_format,red_proof_id,red_run_id,operation_id,expected_source_identity,env_allow)
             tool['result']=result
             return result

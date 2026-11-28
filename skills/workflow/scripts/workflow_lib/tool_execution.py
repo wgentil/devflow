@@ -74,6 +74,14 @@ def ended():
     if context:context['ended']=True
 
 
+def recorded_timeout(root,operation_id):
+    """The timeout accepted when the operation was first claimed, if any."""
+    prior=operation_lookup(Path(root),operation_id+':tool-claim') if operation_id else None
+    if not prior:return None
+    value=prior['payload']['request'].get('record',{}).get('timeout_seconds')
+    return value if type(value) is int else None
+
+
 def cached(root,run_id,operation_id,client_hash):
     if not operation_id:return None
     prior=operation_lookup(Path(root),operation_id+':tool-finish')
@@ -89,7 +97,7 @@ def cached(root,run_id,operation_id,client_hash):
 
 
 @contextmanager
-def execution(root,run_id,token,operation_id=None,client_hash=None,authorization_id=None,*,gate_id=None,expected_version=None):
+def execution(root,run_id,token,operation_id=None,client_hash=None,authorization_id=None,*,gate_id=None,expected_version=None,timeout_seconds=None):
     from .enforcement_live import source_observation,assert_protection_current
     from .clarifications import clarification_binding
     root=Path(root);state=read_current(root,run_id=run_id);run=state['data']['runs'][run_id]
@@ -108,7 +116,9 @@ def execution(root,run_id,token,operation_id=None,client_hash=None,authorization
         'token':identifier if gate_id else token,'owner_pid':os.getpid(),'status':'launching','action_scope':action_scope,
         'source_observation':source_observation(run),'protection_receipts':assert_protection_current(run),
         'clarification_binding':clarification_binding(run,action_scope),'client_hash':client_hash,**gate_context,
-        **({'authorization_id':authorization_id} if authorization_id else {})}
+        **({'authorization_id':authorization_id} if authorization_id else {}),
+        # The accepted effective timeout, so a same-ID retry reuses it after the project changes the setting.
+        **({'timeout_seconds':timeout_seconds} if timeout_seconds is not None else {})}
     claimed=transact(root,state['version'] if expected_version is None else expected_version,identifier+':tool-claim',{'kind':'domain.enforcement.tool-claim','payload':{'request':{'run_id':run_id,'record':context}}})
     if claimed['replayed']:raise WorkflowError('TOOL_EXECUTION_ACTIVE','An existing claim is historical evidence, not permission to relaunch; inspect/reconcile it.')
     holder={**context,'claim_version':claimed['state']['version'],'root':root,'run_id':run_id,'started':False,'ended':False,'result':{}}

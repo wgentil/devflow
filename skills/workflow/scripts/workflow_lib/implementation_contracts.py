@@ -77,7 +77,7 @@ def _question(subject, request, intent_hash):
 
 
 def record_implementation_contract(subject, record):
-    bounded(record);require_review_policy(subject)
+    bounded(record,run=subject);require_review_policy(subject)
     allowed = {'scope', 'source_identity', 'behaviors', 'invariants', 'non_goals', 'interfaces', 'neighboring',
                'neighboring_disposition', 'checks', 'question', 'intent_decision', 'previous_contract_hash'}
     need(isinstance(record, dict) and not set(record) - allowed, 'Contract fields cannot import approval/history or commands.')
@@ -203,7 +203,7 @@ def review_prerequisites(subject, scope):
 
 
 def record_fix_rationale(subject, record):
-    bounded(record);require_review_policy(subject)
+    bounded(record,run=subject);require_review_policy(subject)
     need(subject.get('status') == 'active' and record.get('source_identity') == subject.get('source_identity'), 'Current active source required for fix rationale.')
     contract = subject.get('implementation_contracts', {}).get(scope_key(record.get('scope', {})))
     need(contract_current(subject, contract) and record.get('contract_hash') == contract['contract_hash'], 'Bind the current implementation contract.')

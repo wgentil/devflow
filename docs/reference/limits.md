@@ -83,7 +83,24 @@ the request when a project setting or run override supplies one and the gate giv
 `domain.harden.configure` reducer keeps only the fixed 1 to 1,200 shape check, so an old event replays
 unchanged whatever the settings at `HEAD` say.
 
-Sites a hook can reach (context sources, governing documents, the spec-pair guard and the host hook's
-artifact cap) never block on settings: a malformed committed file leaves the defaults. Command paths
-refuse it with `SETTINGS_INVALID`. Review record and prompt caps, and the control database's busy
-timeout, read the registry default and the run's overrides; no repository is at hand there.
+Sites a hook can reach (context sources, governing documents, the host hook's artifact cap and the
+spec-pair check that `repo_input_gate` shares with context preparation) never block on settings: a malformed
+committed file leaves the defaults. Command paths refuse it with `SETTINGS_INVALID`, including the
+`spec.approved` guard and the mutating `run` and `host handoff` commands that run the shared check, and
+`harden gate` (which resolves its timeout before it journals `domain.harden.started`, so a refusal strands
+nothing).
+
+A stored context artifact may be up to the effective `context.artifact_max_bytes`; every read-back (inspect,
+cache, checkpoints, hook envelopes) is bounded only by the hard bound, since the content address guards integrity.
+
+Sites that hold no repository:
+
+| Limit | Site | Source |
+| --- | --- | --- |
+| `review.record_max_bytes` | review policy, finding, contract, authorization and orchestration records | default plus the run's overrides only (they run inside journal reducers, which never read settings); `execute_challenge` and session dispatch also apply the repository's committed value |
+| `review.record_max_bytes` | `review_driver` request, `semantic_report_hash` | default only |
+| `review.invoke_timeout_seconds`, `review.specialist_prompt_max_bytes` | session dispatch | the session repository's committed value plus the run's overrides |
+| `sqlite.busy_timeout_ms` | the control database connection | default only: the connection opens before any state or repository is readable |
+
+`build verify` and the typed verifiers record the accepted timeout in the tool claim, so a same-ID retry
+without `--timeout` reuses it after the project changes the setting.

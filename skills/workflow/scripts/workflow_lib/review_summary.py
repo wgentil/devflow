@@ -36,7 +36,7 @@ def review_reuse(subject:dict,package:dict,receipt:dict,*,control_root=None,live
 
 def record_escaped_defect(subject,record):
     from .review_policy import bounded
-    bounded(record)
+    bounded(record,run=subject)
     need(set(record)=={'id','review_id','report_ref','confirmed','provenance'},'Record only the explicit later report and original review linkage.')
     provenance=record.get('provenance',{})
     need(all(isinstance(record.get(k),str) and record[k].strip() for k in ('id','review_id','report_ref'))

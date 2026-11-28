@@ -38,7 +38,7 @@ def current_extension(subject,item):
 
 
 def record_extension(subject,record):
-    bounded(record);require_review_policy(subject)
+    bounded(record,run=subject);require_review_policy(subject)
     need(subject.get('status')=='active','Active subject required.')
     need(not any(row.get('status') not in {'completed','failed','reconciled'} for row in list(subject.get('effects',{}).values())+list(subject.get('active_executions',{}).values())+list(subject.get('executions',{}).values())), 'Reconcile active workers before changing the locked regression contract.')
     need(set(record)=={'item_id','token','item_contract_hash','clarification_binding','source_identity','input_bindings','target_ids','reason'},

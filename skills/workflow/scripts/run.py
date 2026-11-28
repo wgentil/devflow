@@ -432,7 +432,7 @@ def main(argv: list[str] | None = None) -> int:
                 from workflow_lib.repo_input_gate import require_current_inputs, inspect_current_inputs
                 readonly = (getattr(parsed,'plan_command',None)=='ready' or getattr(parsed,'delivery_command',None) in {'prepare','verify'})
                 check = inspect_current_inputs if readonly else require_current_inputs
-                check(Path(parsed.root), gate_state, phase, getattr(parsed, 'run_id', None))
+                check(Path(parsed.root), gate_state, phase, getattr(parsed, 'run_id', None), lenient=False)
                 initial_state = read_command(Path(parsed.root), parsed)
         if parsed.command == 'document':
             from workflow_lib.document_approvals import propose_document_change, approve_document_change

@@ -50,7 +50,7 @@ def normalized_findings(review):
 
 
 def validate_adversarial_review(subject:dict,package:dict,review:dict)->dict:
-    bounded(review);require_review_policy(subject)
+    bounded(review,run=subject);require_review_policy(subject)
     role=package.get('role');scope=logical_scope(role,package.get('item_id'))
     need(role in {'item','branch','pr','session'} and package.get('package_hash')
          and review.get('role')==role and review.get('item_id')==package.get('item_id')

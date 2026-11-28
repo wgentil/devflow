@@ -191,7 +191,7 @@ def _dispatch(parsed):
             binding = data.get('host_bindings', {}).get(request.get('binding_id'), {})
             envelope = data.get('host_handoffs', {}).get(request.get('handoff_id'), {})
             run_id = binding.get('run_id') or envelope.get('run_id')
-            require_current_inputs(Path(parsed.root), gate_state, 'handoff', run_id)
+            require_current_inputs(Path(parsed.root), gate_state, 'handoff', run_id, lenient=False)
     request['client_request_hash']=client_hash
 
     if parsed.host_command in {'attach','handoff-accept','legacy-adopt'}:

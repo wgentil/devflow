@@ -108,6 +108,13 @@ def reduce_model(subject,action,record):
     return updated
 
 
+def session_settings(subject):
+    """Committed settings of the session's repository, or none when it has no registered location."""
+    from .limits import settings_at
+    location=(subject.get('repositories') or {}).get('repo-1',{}).get('location')
+    return settings_at(Path(location)) if isinstance(location,str) and location else {}
+
+
 def dispatch(path,request,operation_id,*,purpose='review'):
     from .native_runtime import _native_lease,policy
     from .review_dispatch import specialist_scope,select_review_route
@@ -121,9 +128,10 @@ def dispatch(path,request,operation_id,*,purpose='review'):
     need(not set(request)-{'perspective','host','actor_id','estimated_cost','diagnostic','timeout_seconds','prompt','preferences','finding_ids','expected_source_identity'},'Session review accepts only bounded read-only specialist settings.')
     need(request.get('host') in {'codex','claude'} and request.get('actor_id'),'Actual independent actor and supported host required.')
     from .review_policy import bounded
-    bounded(request);session_preferences(subject=read_session(path)['subject'],request=request,stage='implementation' if purpose=='repair' else 'review')
+    first=read_session(path)['subject'];project=session_settings(first)
+    bounded(request,settings=project,run=first);session_preferences(subject=first,request=request,stage='implementation' if purpose=='repair' else 'review')
     need('prompt' not in request or isinstance(request['prompt'],str) and request['prompt'].strip(),'Prompt must be a nonempty string.')
-    timeout=invoke_timeout(request,code='SESSION_MODEL_BLOCKED')
+    timeout=invoke_timeout(request,code='SESSION_MODEL_BLOCKED',settings=project,run=first)
     lease=path.with_name(path.name+'.leases')/hashlib.sha256(identifier.encode()).hexdigest();lease.parent.mkdir(parents=True,exist_ok=True)
     token=SESSION_MODEL.set({'path':str(path),'id':identifier,'mode':'dispatch'})
     backend=None
@@ -184,7 +192,7 @@ def dispatch(path,request,operation_id,*,purpose='review'):
                 need(remaining>0,'Elapsed budget exhausted before invocation.')
                 task=request.get('prompt','Fix only the selected findings using current intent and recorded rationale; preserve locked inputs and ask about business uncertainty.' if purpose=='repair' else 'Review only the selected source and report actual evidence.')
                 prompt=(specialist_prompt(task) if purpose=='review' else task)+'\n'+json.dumps({'review_input':artifact,'perspective':request.get('perspective'),'finding_ids':request.get('finding_ids',[]),'limitations':subject.get('limitations',[])},separators=(',',':'))
-                specialist_prompt_check(len(prompt.encode()),run=latest,code='SESSION_MODEL_BLOCKED')
+                specialist_prompt_check(len(prompt.encode()),settings=session_settings(latest),run=latest,code='SESSION_MODEL_BLOCKED')
                 input_before=verify_review_input(path.with_name(path.name+'.artifacts'),package)
                 if pinned:require_stable_backend(latest,request['host'],pinned)
                 invoked=True

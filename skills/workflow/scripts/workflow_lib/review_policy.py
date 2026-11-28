@@ -63,11 +63,11 @@ def require_review_policy(subject: dict):
     _require(all(policy.get(k) == v for k, v in expected.items() if k != 'revision')
              and type(policy.get('revision')) is int and policy['revision'] > 0,
              'Review policy cannot drop required perspectives or model controls.')
-    bounded(policy)
+    bounded(policy, run=subject)
 
 
 def review_bindings(subject: dict, scope: dict) -> dict:
-    bounded(scope)
+    bounded(scope, run=subject)
     _require(isinstance(scope, dict), 'Review scope must be an object.')
     from .implementation_contracts import contract_binding
     return {'source_identity': subject.get('source_identity'), 'scope_hash': digest(scope),
@@ -84,7 +84,7 @@ def _citation(value):
 
 
 def review_requirements(subject: dict, scope: dict, risk: dict) -> dict:
-    bounded({'scope': scope, 'risk': risk})
+    bounded({'scope': scope, 'risk': risk}, run=subject)
     version = review_version(subject)
     base = {'schema_version': 1, 'scope': deepcopy(scope), 'required_perspectives': [],
             'exemptions': {}, 'lightweight': False, 'requires_confirmation': True}

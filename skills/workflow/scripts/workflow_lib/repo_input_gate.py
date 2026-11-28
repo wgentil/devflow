@@ -8,7 +8,9 @@ from .store import WorkflowError, transact
 from .storage_access import read_current
 
 
-def require_current_spec(root: Path, state: dict, phase: str, *, record_drift=True) -> dict:
+def require_current_spec(root: Path, state: dict, phase: str, *, record_drift=True, lenient=True) -> dict:
+    """``lenient`` (the default, for hook callers) leaves the defaults when committed settings are malformed; a
+    mutating command passes ``lenient=False`` and refuses with SETTINGS_INVALID."""
     data = state.get('data', state)
     pair = data.get('spec_pair')
     approval = data.get('approval') or {}
@@ -23,7 +25,7 @@ def require_current_spec(root: Path, state: dict, phase: str, *, record_drift=Tr
         registered = data.get('repositories', {}).get(pair['repo_id'])
         if not registered:
             raise WorkflowError('REPO_NOT_FOUND', 'specification repository is no longer registered')
-        current = assert_repo_spec_approval(Path(registered['location']), pair, lenient=True)
+        current = assert_repo_spec_approval(Path(registered['location']), pair, lenient=lenient)
         if not approval.get('confirmed') or any(approval.get(key) != value for key, value in pair.items()):
             raise WorkflowError('SPEC_NOT_APPROVED', 'approve the repository specification pair before new work')
     except WorkflowError as exc:
@@ -62,17 +64,17 @@ def migrate_legacy_spec(root: Path, repo_id: str, relative_json: str, operation_
     return pair
 
 
-def require_current_inputs(root: Path, state: dict, phase: str, run_id: str | None = None) -> dict:
+def require_current_inputs(root: Path, state: dict, phase: str, run_id: str | None = None, *, lenient=True) -> dict:
     """Compatibility wrapper; callers needing refreshed state use preflight_inputs."""
-    return preflight_inputs(root,state,phase,run_id)['inputs']
+    return preflight_inputs(root,state,phase,run_id,lenient=lenient)['inputs']
 
 
-def preflight_inputs(root: Path, state: dict, phase: str, run_id: str | None = None, *, record=True) -> dict:
+def preflight_inputs(root: Path, state: dict, phase: str, run_id: str | None = None, *, record=True, lenient=True) -> dict:
     """Validate once and carry transaction-returned authority through owned writes."""
     import time
     from .document_approvals import preflight_governing_inputs
     started=time.monotonic()
-    spec=require_current_spec(root,state,phase,record_drift=record)
+    spec=require_current_spec(root,state,phase,record_drift=record,lenient=lenient)
     governed=preflight_governing_inputs(root,state,phase,record=record)
     state=governed['state'];governing=governed['receipt'];data=state.get('data',state)
     pair=data.get('spec_pair');grounding={}
@@ -90,6 +92,6 @@ def preflight_inputs(root: Path, state: dict, phase: str, run_id: str | None = N
             'timing':{'preflight_ms':max(0,int((time.monotonic()-started)*1000))}}
 
 
-def inspect_current_inputs(root, state, phase, run_id=None):
+def inspect_current_inputs(root, state, phase, run_id=None, *, lenient=True):
     """Check current files and policy without recording observations or approval."""
-    return preflight_inputs(root,state,phase,run_id,record=False)['inputs']
+    return preflight_inputs(root,state,phase,run_id,record=False,lenient=lenient)['inputs']

@@ -38,7 +38,8 @@ def execute_challenge(repository:Path,request:dict,artifact_dir:Path)->dict:
     ordinary live execution reservation. The result is supplementary diagnostic
     evidence, never a substitute for independently accepted RED/GREEN.
     """
-    bounded(request);repo=Path(repository).resolve();artifacts=Path(artifact_dir).resolve()
+    from .limits import settings_at
+    bounded(request,settings=settings_at(Path(repository)));repo=Path(repository).resolve();artifacts=Path(artifact_dir).resolve()
     need(not artifacts.is_relative_to(repo) and not repo.is_relative_to(artifacts),'Keep challenge output outside user source.')
     source=_paths(repo,request.get('source_paths'));inputs=_paths(repo,request.get('input_paths'))
     need(not set(source)&set(inputs),'Source and protected fixtures must be disjoint.')

@@ -97,7 +97,11 @@ def _configure_runners(parsed, request, recorded=None):
     previous = state['operations'].get(parsed.operation_id)
     if previous is not None and previous['kind'] == 'domain.harden.configure':
         stored = previous['payload'].get('request', {})
-        bare = {**stored, 'gates': {k: {f: v for f, v in c.items() if f != 'runner'} for k, c in stored.get('gates', {}).items()}}
+        # The runner and a timeout the entry point recorded from the settings are not part of what the caller sent.
+        given = {k: c for k, c in request['gates'].items()}
+        bare = {**stored, 'gates': {k: {f: v for f, v in c.items()
+                                        if f != 'runner' and not (f == 'timeout_seconds' and 'timeout_seconds' not in given.get(k, {}))}
+                                    for k, c in stored.get('gates', {}).items()}}
         if bare == request:
             return stored
     repositories = state['data'].get('repositories', {})
@@ -165,6 +169,10 @@ def _dispatch(parsed):
     contract_hash = digest(contract)
     # The gate's only lookup; verify_gate executes, hashes and records this argv without resolving the name again.
     argv = resolve_gate_runner(repo, config['command'], config.get('env_allow'), config.get('runner'), supplied)
+    # Resolved before the start record, so settings that cannot be read refuse here and strand nothing.
+    timeout_seconds = config.get('timeout_seconds')
+    if timeout_seconds is None:
+        timeout_seconds = limit_at(GATE_TIMEOUT, repo)['value']
     fingerprint = repository_fingerprint(repo)
     token = uuid4().hex
     original_id = parsed.operation_id
@@ -175,7 +183,7 @@ def _dispatch(parsed):
                     'repository_fingerprint': fingerprint})
     if started['replayed']:
         raise WorkflowError('EXECUTION_INTERRUPTED', 'another process reserved this gate execution')
-    proof = verify_gate(repo, request['run_id'], request['gate_id'], config['command'], contract, artifacts_root=Path(parsed.root), timeout_seconds=config.get('timeout_seconds'), env_allow=config.get('env_allow'), expected_runner=config.get('runner'), resolved=argv, env_values=supplied)
+    proof = verify_gate(repo, request['run_id'], request['gate_id'], config['command'], contract, artifacts_root=Path(parsed.root), timeout_seconds=timeout_seconds, env_allow=config.get('env_allow'), expected_runner=config.get('runner'), resolved=argv, env_values=supplied)
     proof['argv'] = config['command']
     proof['contract_hash'] = contract_hash
     if review_version(run)==1:

@@ -21,6 +21,8 @@ SETTINGS = 'docs/devflow-settings.json'
 LIB = 'skills/workflow/scripts/workflow_lib/'
 FIELDS = ('limit', 'measured', 'effective', 'source', 'setting')
 
+BRIEF_LITERALS = {20000, 65536, 8192, 768, 'timeout=8'}
+
 # Modules that held a registered limit as a literal, with the literals each must no longer hold as a limit.
 # A (value) is a bare integer; ``timeout=8`` is a keyword argument; ``busy_timeout=1000`` sits in a string.
 SCANNED = {
@@ -39,11 +41,21 @@ SCANNED = {
     LIB + 'sqlite_store.py': {'busy_timeout=1000'},
     'skills/workflow/scripts/commands/build.py': {900},
     'adapters/claude-code/hook.py': {65536, 8192, 768, 'timeout=8'},
+    # The brief paths named in AUT-1's sources (Task 11 moved them; they must not regress).
+    LIB + 'context_budget.py': BRIEF_LITERALS,
+    LIB + 'lifecycle_hooks.py': BRIEF_LITERALS | {262144},
+    LIB + 'context_preparation.py': BRIEF_LITERALS,
+    LIB + 'task_views.py': BRIEF_LITERALS,
+    LIB + 'host_hook.py': BRIEF_LITERALS,
+    LIB + 'runs.py': BRIEF_LITERALS,
+    'skills/workflow/scripts/run.py': BRIEF_LITERALS,
 }
 
 # Chunk sizes passed to .read(, os.read( or os.write(, and slice bounds: each is a buffer size, not a limit.
 ALLOWED = {
     (LIB + 'bounded_io.py', 11): 'CHUNK_BYTES, the streaming digest chunk size passed to handle.read(CHUNK_BYTES)',
+    (LIB + 'context_preparation.py', 26): 'stream.read(65536), the hashing chunk size',
+    (LIB + 'lifecycle_hooks.py', 74): 'max(262144, ...): the lifecycle worker output buffer, a different cap than any registered limit',
 }
 
 
@@ -60,7 +72,11 @@ def _folded(node):
 
 
 def literal_hits(path, values):
-    tree = ast.parse((ROOT / path).read_text(encoding='utf-8'))
+    return source_hits((ROOT / path).read_text(encoding='utf-8'), values)
+
+
+def source_hits(source, values):
+    tree = ast.parse(source)
     hits = []
     for node in ast.walk(tree):
         folded = _folded(node)
@@ -82,10 +98,21 @@ class LiteralScanTests(unittest.TestCase):
                     found.append(f'{path}:{line} holds {value!r}')
         self.assertEqual(found, [], 'a registered limit is hard-coded; read it from workflow_lib.limits')
 
+    def test_scan_fails_when_a_registered_literal_is_reintroduced(self):
+        path = LIB + 'lifecycle_hooks.py'
+        source = (ROOT / path).read_text(encoding='utf-8')
+        self.assertEqual(source_hits(source, {20000}), [])
+        regressed = source + '\nRELAPSE = 20000\nx = max(1, 8192)\n'
+        lines = regressed.splitlines()
+        hits = source_hits(regressed, BRIEF_LITERALS)
+        self.assertEqual([(lines[line - 1].strip(), value) for line, value in hits],
+                         [('RELAPSE = 20000', 20000), ('x = max(1, 8192)', 8192)])
+        self.assertTrue(all((path, line) not in ALLOWED for line, _ in hits))
+
     def test_allow_list_names_only_buffer_sizes(self):
         for (path, line), reason in ALLOWED.items():
             source = (ROOT / path).read_text(encoding='utf-8').splitlines()[line - 1]
-            self.assertTrue(any(mark in source for mark in ('.read(', 'CHUNK', 'os.write(')), f'{path}:{line} {source}')
+            self.assertTrue(any(mark in source for mark in ('.read(', 'CHUNK', 'os.write(', 'max(262144')), f'{path}:{line} {source}')
             self.assertTrue(reason)
 
 
@@ -380,6 +407,188 @@ class GateTimeoutTests(SiteCase):
         after = replay()
         self.assertEqual(before, after)
         self.assertEqual(after[0]['runs']['r']['hardening_config']['g']['timeout_seconds'], 600)
+
+
+class ArtifactReadBackTests(SiteCase):
+    def test_artifact_above_the_default_cap_reads_back_through_every_consumer(self):
+        import dataclasses
+        from workflow_lib import context_artifacts, context_checkpoints, hook_envelopes
+        from workflow_lib.document_units import digest
+        name = 'context.artifact_max_bytes'
+        shrunk = dataclasses.replace(LIMITS[name], default=1000, hard_max=6000)
+        raised = {'limits': {name: 5000}}
+        with patch.dict(LIMITS, {name: shrunk}), tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with self.assertRaises(WorkflowError):
+                context_artifacts.store_context_artifact(root, {'text': 'x' * 3000}, {'kind': 't'})
+            ref = context_artifacts.store_context_artifact(root, {'text': 'x' * 3000}, {'kind': 't'}, settings=raised)
+            self.assertEqual(context_artifacts.inspect_context_artifact(root, ref['artifact_id']), {'text': 'x' * 3000})
+            path = Path(ref['artifact_ref'])
+            self.assertEqual(context_artifacts._read(path)['value'], {'text': 'x' * 3000})
+            self.assertEqual(context_artifacts.store_context_artifact(root, {'text': 'x' * 3000}, {'kind': 't'}, settings=raised), ref)
+            snapshot = {'schema_version': 1, 'scope': {}, 'view': {'text': 'y' * 3000}}
+            identifier = digest(snapshot)
+            checkpoints = root / 'context-checkpoints'
+            checkpoints.mkdir()
+            (checkpoints / (identifier + '.json')).write_bytes(context_artifacts.canonical(snapshot))
+            self.assertEqual(hook_envelopes._read_checkpoint(root, identifier, 'f'), snapshot)
+            self.assertEqual(context_checkpoints._read(checkpoints / (identifier + '.json')), snapshot)
+            (checkpoints / 'big.json').write_bytes(b'"' + b'z' * 7000 + b'"')
+            with self.assertRaises(ValueError):
+                context_artifacts._read(checkpoints / 'big.json')
+
+
+class StatefulSiteTests(SiteCase):
+    def test_review_record_cap_follows_the_run_override_and_the_committed_setting(self):
+        from workflow_lib.review_policy import bounded, review_bindings
+        subject = {'source_identity': 's', 'plan': {}}
+        big = {'text': 'x' * 300000}
+        with self.assertRaises(WorkflowError) as caught:
+            review_bindings(subject, big)
+        self.assertEqual(caught.exception.code, 'REVIEW_RECORD_LIMIT')
+        subject['limit_overrides'] = {'review.record_max_bytes': 400000}
+        try:
+            review_bindings(subject, big)
+        except WorkflowError as error:
+            self.assertNotEqual(error.code, 'REVIEW_RECORD_LIMIT')
+        except (KeyError, TypeError):
+            pass
+        from workflow_lib.test_challenges import execute_challenge
+        repo = self.repo()
+        with self.assertRaises(WorkflowError) as caught:
+            execute_challenge(repo, {'pad': 'x' * 300000}, repo.parent / 'out')
+        self.assertEqual(caught.exception.code, 'REVIEW_RECORD_LIMIT')
+        commit_settings(repo, {'review.record_max_bytes': 400000})
+        with self.assertRaises(WorkflowError) as caught:
+            execute_challenge(repo, {'pad': 'x' * 300000}, repo.parent / 'out')
+        self.assertNotEqual(caught.exception.code, 'REVIEW_RECORD_LIMIT')
+
+    def test_session_invoke_timeout_and_record_cap_follow_the_committed_setting(self):
+        from workflow_lib.limits import invoke_timeout
+        from workflow_lib.session_models import session_settings
+        repo = self.repo({'review.invoke_timeout_seconds': 1500})
+        subject = {'repositories': {'repo-1': {'location': str(repo)}}}
+        self.assertEqual(invoke_timeout({}, settings=session_settings(subject), run=subject), 1500)
+        subject['limit_overrides'] = {'review.invoke_timeout_seconds': 1800}
+        self.assertEqual(invoke_timeout({}, settings=session_settings(subject), run=subject), 1800)
+        self.assertEqual(session_settings({}), {})
+
+    def test_sqlite_busy_timeout_comes_from_the_registry(self):
+        from workflow_lib import sqlite_store
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sqlite_store.initialize_store(root)
+            with sqlite_store._connection(root) as conn:
+                self.assertEqual(conn.execute('PRAGMA busy_timeout').fetchone()[0], LIMITS['sqlite.busy_timeout_ms'].default)
+            with patch.object(sqlite_store, 'effective_limit', return_value={'value': 2500}), sqlite_store._connection(root) as conn:
+                self.assertEqual(conn.execute('PRAGMA busy_timeout').fetchone()[0], 2500)
+
+
+class EntryPointTests(SiteCase):
+    def gate_dispatch(self, repo, recorded):
+        from commands import harden
+        gate_config = {'repo_id': 'repo', 'command': [sys.executable]}
+        state = {'version': 0, 'operations': {}, 'data': {'runs': {'r': {
+            'hardening_config': {'g': gate_config}, 'hardening_config_hash': 'h'}},
+            'repositories': {'repo': {'location': str(repo)}}}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'gate.json'
+            path.write_text(json.dumps({'run_id': 'r', 'gate_id': 'g'}))
+            parsed = SimpleNamespace(operation='gate', input=str(path), root=directory, operation_id='fresh',
+                                     operation_id_explicit=True, expected_version=None, gate_env=None)
+            def commit(_parsed, kind, request):
+                recorded.append(kind)
+                return {'replayed': False, 'proof': {}}
+            with patch.object(harden, 'read_command', return_value=state), \
+                 patch.object(harden, 'repository_fingerprint', return_value={}), \
+                 patch.object(harden, 'commit', side_effect=commit):
+                return harden._dispatch(parsed)
+
+    def test_malformed_settings_refuse_a_gate_before_any_started_event(self):
+        repo = self.repo()
+        (repo / SETTINGS).parent.mkdir(exist_ok=True)
+        (repo / SETTINGS).write_text('{broken')
+        git(repo, 'add', SETTINGS)
+        git(repo, 'commit', '-q', '-m', 'broken settings')
+        recorded = []
+        with self.assertRaises(WorkflowError) as caught:
+            self.gate_dispatch(repo, recorded)
+        self.assertEqual(caught.exception.code, 'SETTINGS_INVALID')
+        self.assertEqual(recorded, [])
+
+    def test_gate_timeout_is_resolved_before_the_started_event(self):
+        repo = self.repo({'gate.timeout_seconds': 600})
+        recorded = []
+        seen = []
+        from workflow_lib import hardening
+        def verify(*args, **kwargs):
+            seen.append(kwargs['timeout_seconds'])
+            return {'passed': True, 'timeout_seconds': kwargs['timeout_seconds']}
+        with patch('commands.harden.verify_gate', side_effect=verify):
+            try:
+                self.gate_dispatch(repo, recorded)
+            except Exception:
+                pass
+        self.assertEqual(recorded[:1], ['domain.harden.started'])
+        self.assertEqual(seen, [600])
+
+    def test_same_id_configure_retry_with_a_project_timeout_replays(self):
+        from commands import harden
+        repo = self.repo({'gate.timeout_seconds': 600})
+        def configure(operations):
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'gates.json'
+                path.write_text(json.dumps({'run_id': 'r', 'actor_id': 'human', 'gates': {'g': {
+                    'repo_id': 'repo', 'command': [sys.executable]}}}))
+                parsed = SimpleNamespace(operation='configure', input=str(path), root=directory, operation_id='op',
+                                         operation_id_explicit=True, expected_version=None)
+                state = {'version': 1, 'operations': operations,
+                         'data': {'repositories': {'repo': {'location': str(repo)}}}}
+                recorded = []
+                with patch.object(harden, 'read_command', return_value=state), \
+                     patch.object(harden, 'commit', side_effect=lambda p, kind, request: recorded.append(request) or {}):
+                    harden._dispatch(parsed)
+                return recorded[0]
+        first = configure({})
+        self.assertEqual(first['gates']['g']['timeout_seconds'], 600)
+        commit_settings(repo, {'gate.timeout_seconds': 300})
+        retry = configure({'op': {'kind': 'domain.harden.configure', 'payload': {'request': first}}})
+        self.assertEqual(retry, first)
+
+    def test_build_verify_retry_reuses_the_recorded_timeout_without_reading_state(self):
+        from commands import build
+        parsed = SimpleNamespace(build_command='verify', root=tempfile.gettempdir(), run_id='r', timeout=None, operation_id='op')
+        with patch('workflow_lib.tool_execution.recorded_timeout', return_value=700), \
+             patch.object(build, 'read_command', side_effect=AssertionError('read the state again')):
+            build._resolve_timeout(parsed)
+        self.assertEqual(parsed.timeout, 700)
+
+    def test_tool_claim_records_the_accepted_timeout(self):
+        from workflow_lib import tool_execution
+        with patch.object(tool_execution, 'operation_lookup', return_value={'payload': {'request': {'record': {'timeout_seconds': 640}}}}):
+            self.assertEqual(tool_execution.recorded_timeout('root', 'op'), 640)
+        with patch.object(tool_execution, 'operation_lookup', return_value=None):
+            self.assertIsNone(tool_execution.recorded_timeout('root', 'op'))
+
+    def test_spec_approval_guard_is_strict_and_the_hook_gate_stays_lenient(self):
+        from workflow_lib import store
+        from workflow_lib.repo_specs import assert_repo_spec_approval
+        repo = self.repo()
+        (repo / SETTINGS).parent.mkdir(exist_ok=True)
+        (repo / SETTINGS).write_text('{broken')
+        git(repo, 'add', SETTINGS)
+        git(repo, 'commit', '-q', '-m', 'broken settings')
+        record = {'json_path': 'docs/specs/a.json'}
+        with self.assertRaises(WorkflowError) as caught:
+            assert_repo_spec_approval(repo, record)
+        self.assertEqual(caught.exception.code, 'SETTINGS_INVALID')
+        with self.assertRaises(WorkflowError) as caught:
+            assert_repo_spec_approval(repo, record, lenient=True)
+        self.assertNotEqual(caught.exception.code, 'SETTINGS_INVALID')
+        state = {'data': {'spec_pair': {'repo_id': 'r', **record}, 'repositories': {'r': {'location': str(repo)}}}}
+        with self.assertRaises(WorkflowError) as caught:
+            store._guard_spec_approval(state, {'kind': 'spec.approved'})
+        self.assertEqual(caught.exception.code, 'SETTINGS_INVALID')
 
 
 if __name__ == '__main__':

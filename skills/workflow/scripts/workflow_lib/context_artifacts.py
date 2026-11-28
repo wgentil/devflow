@@ -8,7 +8,7 @@ import re
 
 from .storage_pins import reservation
 from .document_units import canonical, digest, document_path, prefetch_sources, select_document_units
-from .limits import effective_limit, limit_error
+from .limits import LIMITS, effective_limit, limit_error
 from .store import WorkflowError, _atomic_json
 
 VERSION = 1
@@ -27,10 +27,12 @@ def artifact_limit(settings=None, run=None) -> dict:
     return effective_limit('context.artifact_max_bytes', settings=settings, run=run)
 
 
-def _read(path: Path, settings=None, run=None):
+def _read(path: Path):
+    """Read a stored context file back. A file is stored up to the effective cap, which a project may raise, and the
+    content address already guards its integrity, so reading is bounded only by the hard bound."""
     if path.is_symlink():
         raise ValueError('symlink cache file')
-    cap = artifact_limit(settings, run)['value']
+    cap = LIMITS['context.artifact_max_bytes'].hard_max
     with path.open('rb') as stream:
         raw = stream.read(cap + 1)
     if len(raw) > cap:
@@ -51,7 +53,7 @@ def store_context_artifact(root: Path, value: dict, identity: dict, *, settings:
     artifact_id = hashlib.sha256(raw).hexdigest()
     path = _directory(root) / (artifact_id + '.json')
     try:
-        valid = (_read(path) if settings is None and run is None else _read(path, settings, run)) == envelope
+        valid = _read(path) == envelope
     except (OSError, ValueError):
         valid = False
     if not valid:

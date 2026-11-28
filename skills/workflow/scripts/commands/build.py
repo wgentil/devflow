@@ -134,21 +134,38 @@ def dispatch(parsed: argparse.Namespace) -> dict:
     return result
 
 
-def _resolve_timeout(parsed: argparse.Namespace) -> None:
-    """Replace an absent or explicit ``--timeout`` with the checked effective build verify timeout."""
+def _resolve_timeout(parsed: argparse.Namespace, data: dict | None = None) -> None:
+    """Replace an absent or explicit ``--timeout`` with the checked effective build verify timeout.
+
+    ``data`` is the control state when the caller already read it; the plain ``verify`` command reads it here. A
+    same-ID retry without ``--timeout`` reuses the timeout its first attempt recorded, so a later change to the
+    project setting cannot turn the retry into a different request."""
     if not hasattr(parsed, "timeout") or not parsed.build_command.startswith("verify"):
         return
     from workflow_lib.limits import build_verify_timeout
-    run_id = getattr(parsed, "run_id", None)
-    try:
-        data = read_command(Path(parsed.root).expanduser().resolve(), parsed, family='build')["data"]
-    except WorkflowError:
-        data = {}
-    parsed.timeout = build_verify_timeout(parsed.timeout, data=data, run=data.get("runs", {}).get(run_id))
+    from workflow_lib.tool_execution import CURRENT_TOOL
+    if CURRENT_TOOL.get() is not None:
+        return  # the request inside a claimed execution carries the timeout accepted at the entry point
+    root = Path(parsed.root).expanduser().resolve()
+    if parsed.timeout is None and getattr(parsed, "operation_id", None):
+        from workflow_lib.tool_execution import recorded_timeout
+        try:
+            parsed.timeout = recorded_timeout(root, parsed.operation_id)
+        except WorkflowError:
+            parsed.timeout = None
+        if parsed.timeout is not None:
+            return
+    if data is None:
+        try:
+            data = read_command(root, parsed, family='build')["data"]
+        except WorkflowError:
+            data = {}
+    parsed.timeout = build_verify_timeout(parsed.timeout, data=data, run=data.get("runs", {}).get(getattr(parsed, "run_id", None)))
 
 
 def _dispatch(parsed: argparse.Namespace) -> dict:
-    _resolve_timeout(parsed)
+    if parsed.build_command == "verify":
+        _resolve_timeout(parsed)
     if parsed.build_command == 'validation-plan':
         from workflow_lib.lifecycle_hooks import run_lifecycle_hook
         return run_lifecycle_hook('plan-validation', {'root': str(Path(parsed.root).resolve()),
@@ -185,6 +202,7 @@ def _dispatch(parsed: argparse.Namespace) -> dict:
         root = Path(parsed.root).expanduser().resolve()
         state = read_command(root, parsed, family='build')
         run = state["data"].get("runs", {}).get(parsed.run_id)
+        _resolve_timeout(parsed, state["data"])
         from workflow_lib.action_policy import enforcement_version
         from workflow_lib.tool_execution import cached
         from workflow_lib.document_units import digest
@@ -205,7 +223,7 @@ def _dispatch(parsed: argparse.Namespace) -> dict:
         from workflow_lib.tool_execution import execution,CURRENT_TOOL
         if enforcement_version(run) is not None and CURRENT_TOOL.get() is None:
             with execution(root,parsed.run_id,parsed.attempt_id,parsed.operation_id,client_hash,
-                           getattr(parsed,'authorization_id',None)) as tool:
+                           getattr(parsed,'authorization_id',None),timeout_seconds=parsed.timeout) as tool:
                 result=_dispatch(parsed);tool['result']=result;return result
         env_allow = cli_json(parsed.env_allow_json) if getattr(parsed, "env_allow_json", None) else None
         if parsed.build_command == "verify-iac-plan":

@@ -111,7 +111,7 @@ def _recorded_review(subject,review_id,*,diagnostic_allowed=True):
 
 
 def consolidate_findings(subject:dict,record:dict)->dict:
-    bounded(record)
+    bounded(record,run=subject)
     need(set(record).issubset({'review_id','equivalence_id','member_ids','canonical_id'}),'Grouping cannot import counters, statuses or approvals.')
     updated=index_findings(subject,[]);review,package=_recorded_review(subject,record.get('review_id'))
     rows=[e for e in review.get('finding_equivalences',[]) if e.get('id')==record.get('equivalence_id')]
@@ -158,7 +158,7 @@ def finding_progress(subject:dict)->dict:
 
 
 def validate_canonical_closure(subject,record):
-    bounded(record)
+    bounded(record,run=subject)
     need(set(record).issubset({'canonical_id','member_closures'}),'Canonical closure cannot import spending or disposition state.')
     indexed=index_findings(subject,[]);node=indexed['finding_index']['canonical'].get(record.get('canonical_id'),{})
     need(node and not node.get('superseded_by'),'Use the current canonical group.')
@@ -173,7 +173,7 @@ def validate_canonical_closure(subject,record):
 
 
 def split_findings(subject,record):
-    bounded(record)
+    bounded(record,run=subject)
     need(set(record).issubset({'review_id','partition_id','canonical_id'}),'Splitting cannot replace budgets or original states.')
     updated=index_findings(subject,[]);index=updated['finding_index']
     old=index['canonical'].get(record.get('canonical_id'),{})
@@ -202,7 +202,7 @@ def split_findings(subject,record):
 
 
 def record_disposition(subject,record):
-    bounded(record)
+    bounded(record,run=subject)
     need(set(record).issubset({'review_id','disposition_id','finding_id'}),'Disposition cannot import approval, source edits or counters.')
     updated=index_findings(subject,[]);review,_=_recorded_review(subject,record.get('review_id'),diagnostic_allowed=False)
     finding=next((f for f in updated['unresolved_findings'] if f['id']==record.get('finding_id')),None)

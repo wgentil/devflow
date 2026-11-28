@@ -234,7 +234,7 @@ def orchestration_next(subject:dict,now_ms:int)->dict:
 
 
 def apply_orchestration(subject:dict,action:str,record:dict)->dict:
-    bounded(record);require_review_policy(subject);updated=deepcopy(subject)
+    bounded(record,run=subject);require_review_policy(subject);updated=deepcopy(subject)
     need(subject.get('status')=='active','Only active subjects can change orchestration.')
     if action in {'configure','extend'}:
         policy=record.get('policy',{});auth=record.get('authorization',{})
