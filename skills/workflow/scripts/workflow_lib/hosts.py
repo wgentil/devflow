@@ -154,7 +154,10 @@ def apply_host_event(state: dict, kind: str, request: dict) -> dict:
             require(not req.get('refresh') and prior and prior['status']=='detached' and prior['revision']==req.get('revision'), 'Resume needs exact detached binding revision.', 'STALE_BINDING')
             require(all(prior.get(k)==req.get(k) for k in ('host','session_id','actor_id','role','run_id','project_dir','package_hash','item_id')), 'Resume cannot change attachment identity or work scope.')
             old=prior['release'];new=req['release']
-            require(old.get('plugin')==new.get('plugin') and old.get('host_protocol_version')==new.get('host_protocol_version') and 1 in old.get('supported_schemas',[]) and 1 in new.get('supported_schemas',[]), 'Resume upgrade requires compatible protocol and state schema.', 'RELEASE_MISMATCH')
+            if not (old.get('plugin')==new.get('plugin') and old.get('host_protocol_version')==new.get('host_protocol_version') and 1 in old.get('supported_schemas',[]) and 1 in new.get('supported_schemas',[])):
+                from .releases import mismatch_details
+                details=mismatch_details(old,new,'resume','Resume upgrade requires compatible protocol and state schema. ')
+                raise WorkflowError('RELEASE_MISMATCH',details['message'],details)
         elif req.get('refresh'):
             current = validate_binding(state,req['binding_id'],req.get('revision'))
             require(all(current.get(k) == req.get(k) for k in ('host','session_id','actor_id','role','run_id','project_dir')), 'Refresh cannot change identity or ownership.')
@@ -165,7 +168,9 @@ def apply_host_event(state: dict, kind: str, request: dict) -> dict:
             baseline = run.get('host_owner_release')
             if baseline and not (req.get('refresh') or req.get('resume')):
                 from .releases import check_release
-                require(check_release(baseline,req['release'],1)['status'] == 'allow', 'Resume must match last owner release.', 'RELEASE_MISMATCH')
+                parity = check_release(baseline,req['release'],1,mode='resume')
+                if parity['status'] != 'allow':
+                    raise WorkflowError('RELEASE_MISMATCH','Resume must match last owner release. '+parity['message'],parity)
             if req['actor_id'] not in history: history.append(req['actor_id'])
             run['host_owner_release'] = deepcopy(req['release'])
             run.setdefault('actors', {})['implementer'] = req['actor_id']
@@ -263,9 +268,9 @@ def accept_handoff(state: dict, envelope: dict, source_release: dict, destinatio
     source = validate_binding(state,prepared['binding_id'],prepared['revision'])
     require_no_native_work(state['runs'][source['run_id']],source['binding_id'])
     for left,right in ((prepared['source_release'],source['release']), (source['release'],source_release), (source_release,destination_release)):
-        decision = check_release(left,right,1)
+        decision = check_release(left,right,1,mode='handoff')
         if decision['status'] != 'allow':
-            raise WorkflowError('RELEASE_MISMATCH',decision['message'],{'parity':decision,'unchanged_owner':source['binding_id']})
+            raise WorkflowError('RELEASE_MISMATCH',decision['message'],{**decision,'parity':decision,'unchanged_owner':source['binding_id']})
     require(destination_decision.get('policy_revision',len(state['runs'][source['run_id']].get('model_overrides',[]))) == len(state['runs'][source['run_id']].get('model_overrides',[])), 'Destination policy changed during preflight; source owner unchanged.', 'STALE_STATE')
     require(destination_decision.get('status') == 'allow', 'Destination model profile is ineligible; source owner unchanged.', 'MODEL_POLICY_BLOCKED')
     target = deepcopy(envelope.get('destination', {}))

@@ -44,7 +44,14 @@ restore the listed files, run the CLI at `matching_package_root`, or refresh the
 attachment with `host attach --file <attach.json> --loaded-release <descriptor>`
 where the attach file carries the binding's identity, its `revision` and
 `"refresh": true`; the loaded descriptor is the current install's, so the
-binding re-binds to it. Building the explanation never raises: a missing
+binding re-binds to it. The file list is a `restore-release-files` decision entry
+(capped, with an `omitted` count); when the versions are equal and files changed
+in place, refresh is a `release-refresh-approval` decision, because it accepts
+those files as the new baseline, while a plain version upgrade keeps a plain
+command. A refresh must keep the binding's plugin and protocol; otherwise it is
+refused with a fresh-attach recovery. Attach, handoff and resume refusals compare
+the two descriptors (no file list) and point at reloading or aligning releases.
+Building the explanation never raises: a missing
 manifest, unreadable file or missing root gives a partial explanation. A prompt
 event does not run the release check, so it never raises `RELEASE_MISMATCH`; a
 task-completion check refuses with it.

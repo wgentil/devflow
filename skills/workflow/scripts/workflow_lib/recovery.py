@@ -19,7 +19,8 @@ GENERIC_TEXT = 'Supply current required evidence or resolve the reported policy/
 SETTINGS_FILE = 'docs/devflow-settings.json'
 DECISIONS = frozenset({'specification-approval', 'reviewer-authorization', 'external-finding-decision',
                        'waiver-provenance', 'waiver-independence', 'waiver-severity', 'protected-change-approval',
-                       'limit-override-approval', 'amend-item-approval', 'delivery-approval'})
+                       'limit-override-approval', 'amend-item-approval', 'delivery-approval',
+                       'restore-release-files', 'release-refresh-approval'})
 APPROVAL_DECISIONS = {'limit-override': 'limit-override-approval', 'amend-item': 'amend-item-approval'}
 PLACEHOLDERS = {'<root>': 'root', '<run-id>': 'run_id', '<item-id>': 'item_id', '<binding-id>': 'binding_id',
                 '<revision>': 'revision'}
@@ -101,6 +102,8 @@ def fill(entries, context):
         for key in ('argv', 'then'):
             if isinstance(copy.get(key), list):
                 copy[key] = [sub(a) if isinstance(a, str) else a for a in copy[key]]
+        if copy.get('then') == ['<rerun>']:  # a release explanation built without the command that was refused
+            copy['then'] = ctx.rerun()
         out.append(copy)
     return out
 

@@ -202,8 +202,23 @@ def _dispatch(parsed):
         from workflow_lib.releases import release_descriptor, check_release
         installed = release_descriptor()
         loaded = cli_json_file(parsed.loaded_release)
-        decision = check_release(loaded,installed,1)
+        decision = check_release(loaded,installed,1,mode='attach')
         if decision['status'] != 'allow': raise WorkflowError('RELEASE_MISMATCH',decision['message'],decision)
+        if parsed.host_command == 'attach' and request.get('refresh') is True and request.get('binding_id') and parsed.root:
+            # Like resume, a refresh keeps the binding's plugin and protocol. Checked here, not in the reducer, so
+            # journals recorded before this rule replay unchanged.
+            prior_state = read_host(Path(parsed.root),binding_id=request.get('binding_id'),host=request.get('host'),session_id=request.get('session_id'),operation_id=getattr(parsed,'operation_id',None),request=request)
+            prior = prior_state['data'].get('host_bindings',{}).get(request['binding_id'])
+            old = prior.get('release',{}) if prior else {}
+            if prior and (old.get('plugin') != installed.get('plugin') or old.get('host_protocol_version') != installed.get('host_protocol_version')):
+                from workflow_lib.releases import mismatch_details
+                from workflow_lib.recovery import command
+                details = mismatch_details(old,installed,'resume','Refresh requires the same plugin and protocol as the binding. ')
+                details['recovery'] = [command(['host','attach','--root',parsed.root,'--file','<attach.json>','--loaded-release','<release>'],
+                    {'--file':{'schema':'host-attachment','binding_id':'<new-binding-id>','run_id':request.get('run_id','<run-id>')},
+                     '--loaded-release':{'from':'the installed release descriptor'}},
+                    note='A different plugin or protocol cannot refresh this binding: attach fresh under a new binding id.')]
+                raise WorkflowError('RELEASE_MISMATCH',details['message'],details)
         target = request if parsed.host_command in {'attach','legacy-adopt'} else request['destination']
         target['project_dir'] = str(discover_project(Path(target['project_dir'])))
         target['release'] = installed

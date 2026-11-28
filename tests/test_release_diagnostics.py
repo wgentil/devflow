@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
@@ -107,7 +108,9 @@ class ReleaseDiagnosticsTests(unittest.TestCase):
         refresh = [e for e in details['recovery'] if '--loaded-release' in e['argv']]
         self.assertEqual(len(refresh), 1)
         self.assertTrue(refresh[0]['inputs']['--file']['refresh'])
-        self.assertEqual(kinds, {'command'})
+        self.assertEqual(kinds, {'human-decision', 'command'})
+        self.assertEqual({e['decision'] for e in details['recovery'] if 'decision' in e},
+                         {'restore-release-files', 'release-refresh-approval'})
 
     def test_explanation_never_raises_on_missing_or_unreadable_inputs(self):
         gone = self.base / 'nowhere'
@@ -176,6 +179,170 @@ class ReleaseDiagnosticsTests(unittest.TestCase):
         self.assertIn(EDITED, out['message'])
         self.assertNotIn('<root>', json.dumps(out['recovery']))
         self.assertIn('/r', out['recovery'][0]['argv'])
+
+    # -- fix round 1 ---------------------------------------------------------------------------------------------
+
+    def bump_version(self, version='99.0.0'):
+        plugin = json.loads((self.installed_root / 'plugin.json').read_text())
+        plugin['version'] = version
+        (self.installed_root / 'plugin.json').write_text(json.dumps(plugin))
+
+    def run_cli(self, project, root, request, loaded, operation):
+        payload = project / (operation + '-attach.json')
+        payload.write_text(json.dumps(request))
+        loaded_file = project / (operation + '-loaded.json')
+        loaded_file.write_text(json.dumps(loaded))
+        result = subprocess.run([sys.executable, '-B', str(ROOT / 'skills/workflow/scripts/run.py'), 'host', 'attach',
+                                 '--root', str(root), '--file', str(payload), '--loaded-release', str(loaded_file),
+                                 '--operation-id', operation], capture_output=True, text=True, cwd=project)
+        return result
+
+    def seeded_project(self, **release):
+        project = self.base / 'project'
+        project.mkdir()
+        subprocess.run(['git', 'init', '-q', str(project)], check=True)
+        root = project / '.devflow/control'
+        state = host_state(str(project.resolve()))
+        old = {**release_descriptor(), **release}
+        apply_host_event(state, 'attach', attachment(str(project.resolve()), host='claude', release=old))
+        transact(root, 0, 'seed', {'kind': 'fixture', 'payload': state})
+        return project, root
+
+    def assert_explained(self, details, *, not_in_message=()):
+        self.assertTrue(details.get('recovery'), details)
+        self.assertTrue(details.get('mismatch'), details)
+        for text in not_in_message:
+            self.assertNotIn(text, details['message'])
+
+    def test_repair_runtime_preflight_explains_the_mismatch(self):
+        from workflow_lib.repair_runtime import _preflight_worker
+        state = host_state('/tmp/project')
+        old = {**release_descriptor(), 'fingerprint': 'old', 'release_id': 'old'}
+        binding = apply_host_event(state, 'attach', attachment(host='claude', release=old))
+        result = _preflight_worker(self.base, state, binding)
+        self.assertEqual(result['reason_code'], 'RELEASE_MISMATCH')
+        self.assert_explained(result)
+        self.assertIn('message', result)
+
+    def test_resume_sites_explain_the_mismatch(self):
+        from workflow_lib.store import WorkflowError
+        state = host_state('/tmp/project')
+        first = apply_host_event(state, 'attach', attachment(host='claude'))
+        apply_host_event(state, 'detach', {'binding_id': 'b1', 'revision': 1})
+        other = {**release_descriptor(), 'host_protocol_version': 2}
+        with self.assertRaises(WorkflowError) as caught:
+            apply_host_event(state, 'attach', attachment(host='claude', release=other, resume=True, revision=2))
+        self.assertEqual(caught.exception.code, 'RELEASE_MISMATCH')
+        self.assert_explained(caught.exception.details)
+        newer = {**release_descriptor(), 'fingerprint': 'newer', 'release_id': 'newer'}
+        with self.assertRaises(WorkflowError) as caught:
+            apply_host_event(state, 'attach', attachment(host='claude', binding_id='b2', session_id='s2',
+                                                         actor_id='a2', release=newer))
+        self.assertEqual(caught.exception.code, 'RELEASE_MISMATCH')
+        self.assertIn('last owner release', caught.exception.message)
+        self.assert_explained(caught.exception.details)
+        self.assertEqual(first['revision'], 1)
+
+    def test_handoff_and_attach_compare_descriptors_without_the_manifest_line(self):
+        other = {**self.loaded, 'fingerprint': 'f' * 64, 'release_id': 'f' * 64}
+        for mode in ('handoff', 'attach', 'resume'):
+            result = check_release(self.loaded, other, 1, mode=mode)
+            self.assertEqual(result['reason_code'], 'RELEASE_MISMATCH')
+            self.assert_explained(result, not_in_message=('manifest', 'refresh the attachment'))
+            self.assertEqual(result['mismatch']['compared'], 'descriptors')
+            self.assertNotIn('refresh', json.dumps(result['recovery']))
+
+    def test_attach_cli_mismatch_explains_without_refresh_advice(self):
+        project, root = self.seeded_project()
+        request = attachment(str(project.resolve()), host='claude', binding_id='b2', session_id='s2', actor_id='a2')
+        request.pop('release')
+        loaded = {**release_descriptor(), 'fingerprint': 'stale', 'release_id': 'stale'}
+        result = self.run_cli(project, root, request, loaded, 'stale-attach')
+        self.assertNotEqual(result.returncode, 0)
+        body = json.loads(result.stdout)
+        self.assertEqual(body['error'], 'RELEASE_MISMATCH')
+        self.assert_explained(body, not_in_message=('manifest', 'refresh the attachment'))
+        self.assertEqual(body['recovery'][0]['argv'], ['version'])
+        self.assertTrue(body['blocker_ids'])
+
+    def test_installed_version_comes_from_the_installed_descriptor(self):
+        explanation = explain_mismatch(self.loaded, self.manifest, self.installed_root, None,
+                                       installed={'plugin_version': '7.7.7'})
+        self.assertEqual(explanation['version']['installed'], '7.7.7')
+        self.assertEqual(self.explain()['version']['installed'], self.loaded['plugin_version'])
+
+    def test_restore_entry_is_a_human_decision_with_the_file_list_ordered_after_the_matching_cli(self):
+        self.bump_version()
+        (self.installed_root / EDITED).write_text('# edited')
+        (self.installed_root / 'skills/workflow/a.orig').write_text('stray')
+        explanation = self.explain(binding_root=str(self.loaded_root))
+        decisions = [e for e in explanation['recovery'] if e.get('decision') == 'restore-release-files']
+        self.assertEqual(len(decisions), 1)
+        entry = decisions[0]
+        self.assertEqual(entry['kind'], 'human-decision')
+        self.assertIn(EDITED, entry['files']['changed'])
+        self.assertEqual(entry['files']['stray_backups'], ['skills/workflow/a.orig'])
+        self.assertEqual(entry['argv'][:2], ['host', 'brief'])
+        order = [e.get('package_root') or e.get('decision') for e in explanation['recovery']]
+        self.assertLess(order.index(str(self.loaded_root)), order.index('restore-release-files'))
+        filled = attach('RELEASE_MISMATCH', {'recovery': explanation['recovery']},
+                        {'root': '/r', 'binding_id': 'b1', 'revision': 1, 'argv': ['host', 'check', '--root', '/r']})
+        restore = [e for e in filled['recovery'] if e.get('decision') == 'restore-release-files'][0]
+        self.assertEqual(restore['then'], ['host', 'check', '--root', '/r'])
+
+    def test_restore_entry_caps_the_list_and_counts_the_rest(self):
+        for n in range(40):
+            (self.installed_root / f'skills/workflow/s{n}.bak').write_text('stray')
+        entry = [e for e in self.explain()['recovery'] if e.get('decision') == 'restore-release-files'][0]
+        self.assertEqual(len(entry['files']['added']), 25)
+        self.assertEqual(entry['omitted'], 30)
+
+    def test_in_place_edit_refresh_needs_approval_and_an_upgrade_does_not(self):
+        (self.installed_root / EDITED).write_text('# edited')
+        refresh = [e for e in self.explain()['recovery'] if '--loaded-release' in e['argv']]
+        self.assertEqual([e['kind'] for e in refresh], ['human-decision'])
+        self.assertEqual(refresh[0]['decision'], 'release-refresh-approval')
+        self.assertIn(EDITED, refresh[0]['files']['changed'])
+        self.assertIn('baseline', refresh[0]['note'])
+        self.assertTrue(refresh[0]['inputs']['--file']['refresh'])
+        self.bump_version()
+        (self.installed_root / EDITED).write_bytes((self.loaded_root / EDITED).read_bytes())
+        refresh = [e for e in self.explain()['recovery'] if '--loaded-release' in e['argv']]
+        self.assertEqual([e['kind'] for e in refresh], ['command'])
+
+    def test_refresh_requires_the_same_plugin_and_protocol(self):
+        for field, value in (('plugin', 'other-plugin'), ('host_protocol_version', 2)):
+            with self.subTest(field=field):
+                self.setUp()
+                project, root = self.seeded_project(**{field: value})
+                before = read_state(root)['version']
+                request = attachment(str(project.resolve()), host='claude', revision=1, refresh=True)
+                request.pop('release')
+                result = self.run_cli(project, root, request, release_descriptor(), 'refresh-bad')
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                body = json.loads(result.stdout)
+                self.assertEqual(body['error'], 'RELEASE_MISMATCH')
+                self.assertIn('fresh', json.dumps(body['recovery']))
+                self.assertEqual(body['recovery'][0]['argv'][:2], ['host', 'attach'])
+                self.assertEqual(read_state(root)['version'], before)
+                self.addCleanup(lambda: None)
+                shutil.rmtree(project)
+
+    def test_full_tree_hashes_are_limited_on_a_mismatch(self):
+        self.bump_version()
+        with mock.patch('workflow_lib.releases.release_descriptor', wraps=release_descriptor) as described, \
+                mock.patch('workflow_lib.releases.release_manifest', wraps=release_manifest) as manifest:
+            explain_mismatch(self.loaded, self.manifest, self.installed_root, str(self.installed_root))
+            self.assertEqual(described.call_count, 0)
+            self.assertEqual(manifest.call_count, 1)
+        other = copy_package(self.base / 'other-version')
+        plugin = json.loads((other / 'plugin.json').read_text())
+        plugin['version'] = '5.5.5'
+        (other / 'plugin.json').write_text(json.dumps(plugin))
+        with mock.patch('workflow_lib.releases.release_descriptor', wraps=release_descriptor) as described:
+            self.assertIsNone(explain_mismatch(self.loaded, self.manifest, self.installed_root,
+                                               str(other))['matching_package_root'])
+            self.assertEqual(described.call_count, 0)
 
 
 if __name__ == '__main__':

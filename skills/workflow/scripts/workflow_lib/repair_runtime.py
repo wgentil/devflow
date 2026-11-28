@@ -22,9 +22,10 @@ def _preflight_worker(root: Path, data: dict, binding: dict) -> dict:
     from .hosts import validate_binding
     from .releases import release_descriptor, check_release
     current = validate_binding(data, binding['binding_id'], binding['revision'])
-    parity = check_release(current['release'], release_descriptor(), 1)
+    parity = check_release(current['release'], release_descriptor(), 1, binding=current)
     if parity['status'] != 'allow':
-        return {'status': 'block', 'reason_code': 'RELEASE_MISMATCH'}
+        return {'status': 'block', 'reason_code': 'RELEASE_MISMATCH', 'message': parity['message'],
+                'mismatch': parity['mismatch'], 'recovery': parity['recovery']}
     from .native_models import NativeError
     try:
         context = discover(root, current, data=data)

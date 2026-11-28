@@ -126,7 +126,9 @@ additive. An entry is one of:
   agent runs `argv` to record it. Decisions are `specification-approval`,
   `reviewer-authorization`, `external-finding-decision`, `waiver-provenance`,
   `waiver-independence`, `waiver-severity`, `protected-change-approval`,
-  `limit-override-approval`, `amend-item-approval` and `delivery-approval`.
+  `limit-override-approval`, `amend-item-approval`, `delivery-approval`,
+  `restore-release-files` (a person restores or removes the listed release files) and
+  `release-refresh-approval` (a person accepts the listed in-place edits as the new baseline).
 - `{"kind": "settings-change", "file": "docs/devflow-settings.json", "key": "limits.<name>",
   "value": <int or bool>, "then": [...]}`: commit the setting, then run `then`.
 
