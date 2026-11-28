@@ -311,9 +311,10 @@ class WindowsSearchTests(unittest.TestCase):
         self.assertIsNone(find('claude', str(self.bin), platform_name='nt', pathext='.EXE;.CMD'))
         (self.bin / 'claude.cmd').write_text('x', encoding='utf-8')
         (self.bin / 'claude.exe').write_bytes(b'x')
+        # Lower-case extensions: the simulated nt search runs on the host file system, which is case-sensitive on Linux.
         found = lambda ext: (find('claude', str(self.bin), platform_name='nt', pathext=ext) or '').lower()
-        self.assertEqual(found('.EXE;.CMD'), str(self.bin / 'claude.exe').lower())
-        self.assertEqual(found('.CMD;.EXE'), str(self.bin / 'claude.cmd').lower())
+        self.assertEqual(found('.exe;.cmd'), str(self.bin / 'claude.exe').lower())
+        self.assertEqual(found('.cmd;.exe'), str(self.bin / 'claude.cmd').lower())
         self.assertEqual(find('claude.ps1', str(self.bin), platform_name='nt', pathext='.EXE'), str(self.bin / 'claude.ps1'))
 
     def test_windows_backend_in_the_current_directory_only_is_unavailable(self):
@@ -456,7 +457,8 @@ class ProjectSuppliedHostTests(unittest.TestCase):
         (package / 'package.json').write_text(json.dumps({'name': '@anthropic-ai/claude-code', 'bin': {'claude': 'cli.js'}}), encoding='utf-8')
         (prefix / 'claude.cmd').write_text(CMD_SHIM, encoding='utf-8')
         (self.project / 'node.exe').write_bytes(b'project node')
-        environment = {'PATH': os.pathsep.join([str(prefix), str(self.project)]), 'PATHEXT': '.EXE;.CMD'}
+        # Lower-case extensions: the simulated nt search runs on the host file system, which is case-sensitive on Linux.
+        environment = {'PATH': os.pathsep.join([str(prefix), str(self.project)]), 'PATHEXT': '.exe;.cmd'}
         caught = outcome(lambda: native_models.resolve_backend('claude', str(self.project), environment, platform_name='nt'))
         self.assertIsInstance(caught, native_models.NativeError)
         self.assertIn('outside the project', str(caught))
@@ -482,7 +484,9 @@ class PinnedArgvGuardTests(unittest.TestCase):
             here = Path(temp).resolve(); (here / 'claude.exe').write_bytes(b'x')
             cwd = os.getcwd(); os.chdir(here); self.addCleanup(os.chdir, cwd)
             self.assertIsInstance(outcome(lambda: native_executables.resolve_native_argv(['claude'], platform_name='nt', path='')), OSError)
-            found = outcome(lambda: native_executables.resolve_native_argv(['claude', '-v'], platform_name='nt', path=str(here)))
+            # Lower-case PATHEXT: the simulated nt search runs on the host file system, which is case-sensitive on Linux.
+            with patch.dict(os.environ, {'PATHEXT': '.com;.exe;.bat;.cmd'}):
+                found = outcome(lambda: native_executables.resolve_native_argv(['claude', '-v'], platform_name='nt', path=str(here)))
             self.assertEqual([found[0].lower(), *found[1:]], [str(here / 'claude.exe').lower(), '-v'])
 
 
