@@ -12,3 +12,7 @@ docs/reference/** text=auto eol=lf
 
 # The uncached-protection oracle is hashed byte for byte; never convert its line endings.
 tests/fixtures/protected_changes_uncached_baseline.py.txt -text
+
+# Pinned tests are hashed byte for byte (docs/plans/devflow-review-phase-evidence-liveness-targets.json),
+# so a Windows checkout must keep them LF. This pattern does not match tests/fixtures/*.
+tests/*.py text eol=lf
