@@ -1,5 +1,5 @@
 """Owned regression/driver fixtures; native providers are labeled transport doubles."""
-import copy,importlib.util,sys,unittest
+import copy,importlib.util,os,sys,unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'skills/workflow/scripts'))
 from workflow_lib.store import WorkflowError
@@ -16,7 +16,7 @@ class ReviewDriverTests(unittest.TestCase):
     def test_fixture_elapsed_budget_is_shared(self):
         import re
         tests=Path(__file__).resolve().parent
-        # Assertion-bearing literals, as (file, line). None of these modules asserts on its own elapsed limit.
+        # No scanned module asserts its own elapsed limit, so no literal is allowed and this allow-list is empty.
         allowed=set()
         found=set()
         for name in ('test_review_driver','test_declared_effort_reviewers','test_review_final_regressions','test_adversarial_integration','test_review_dispatch'):
@@ -25,7 +25,7 @@ class ReviewDriverTests(unittest.TestCase):
         self.assertEqual(found-allowed,set(),'use platform_runners.ORCHESTRATION_ELAPSED_MS')
         import platform_runners
         self.assertGreaterEqual(platform_runners.ORCHESTRATION_ELAPSED_MS,120000)
-        if __import__('os').name!='nt':self.assertEqual(platform_runners.ORCHESTRATION_ELAPSED_MS,120000)
+        if os.name!='nt':self.assertEqual(platform_runners.ORCHESTRATION_ELAPSED_MS,120000)
 
     def test_additional_targets_do_not_invent_a_business_question(self):
         from test_review_contracts import ContractTests

@@ -16,9 +16,10 @@ from pathlib import Path
 
 
 # Elapsed budget (ms) for review-orchestration fixtures. POSIX keeps 120000. Windows value: the Windows-to-POSIX duration
-# ratio of the affected modules (8.7, from the `Ran N tests` lines of the CI logs) times 3, times 120000, rounded up to a
-# whole minute (53 minutes).
-ORCHESTRATION_ELAPSED_MS = 120000 if os.name != 'nt' else 3180000
+# ratio of the affected modules (8.7, from the `Ran N tests` lines of the CI logs) times 120000, rounded up to a whole
+# minute (18 minutes). No extra safety factor: the module-wide ratio already overstates any single orchestration's
+# slowdown, and a larger value would stop TIME_LIMIT from ever firing before the CI job timeout.
+ORCHESTRATION_ELAPSED_MS = 120000 if os.name != 'nt' else 1080000
 
 
 def bare(name: str) -> str:
