@@ -160,11 +160,10 @@ def explain_mismatch(loaded, loaded_manifest, installed_root, binding_package_ro
         restore = None
         if changed or removed or added or stray:
             restore = human('restore-release-files', verify, files=files, omitted=omitted, then=list(RERUN),
-                            note='Restore the changed and removed files to the loaded release and delete the added '
-                                 'and stray backup files, then verify; omitted lists more than the ' + str(LIST_LIMIT)
-                                 + ' shown per kind.' if omitted else
-                                 'Restore the changed and removed files to the loaded release and delete the added '
-                                 'and stray backup files, then verify.')
+                            note=('Restore the changed and removed files to the loaded release and delete the added '
+                                  'and stray backup files, then verify'
+                                  + ('; omitted counts the files beyond the ' + str(LIST_LIMIT) + ' shown per kind.'
+                                     if omitted else '.')))
         if matching and not versions_equal:
             recovery.append(matching_entry())
         if restore:

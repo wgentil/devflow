@@ -114,6 +114,17 @@ def run_repair(root: Path, run_id: str, operation_id: str, estimated_cost: float
     if run.get('active_attempt') and decision['scope']['item_ids'] and run['active_attempt']['item_id'] not in decision['scope']['item_ids']:
         return {**decision, 'status': 'blocked', 'reason_code': 'ATTEMPT_SCOPE_MISMATCH'}
     eligibility = _preflight_worker(root, state['data'], binding)
+    if eligibility.get('reason_code') == 'RELEASE_MISMATCH' and eligibility.get('recovery'):
+        from .recovery import attach
+        argv = ['repair', 'next', '--root', str(root), '--run-id', run_id, '--operation-id', operation_id]
+        if estimated_cost is not None:
+            argv += ['--estimated-cost', str(estimated_cost)]
+        return attach('RELEASE_MISMATCH',
+                      {**decision, 'status': 'blocked', 'reason_code': 'RELEASE_MISMATCH',
+                       'message': eligibility.get('message'), 'mismatch': eligibility.get('mismatch'),
+                       'recovery': eligibility['recovery']},
+                      {'root': str(root), 'run_id': run_id, 'binding_id': binding['binding_id'],
+                       'revision': binding['revision'], 'argv': argv})
     if eligibility['status'] not in {'allow', 'pending-access'} or not eligibility.get('resolved'):
         return {**decision, 'status': 'blocked',
                 'reason_code': eligibility.get('reason_code', 'MODEL_UNAVAILABLE')}

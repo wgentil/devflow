@@ -344,6 +344,29 @@ class ReleaseDiagnosticsTests(unittest.TestCase):
                                                str(other))['matching_package_root'])
             self.assertEqual(described.call_count, 0)
 
+    def test_run_repair_refusal_carries_the_explanation_and_a_filled_recovery(self):
+        from workflow_lib.repair_runtime import run_repair
+        root = self.base / 'control'
+        run = {'id': 'r', 'status': 'active', 'actors': {'implementer': 'worker'}, 'plan': {'work_items': []},
+               'items': {}, 'required_hardening_gates': ['security'], 'hardening_config_hash': 'cfg',
+               'hardening_proofs': {'security': {'passed': False, 'config_hash': 'cfg'}},
+               'unresolved_findings': [], 'repair_cycles': [],
+               'repair_policy': {'enabled': True, 'max_attempts': 3, 'max_elapsed_ms': 100000,
+                                 'max_estimated_cost': 10, 'no_progress_window': 2}}
+        old = {**release_descriptor(), 'fingerprint': 'old', 'release_id': 'old'}
+        binding = {'binding_id': 'b', 'revision': 1, 'run_id': 'r', 'role': 'implementer', 'status': 'active',
+                   'actor_id': 'worker', 'release': old, 'release_manifest': {'schema_version': 1, 'files': {}}}
+        transact(root, 0, 'fixture', {'kind': 'fixture', 'payload': {'runs': {'r': run},
+                                                                    'host_bindings': {'b': binding}}})
+        result = run_repair(root, 'r', 'op', 1)
+        self.assertEqual((result['status'], result['reason_code']), ('blocked', 'RELEASE_MISMATCH'))
+        self.assertIn('Release mismatch', result['message'])
+        self.assertTrue(result['mismatch'] and result['blocker_ids'])
+        text = json.dumps(result['recovery'])
+        self.assertNotIn('<rerun>', text)
+        self.assertNotIn('<root>', text)
+        self.assertIn(str(root), text)
+
 
 if __name__ == '__main__':
     unittest.main()
