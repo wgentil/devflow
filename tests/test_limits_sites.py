@@ -177,6 +177,24 @@ class ReadLimitRefusalTests(SiteCase):
         from workflow_lib.document_units import select_document_units
         select_document_units({'g': {'root': str(repo), 'path': 'g.md'}}, [{'source_id': 'g'}], {})
 
+    def test_ingest_file_too_large_names_limit(self):
+        from workflow_lib.ingestion import ingest_sources
+        repo = self.repo({'ingest.file_max_bytes': 30})
+        (repo / 'docs/big.md').write_text('x' * 50)
+        (repo / 'docs/ok.md').write_text('ok\n')
+        git(repo, 'add', '.')
+        git(repo, 'commit', '-q', '-m', 'docs')
+        out = ingest_sources({'location': str(repo)}, ['docs'], {}, {})
+        omitted = [o for o in out['omissions'] if o['reason'] == 'INGEST_FILE_TOO_LARGE' and o['path'] == 'docs/big.md']
+        self.assertEqual(omitted, [{'path': 'docs/big.md', 'reason': 'INGEST_FILE_TOO_LARGE', 'bytes': 50, 'limit': 'ingest.file_max_bytes',
+                                    'measured': 50, 'effective': 30, 'source': 'project', 'setting': 'ingest.file_max_bytes'}])
+        out = ingest_sources({'location': str(repo)}, ['docs'], {'max_file_bytes': 10}, {})
+        self.assertEqual([(o['effective'], o['source']) for o in out['omissions'] if o['path'] == 'docs/big.md'], [(10, 'argument')])
+        default = self.repo()
+        (default / 'big.md').write_text('x' * 1048577)
+        out = ingest_sources({'location': str(default)}, ['.'], {}, {})
+        self.assertEqual([(o['measured'], o['effective'], o['source']) for o in out['omissions']], [(1048577, 1048576, 'default')])
+
     def test_governing_docs_over_limit_names_limit(self):
         from workflow_lib import governing_docs
         project = self.repo()

@@ -43,7 +43,7 @@ class IngestPathHardeningTests(unittest.TestCase):
         (self.repo / 'big.md').write_text('x' * 50)
         out, paths = self.paths(profile={'max_file_bytes': 10})
         self.assertNotIn('big.md', paths)
-        self.assertIn({'path': 'big.md', 'reason': 'INGEST_FILE_TOO_LARGE', 'bytes': 50}, out['omissions'])
+        self.assertIn({'path': 'big.md', 'reason': 'INGEST_FILE_TOO_LARGE', 'bytes': 50, 'limit': 'ingest.file_max_bytes', 'measured': 50, 'effective': 10, 'source': 'argument', 'setting': 'ingest.file_max_bytes'}, out['omissions'])
 
     def test_gitignored_required_path_is_indexed(self):
         (self.repo / '.gitignore').write_text('secret.md\n'); (self.repo / 'secret.md').write_text('s\n')
@@ -53,7 +53,7 @@ class IngestPathHardeningTests(unittest.TestCase):
     def test_oversized_required_path_still_omitted(self):
         (self.repo / '.gitignore').write_text('secret.md\n'); (self.repo / 'secret.md').write_text('x' * 50)
         out = ingest_sources(self.args[0], ['docs'], {'max_file_bytes': 10}, {}, selection_policy={'required_paths': ['secret.md'], 'history': []})
-        self.assertIn({'path': 'secret.md', 'reason': 'INGEST_FILE_TOO_LARGE', 'bytes': 50}, out['omissions'])
+        self.assertIn({'path': 'secret.md', 'reason': 'INGEST_FILE_TOO_LARGE', 'bytes': 50, 'limit': 'ingest.file_max_bytes', 'measured': 50, 'effective': 10, 'source': 'argument', 'setting': 'ingest.file_max_bytes'}, out['omissions'])
 
     def test_file_at_exact_cap_allowed(self):
         (self.repo / 'edge.md').write_text('x' * 10)

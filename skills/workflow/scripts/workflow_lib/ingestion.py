@@ -4,7 +4,7 @@ import hashlib, json, os, subprocess
 from fnmatch import fnmatchcase
 from pathlib import Path
 from .bounded_io import read_capped
-from .limits import limit_at
+from .limits import limit_at, limit_error
 from .context import literal_repo_path
 from .git_ignore import ignored_paths
 from .storage_format import _is_link
@@ -57,8 +57,10 @@ def ingest_sources(repo: dict, scope: list[str], profile: dict, cache: dict, *, 
     root=literal_repo_path(repo.get('location',''))
     if not root.is_dir() or not isinstance(scope,list) or not isinstance(profile,dict) or not isinstance(cache,dict): raise ValueError('invalid repository, scope, profile, or cache')
     extensions=set(profile.get('extensions',[]))
-    max_bytes=profile.get('max_file_bytes', limit_at('ingest.file_max_bytes', root)['value'])
+    cap=limit_at('ingest.file_max_bytes', root)
+    max_bytes=profile.get('max_file_bytes', cap['value'])
     if isinstance(max_bytes,bool) or not isinstance(max_bytes,int) or max_bytes<1: raise WorkflowError('INVALID_INPUT','max_file_bytes must be a positive integer')
+    if max_bytes!=cap['value']: cap={**cap,'value':max_bytes,'source':'argument'}
     selected=[]; excluded=[]; forced_paths=set(); symlinks={}; real={}
     policy = selection_policy or {}
     required = set(policy.get('required_paths', []))
@@ -99,7 +101,7 @@ def ingest_sources(repo: dict, scope: list[str], profile: dict, cache: dict, *, 
         rel=path.relative_to(root).as_posix()
         if (rel in ignored or real_rel[path] in ignored) and rel not in forced_paths: continue
         data, too_large = read_capped(path, max_bytes)
-        if too_large: omissions.append({'path':rel,'reason':'INGEST_FILE_TOO_LARGE','bytes':too_large['bytes']}); continue
+        if too_large: omissions.append({'path':rel,'reason':'INGEST_FILE_TOO_LARGE','bytes':too_large['bytes'],**limit_error('INGEST_FILE_TOO_LARGE','ingest.file_max_bytes',too_large['bytes'],cap,'').details}); continue
         kept.append((path, data))
     records=[]; hits=[]
     commit=subprocess.run(['git','rev-parse','HEAD'],cwd=root,capture_output=True,text=True,check=False, encoding='utf-8', env=minimal_env())
