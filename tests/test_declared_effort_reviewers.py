@@ -106,6 +106,8 @@ def claude_walkthrough(layout=2):
     proposal = auth.propose_authorization(run, claude_selection(roles=['item'], perspectives=list(PERSPECTIVES)))
     run = auth.record_authorization(run, {'proposal': proposal, 'confirmed_hash': proposal['proposal_hash'],
         'actor_id': 'fixture-user', 'provenance': {'kind': 'user-message', 'ref': 'synthetic:claude-walkthrough-consent'}})
+    # Setup only: an approved run override puts the requests' 262,144 bytes at the effective limit.
+    run['limit_overrides'] = {'context.brief_max_bytes': 262144}
     state['data']['runs']['run'] = run
     store.transact(root, state['version'], 'claude-only-fixture', {'kind': 'fixture', 'payload': state['data']})
     request['implementer'] = {**request['implementer'], 'context_max_bytes': 262144}

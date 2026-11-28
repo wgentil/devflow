@@ -2,7 +2,7 @@
 
 The CLI has no bridge. JSON input cannot create one or supply trusted host facts.
 """
-from .limits import resolve_brief_budget
+from .limits import request_brief_budget
 from copy import deepcopy
 from contextlib import ExitStack
 import hashlib
@@ -43,7 +43,7 @@ def prepare_delegation(root: Path, request: dict, host_context: dict | None = No
     if access not in {'read-only', 'workspace-write'} or access == 'workspace-write' and (binding['role'] != 'implementer' or stage != 'implementation'):
         raise WorkflowError('NATIVE_ACCESS_DENIED', 'Write access is restricted to authorized implementation work.')
     run = data['runs'][binding['run_id']]
-    context_limit = resolve_brief_budget(request.get('context_max_bytes'), data=data, run=run)
+    context_limit = request_brief_budget(request.get('context_max_bytes'), data=data, run=run)
     scope = invocation_scope(binding, run, stage, {})
     facts = normalize_task_facts(request.get('task'), scope)
     path = request.get('execution_path', 'interactive-nonfork')

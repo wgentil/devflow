@@ -199,6 +199,11 @@ class CorrectionRoundTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.object(
                 hook_fixture._Project, 'cli', start_with_preserved_findings):
             project = hook_fixture._Project(Path(temp), targets=13, active=False)
+            # Setup only: a committed project setting puts the request's 98,304 bytes at the effective limit.
+            (project.repo / 'docs' / 'devflow-settings.json').write_text(json.dumps(
+                {'schema_version': 1, 'limits': {'context.brief_max_bytes': 98304}}))
+            project.git('add', 'docs/devflow-settings.json')
+            project.git('commit', '-qm', 'Raise the brief budget in committed settings')
             subject = project.run()
             parent = assemble_brief(subject, subject['context'], project.plan['stage'], ['W1'], 98304)
             self.assertEqual(canonical(parent['unresolved_findings']), canonical(REAL_FINDINGS))

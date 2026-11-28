@@ -478,5 +478,83 @@ class SlowGitTests(AdapterTests):
         self.assertLessEqual(timeouts[0], 3 - 0.7)
 
 
+
+class RequestBudgetTests(LargeProject, unittest.TestCase):
+    """A request's context_max_bytes is checked like an explicit --max-bytes; an authorization never raises it."""
+
+    def budget(self, f, value):
+        from workflow_lib.limits import request_brief_budget
+        state = read_state(f['root'])
+        return request_brief_budget(value, data=state['data'], run=state['data']['runs']['current'])
+
+    def refused(self, f, value, code):
+        with self.assertRaises(WorkflowError) as caught:
+            self.budget(f, value)
+        self.assertEqual(caught.exception.code, code)
+        return caught.exception.details
+
+    def test_request_above_effective_limit_is_refused_with_recovery(self):
+        f = self.large_project(1000)
+        details = self.refused(f, 70000, 'LIMIT_ABOVE_EFFECTIVE')
+        self.assertEqual((details['limit'], details['measured'], details['effective'], details['source']),
+                         ('context.brief_max_bytes', 70000, 65536, 'default'))
+        self.assertEqual(details['recovery'], 'run set-limit --limit context.brief_max_bytes --value 70000')
+        self.assertEqual(self.budget(f, 65536), 65536)
+        self.assertEqual(self.budget(f, None), 65536)
+
+    def test_request_at_the_limit_after_committed_setting_is_accepted(self):
+        f = self.large_project(1000)
+        self.refused(f, 100000, 'LIMIT_ABOVE_EFFECTIVE')
+        commit_settings(f['repo'], {'context.brief_max_bytes': 131072})
+        self.assertEqual(self.budget(f, 100000), 100000)
+        self.assertEqual(self.budget(f, 131072), 131072)
+        self.refused(f, 131073, 'LIMIT_ABOVE_EFFECTIVE')
+
+    def override(self, f, value):
+        state = read_state(f['root'])
+        runs = copy.deepcopy(state['data']['runs'])
+        runs['current']['limit_overrides'] = {'context.brief_max_bytes': value}
+        transact(f['root'], state['version'], 'override', {'kind': 'fixture', 'payload': {'runs': runs}})
+
+    def test_request_is_accepted_after_an_approved_override(self):
+        f = self.large_project(1000)
+        self.override(f, 90000)
+        self.assertEqual(self.budget(f, 80000), 80000)
+        self.refused(f, 90001, 'LIMIT_ABOVE_EFFECTIVE')
+
+    def test_request_above_the_hard_bound_is_refused_even_with_settings_and_override(self):
+        f = self.large_project(1000)
+        commit_settings(f['repo'], {'context.brief_max_bytes': 1048576})
+        self.override(f, 1048576)
+        self.assertEqual(self.budget(f, 1048576), 1048576)
+        details = self.refused(f, 2000000, 'LIMIT_ABOVE_HARD_BOUND')
+        self.assertEqual(details['hard_max'], 1048576)
+
+    def test_unavailable_or_malformed_settings_fall_back_to_the_default(self):
+        f = self.large_project(1000)
+        state = read_state(f['root'])
+        data = copy.deepcopy(state['data'])
+        data['repositories']['app']['location'] = str(Path(f['repo']) / 'missing')
+        from workflow_lib.limits import request_brief_budget
+        self.assertEqual(request_brief_budget(50000, data=data), 50000)
+        with self.assertRaises(WorkflowError) as caught:
+            request_brief_budget(70000, data=data)
+        self.assertEqual(caught.exception.code, 'LIMIT_ABOVE_EFFECTIVE')
+        malformed_settings(f['repo'])
+        self.assertEqual(self.budget(f, 50000), 50000)
+        self.refused(f, 70000, 'LIMIT_ABOVE_EFFECTIVE')
+
+    def test_hook_request_above_the_limit_takes_the_existing_block_path(self):
+        from workflow_lib.lifecycle_hooks import run_lifecycle_hook
+        f = self.large_project(1000)
+        request = {'root': str(f['root']), 'run_id': 'current', 'envelope': {'run_id': 'current'}, 'item_ids': ['W1'],
+                   'stage': 'implementation', 'context_max_bytes': 70000}
+        refused = run_lifecycle_hook('prepare-context', request, required=True)
+        self.assertEqual((refused['status'], refused['reason_code']), ('block', 'LIMIT_ABOVE_EFFECTIVE'))
+        commit_settings(f['repo'], {'context.brief_max_bytes': 131072})
+        allowed = run_lifecycle_hook('prepare-context', request, required=True)
+        self.assertEqual(allowed['status'], 'allow', allowed)
+
+
 if __name__ == '__main__':
     unittest.main()

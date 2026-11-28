@@ -13,7 +13,7 @@ from .context_budget import wire_decision_bytes
 from .document_units import canonical, digest
 from .hook_envelopes import project_control, load_control, HOST_MESSAGE, has_body_collections
 from .process_transport import JsonLineProcess
-from .limits import LIMITS, limit_error, resolve_brief_budget
+from .limits import LIMITS, limit_error, resolve_brief_budget, request_brief_budget
 from .store import WorkflowError
 from .subprocess_env import minimal_env
 
@@ -233,7 +233,7 @@ def run_lifecycle_hook(name: str, request: dict, *, deadline_seconds: float|None
         root=Path(request['root']).resolve();state=read_current(root,run_id=request.get('run_id'),binding_id=request.get('envelope',{}).get('binding_id'));run=state['data'].get('runs',{}).get(request.get('run_id'))
         if not run:raise WorkflowError('RUN_NOT_FOUND','Context preparation needs a current run.')
         prepared=prepare_context(root,run,request.get('envelope',{}),request.get('item_ids',[]),stage=request.get('stage','implementation'),
-            state=state,max_bytes=resolve_brief_budget(request.get('context_max_bytes'),data=state['data'],run=run),representation=request.get('representation','markdown'),output_mode=request.get('output_mode','full'))
+            state=state,max_bytes=request_brief_budget(request.get('context_max_bytes'),data=state['data'],run=run),representation=request.get('representation','markdown'),output_mode=request.get('output_mode','full'))
         try:return _prepared_response(root,prepared,deadline_seconds=deadline_seconds,max_bytes=max_bytes,required=required,reserve_bytes=limits['reserve'],limit_source=limits['wire_source'])
         finally:prepared.release()
     except (WorkflowError,KeyError,OSError,TypeError,ValueError) as exc:

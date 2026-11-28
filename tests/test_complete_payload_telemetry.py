@@ -20,7 +20,7 @@ from workflow_lib.document_units import canonical
 from workflow_lib.host_completion import host_brief
 from workflow_lib.interactive_routing import prepare_delegation
 from workflow_lib.native_runtime import invoke
-from workflow_lib.store import WorkflowError, read_state
+from workflow_lib.store import WorkflowError, read_state, transact
 from workflow_lib.task_views import _measure_view
 
 
@@ -29,6 +29,10 @@ class CompletePayloadTelemetryTests(unittest.TestCase):
         fixture = interactive_fixtures.InteractiveRoutingTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        # Setup only: an approved run override puts the request's 98,304 bytes at the effective limit.
+        state = read_state(fixture.root)
+        state["data"]["runs"]["run"]["limit_overrides"] = {"context.brief_max_bytes": 98304}
+        transact(fixture.root, state["version"], "brief-limit-override", {"kind": "fixture", "payload": state["data"]})
         return fixture, None
 
     def call(self, fixture, base, variant, native, identifier, limit):

@@ -40,7 +40,10 @@ fails with `LIMIT_ABOVE_HARD_BOUND`; above the effective limit it fails with
 `LIMIT_ABOVE_EFFECTIVE`, whose recovery is
 `run set-limit --limit context.brief_max_bytes --value N` (approval-gated). A value
 at or below the effective limit is accepted. Request-level `context_max_bytes`
-values are not yet checked this way.
+values (native, interactive, prepare-context and lifecycle requests) are checked
+the same way; a reviewer authorization does not raise the limit. On a hook path
+unreadable settings leave the defaults, and a request above the effective limit
+takes the hook's ordinary block path.
 
 The `source` in a limit refusal is `default`, `project` (committed setting) or
 `run-override`, plus two more: `argument` when a caller passed an explicit value

@@ -225,13 +225,14 @@ def resolve_brief_budget(max_bytes: int | None, *, data: dict | None = None, run
     return effective_limit('context.brief_max_bytes', settings=settings, run=run)['value']
 
 
-def explicit_brief_budget(max_bytes: int | None, *, data: dict | None = None, run: dict | None = None) -> int:
+def explicit_brief_budget(max_bytes: int | None, *, data: dict | None = None, run: dict | None = None,
+                          lenient: bool = False) -> int:
     """Command entry point: validate an explicit budget, or resolve the effective one.
 
     An explicit value must be within the hard bound and no larger than the effective limit; a larger one needs a
     project setting or an approved run override (``run set-limit``)."""
     name = 'context.brief_max_bytes'
-    settings = settings_for(data) if isinstance(data, dict) else {}
+    settings = hook_settings(data)[0] if lenient else settings_for(data) if isinstance(data, dict) else {}
     effective = effective_limit(name, settings=settings, run=run)
     if max_bytes is None:
         return effective['value']
@@ -242,6 +243,14 @@ def explicit_brief_budget(max_bytes: int | None, *, data: dict | None = None, ru
         error.details['recovery'] = f'run set-limit --limit {name} --value {max_bytes}'
         raise error
     return max_bytes
+
+
+def request_brief_budget(value: int | None, *, data: dict | None = None, run: dict | None = None) -> int:
+    """A request's ``context_max_bytes``, checked like an explicit ``--max-bytes``.
+
+    Unreadable or invalid settings leave the defaults (a hook never blocks on settings); a reviewer authorization
+    does not raise the limit."""
+    return explicit_brief_budget(value, data=data, run=run, lenient=True)
 
 
 def brief_limit_fields(max_bytes: int, measured: int, *, data: dict | None = None, run: dict | None = None) -> dict:
