@@ -127,7 +127,60 @@ class AdvisoryTests(AdapterHarness):
         self.assertEqual(exit_code, 0)
         self.assertLessEqual(len(out.encode('utf-8')), LIMITS['hook.wire_max_bytes'].default)
         context = json.loads(out)['hookSpecificOutput']['additionalContext']
-        self.assertTrue(context.startswith('DevFlow advisory: SPEC_NOT_APPROVED.') and context.endswith('...'), context[-40:])
+        self.assertTrue(context.startswith('DevFlow advisory: SPEC_NOT_APPROVED.') and '...' in context, context[-40:])
+
+    def test_an_oversized_message_still_ends_with_the_complete_recovery(self):
+        reply = {'status': 'block', 'reason_code': 'SPEC_NOT_APPROVED', 'message': 'long é ' * 5000}
+        exit_code, out, err = self.run_adapter('UserPromptSubmit', reply=reply)
+        context = json.loads(out)['hookSpecificOutput']['additionalContext']
+        steps = recovery.render(recovery.hook_attach('SPEC_NOT_APPROVED', reply, {'project_dir': str(self.project), 'session_id': 's1',
+                                                                                  'task_id': 'task'})['recovery'])
+        self.assertTrue(steps)
+        self.assertTrue(context.endswith(' Recovery: ' + steps), context[-200:])
+        self.assertIn('...', context)
+
+    def test_a_recovery_too_long_for_the_wire_keeps_its_first_entry_and_a_run_inspect(self):
+        entries = [recovery.command(['spec', 'approve', '--root', '/control', '--run-id', 'run', '--note', 'n'], {})]
+        entries += [recovery.command(['plan', 'validate', '--root', '/control', '--file', 'f' * 3000], {}) for _ in range(4)]
+        reply = {'status': 'block', 'reason_code': 'PLAN_STALE', 'message': 'refused', 'blocker_ids': ['plan:PLAN_STALE'],
+                 'recovery': entries}
+        exit_code, out, err = self.run_adapter('UserPromptSubmit', reply=reply)
+        self.assertEqual(exit_code, 0)
+        self.assertLessEqual(len(out.encode('utf-8')), LIMITS['hook.wire_max_bytes'].default)
+        context = json.loads(out)['hookSpecificOutput']['additionalContext']
+        self.assertIn(recovery.render(entries[:1]), context)
+        self.assertIn('devflow run inspect --root /control --run-id run', context)
+        self.assertNotIn('f' * 100, context)
+
+    def test_adapter_overflow_on_a_prompt_is_an_advisory_without_a_settings_entry(self):
+        fixture = HookTests('test_inactive_no_files_or_shell_effect')
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.attach()
+        self.assertEqual(fixture.call(event='SessionStart').returncode, 0)
+        state = read_state(fixture.root)
+        runs = copy.deepcopy(state['data']['runs'])
+        runs['run']['plan']['work_items'][0]['title'] = 'changed after the first brief'
+        transact(fixture.root, state['version'], 'change-plan', {'kind': 'fixture', 'payload': {'runs': runs}})
+        for event, want in (('UserPromptSubmit', 0), ('SessionStart', 1)):
+            with self.subTest(event=event):
+                payload = {'hook_event_name': event, 'cwd': str(fixture.project), 'session_id': 's1', 'task_id': 'task'}
+                stdin = type('Stdin', (), {'buffer': io.BytesIO(json.dumps(payload).encode())})()
+                out, err = io.StringIO(), io.StringIO()
+                adapter = load_adapter('aut2_overflow_adapter')
+                with patch.object(sys, 'stdin', stdin), patch('workflow_lib.context_budget.reserved_wire_bytes', lambda *a, **k: 10 ** 6), \
+                        patch.object(adapter, 'write_utf8', lambda text, stream=None: (stream or out).write(text)), contextlib.redirect_stderr(err):
+                    code = adapter.main()
+                self.assertEqual(code, want, err.getvalue())
+                self.assertIn('HOOK_OUTPUT_OVERFLOW', err.getvalue())
+                if event == 'UserPromptSubmit':
+                    context = json.loads(out.getvalue())['hookSpecificOutput']['additionalContext']
+                    self.assertTrue(context.startswith('DevFlow advisory: HOOK_OUTPUT_OVERFLOW.'), context)
+                    self.assertIn(' Recovery: ', context)
+                    self.assertNotIn('Set limits.', context)
+                    self.assertNotIn('settings-change', context)
+                else:
+                    self.assertEqual(out.getvalue(), '')
 
     def test_reference_scope_preparation_refusals_still_block(self):
         for code in ('HOOK_REFERENCE_INVALID', 'CONTEXT_SCOPE_CHANGED', 'CONTEXT_PREPARATION_STALE'):

@@ -14,7 +14,7 @@ from workflow_lib.utf8_io import write_utf8, warn_utf8
 from workflow_lib.hook_envelopes import HookReferenceError
 from workflow_lib.limits import LIMITS, effective_limit, hook_settings, limit_error, project_settings_at, repository_top
 from workflow_lib.store import WorkflowError
-from workflow_lib.recovery import hook_attach, render
+from workflow_lib.recovery import command, hook_attach, render
 
 # The settings read runs git through the process runner bound at import, apart from the one helper call below.
 GIT_RUN=subprocess.run
@@ -57,11 +57,13 @@ def limits_context(payload,started):
         data=None
         if not isinstance(top,str) and time.monotonic()<end: # a spent settings budget skips the attached-state read
             box={}
+            try: # imported here, not on the thread: an abandoned thread must not hold an import lock
+                from workflow_lib.host_locators import read_locator
+                from workflow_lib.host_projection import read_host
+                from workflow_lib.hosts import binding_for_session
+            except Exception:read_locator=read_host=binding_for_session=None
             def attached():
                 try:
-                    from workflow_lib.host_locators import read_locator
-                    from workflow_lib.host_projection import read_host
-                    from workflow_lib.hosts import binding_for_session
                     locator=read_locator(top,'claude',payload['session_id'])
                     if locator:
                         loaded=read_host(Path(locator['control_root']),host='claude',session_id=payload['session_id'],hint_binding_id=locator['binding_id'])['data']
@@ -70,8 +72,9 @@ def limits_context(payload,started):
                 except Exception:pass # no usable attachment: the working directory's repository applies
             # The read can wait on the store or replay a long journal and nothing interrupts it, so it runs on a daemon
             # thread held to what is left of the settings budget; a read still running then is abandoned.
-            reader=threading.Thread(target=attached,daemon=True);reader.start();reader.join(max(0,end-time.monotonic()))
-            if reader.is_alive():advisory='the attached run state could not be read in time; defaults apply.'
+            reader=threading.Thread(target=attached,daemon=True) if read_locator else None
+            if reader:reader.start();reader.join(max(0,end-time.monotonic()))
+            if reader and reader.is_alive():advisory='the attached run state could not be read in time; defaults apply.'
             elif 'read' in box:data,run=box['read']
         if data is not None and data.get('spec_pair'):
             settings,advisory=hook_settings(data,runner=runner)
@@ -87,6 +90,13 @@ def limits_context(payload,started):
 
 def recovery_parts(decision,payload,*,code=None):
     """(blocker IDs, next-step lines) of a decision or refusal. Pure data: no settings are read, nothing raises."""
+    blockers,entries=recovery_data(decision,payload,code=code)
+    try:return blockers,render(entries)
+    except Exception:return [],''
+
+
+def recovery_data(decision,payload,*,code=None):
+    """(blocker IDs, recovery entries) of a decision or refusal. Pure data: no settings are read, nothing raises."""
     try:
         entries=decision.get('recovery') if isinstance(decision,dict) else None
         blockers=decision.get('blocker_ids') if isinstance(decision,dict) else None
@@ -94,8 +104,8 @@ def recovery_parts(decision,payload,*,code=None):
             context={'project_dir':payload.get('cwd'),'session_id':payload.get('session_id'),'task_id':payload.get('task_id')}
             attached=hook_attach(code or decision.get('reason_code') or '',decision,context)
             entries,blockers=attached.get('recovery') or [],attached.get('blocker_ids')
-        return (blockers if isinstance(blockers,list) else []),render(entries)
-    except Exception:return [],''
+        return (blockers if isinstance(blockers,list) else []),entries
+    except Exception:return [],[]
 
 
 def recovery_text(decision,payload,*,code=None):
@@ -119,16 +129,36 @@ def prompt_advisory(reason,decision):
     return reason=='ACTION_BLOCKED' and isinstance(codes,list) and bool(codes) and all(c=='REQUIRED_EVIDENCE_MISSING' for c in codes)
 
 
-def state_advisory(reason,decision,steps,limit):
-    """The advisory as the host's additionalContext, cut to fit the wire bound as the stderr paths cut theirs."""
+def state_advisory(reason,decision,entries,limit):
+    """The advisory as the host's additionalContext, cut to fit the wire bound. The message is shortened first: the
+    recovery is what the agent needs. If the recovery alone is too long, its first entry stays whole and the rest
+    become the capped ``run inspect`` entry."""
     message=str(decision.get('message') or 'Inspect host status.')
     if reason=='ACTION_BLOCKED':message=message.split('\n',1)[0] # the recovery follows; the message repeats its first step
     def wire(text):return json.dumps({'hookSpecificOutput':{'hookEventName':'UserPromptSubmit','additionalContext':text}},separators=(',',':'))+'\n'
-    base=f"DevFlow advisory: {reason}. {message}"+(' Recovery: '+steps if steps else '')
-    text,cut=base,len(base)
-    while len(wire(text).encode('utf-8'))>limit and cut>40:
-        cut-=max(8,len(wire(text).encode('utf-8'))-limit)
-        text=base[:max(cut,40)].rstrip()+'...'
+    def size(text):return len(wire(text).encode('utf-8'))
+    def compose(body,steps):return f"DevFlow advisory: {reason}. {body}"+(' Recovery: '+steps if steps else '')
+    try:steps=render(entries)
+    except Exception:steps=''
+    if steps and size(compose('',steps))>limit and len(entries)>1:
+        first=entries[0].get('argv') if isinstance(entries[0],dict) else None
+        flags=dict(zip(first[::1],first[1:])) if isinstance(first,list) else {}
+        inspect=command(['run','inspect','--root',flags.get('--root','<root>'),'--run-id',flags.get('--run-id','<run-id>')],{},
+            note=f'{len(entries)-1} more steps exist; resolve the first, then inspect the run for the rest.')
+        steps=render([entries[0],inspect])
+        if size(compose('',steps))>limit:steps=render(entries[:1])
+    body=message
+    if size(compose(body,steps))>limit:
+        low,high=0,len(message) # the longest message prefix that still fits with its ellipsis
+        while low<high:
+            mid=(low+high+1)//2
+            if size(compose(message[:mid].rstrip()+'...',steps))<=limit:low=mid
+            else:high=mid-1
+        body=message[:low].rstrip()+'...' if size(compose(message[:low].rstrip()+'...',steps))<=limit else ''
+    text=compose(body,steps)
+    cut=len(text)
+    while size(text)>limit and cut>40: # nothing else is left to shorten: the recovery itself is cut
+        cut-=max(8,size(text)-limit);text=text[:max(cut,40)].rstrip()+'...'
     return wire(text)
 
 
@@ -176,12 +206,13 @@ def main():
             if reason=='CONTEXT_BUDGET_EXCEEDED':
                 detail=' '+json.dumps({k:decision[k] for k in LIMIT_FIELDS if k in decision},sort_keys=True,separators=(',',':'))
             blockers,steps=recovery_parts(decision,payload)
+            entries=recovery_data(decision,payload)[1]
             write_utf8('DevFlow: '+reason+'. '+decision.get('message','Inspect host status and rework the mapped task.')+detail+'\n'
                 +('Blockers: '+', '.join(str(b) for b in blockers[:8])+(f' (+{len(blockers)-8} more)' if len(blockers)>8 else '')+'\n' if blockers else '')
                 +(steps+'\n' if steps else ''),stream=sys.stderr)
             if event=='UserPromptSubmit' and reason in ADVISORY_PROMPT_REASONS:return 0
             if event=='UserPromptSubmit' and prompt_advisory(reason,decision):
-                write_utf8(state_advisory(reason,decision,steps,effective['wire']['value']));return 0
+                write_utf8(state_advisory(reason,decision,entries,effective['wire']['value']));return 0
             return 2 if event in {'TaskCompleted', 'UserPromptSubmit'} else 0
         if decision.get('brief'):
             from workflow_lib.bootstrap import discover_project
@@ -230,7 +261,17 @@ def main():
         except Exception:steps=''
         write_utf8('DevFlow hook diagnostic: '+exc.code+': '+str(exc)[:500]+' '+json.dumps(fields,sort_keys=True,separators=(',',':'))+'. Inspect attachment before completing mapped work.\n'
             +(steps+'\n' if steps else ''),stream=sys.stderr)
-        if exc.code=='HOOK_OUTPUT_OVERFLOW':return 1 # unchanged: an overflow never blocked before limits named it
+        if exc.code=='HOOK_OUTPUT_OVERFLOW':
+            if event=='UserPromptSubmit':
+                # The agent gets the advisory. The wire limit is at its hard bound, so the only recovery is a smaller input.
+                try:
+                    attached=hook_attach(exc.code,fields,{'project_dir':(locals().get('payload') or {}).get('cwd'),'session_id':(locals().get('payload') or {}).get('session_id')})
+                    reduce=[e for e in attached.get('recovery') or [] if isinstance(e,dict) and e.get('kind')!='settings-change']
+                except Exception:reduce=[]
+                try:write_utf8(state_advisory(exc.code,{'message':str(exc)[:500]},reduce,(locals().get('effective') or {}).get('wire',{}).get('value',WIRE_LIMIT.default)))
+                except Exception:pass
+                return 0
+            return 1 # unchanged: an overflow never blocked before limits named it
         return 2 if event in {'TaskCompleted', 'UserPromptSubmit'} else 0
     except (OSError,ValueError,TypeError) as exc:
         write_utf8('DevFlow hook diagnostic: '+str(exc)[:1000]+'. Inspect attachment before completing mapped work.\n',stream=sys.stderr)

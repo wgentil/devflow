@@ -296,8 +296,12 @@ advisory. A returned internal-failure block (`HOOK_OUTPUT_INVALID`,
 exit 0 with the diagnostic on stderr. A returned refusal that only the agent's next reply can repair is also advisory,
 because blocking it erases the prompt that would repair it: exit 0, the diagnostic
 on stderr, and the advisory on stdout as `additionalContext`
-(`DevFlow advisory: <CODE>. <message> Recovery: <exact next step>`, cut to the wire
-bound). The set is the project-state codes (`SPEC_NOT_APPROVED`,
+(`DevFlow advisory: <CODE>. <message> Recovery: <exact next step>`). To fit the
+wire bound the message is shortened first; the recovery stays whole, or keeps its
+first entry plus the capped `run inspect` entry when it alone is too long. An
+adapter-raised `HOOK_OUTPUT_OVERFLOW` on a prompt is the same advisory on stdout
+(exit 0) with the reduce-the-input recovery and no settings change, because the wire
+limit is at its hard bound; on other events it still exits 1. The set is the project-state codes (`SPEC_NOT_APPROVED`,
 `SPEC_APPROVAL_STALE`, `PLAN_STALE`, `CONTEXT_BUDGET_EXCEEDED`, `BINDING_DETACHED`,
 `LOCATOR_BINDING_MISMATCH`, `PROJECT_BINDING_MISMATCH`), `HOOK_OUTPUT_OVERFLOW`,
 `RUN_NOT_FOUND`, `STALE_BINDING`, `CONTEXT_TASK_MISSING`, `CONTEXT_STAGE_UNAVAILABLE`,
