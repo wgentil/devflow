@@ -75,7 +75,7 @@ def validate_adversarial_review(subject:dict,package:dict,review:dict)->dict:
     sealed={**review,'findings':reviewer_findings(package,review['findings'])}
     receipt=subject.get('model_receipts',{}).get(review.get('model_invocation_id'),{})
     if receipt.get('review_report_hash'):
-        need(receipt['review_report_hash']==semantic_report_hash(sealed),'Recorded report differs from actual reviewer output.')
+        need(receipt['review_report_hash']==semantic_report_hash(sealed,run=subject),'Recorded report differs from actual reviewer output.')
     if passing:
         need(not diagnostic and prerequisites['status']=='allow','Diagnostic work or missing prerequisites cannot grant a pass.')
         reviewed=review.get('reviewed_inputs');expected=package.get('review_inputs')
@@ -85,7 +85,7 @@ def validate_adversarial_review(subject:dict,package:dict,review:dict)->dict:
         need(review.get('review_input_ref')==review_input_id(package),'Acknowledge the exact complete package artifact; a hash-only brief is insufficient.')
         receipt=subject.get('model_receipts',{}).get(review.get('model_invocation_id'),{})
         need(receipt.get('diagnostic') is False,'A diagnostic invocation cannot be relabelled as an accepted pass.')
-        need(receipt.get('review_report_hash')==semantic_report_hash(sealed),'Recorded report differs from the actual independent reviewer output.')
+        need(receipt.get('review_report_hash')==semantic_report_hash(sealed,run=subject),'Recorded report differs from the actual independent reviewer output.')
         for finding in findings:
             need(finding['severity'] not in {'critical','important'},'Unresolved critical/important findings prevent a pass.')
             if finding['severity'] in {'minor','info'}:
@@ -182,8 +182,9 @@ def review_coverage(subject:dict,role:str,item_id:str|None=None,*,control_root=N
 REPORT_FIELDS=('verdict','findings','blockers','reviewed_files','test_oracles','test_quality',
                'risk_confirmation','closure_dispositions','protected_dispositions','diagnostic','reviewed_inputs','review_input_ref','finding_equivalences','finding_partitions','finding_dispositions')
 
-def semantic_report_hash(report):
-    bounded(report)
+def semantic_report_hash(report,*,run=None):
+    """Hash of a reviewer report. ``run`` supplies the same effective record cap as the check made before it."""
+    bounded(report,run=run)
     need(isinstance(report,dict) and report.get('verdict') in {'pass','request-changes','block','changes-requested','human-decision-required','blocked'}
          and isinstance(report.get('findings'),list),'Actual structured reviewer output required.')
     # Producers add empty optional arrays. Their absence and empty default have
@@ -193,12 +194,12 @@ def semantic_report_hash(report):
     return digest(payload)
 
 
-def seal_actual_report(output):
+def seal_actual_report(output,*,run=None):
     import json
     try:
         report=json.loads(output)
         if isinstance(report,dict) and isinstance(report.get('review'),dict):report=report['review']
-        return semantic_report_hash(report)
+        return semantic_report_hash(report,run=run)
     except (WorkflowError,ValueError,TypeError,UnicodeError):return None
 
 
@@ -291,7 +292,7 @@ def validate_acceptance_review(subject,package,review):
         need(receipt.get('review_input_validation') == {
                  'before': expected_review_input_validation(package), 'after': expected_review_input_validation(package)}
              and receipt.get('review_report_kind') == 'observed-acceptance-output/v1'
-             and receipt.get('review_report_hash') == acceptance_report_hash(review),
+             and receipt.get('review_report_hash') == acceptance_report_hash(review,run=subject),
              'Acceptance must bind its actual authorized independent output and complete current package.')
         implementers = set(subject.get('implementer_actors', [])) | {subject.get('actors', {}).get('implementer')}
         need(review.get('actor_id') not in implementers, 'Acceptance cannot be approved by an implementer.')

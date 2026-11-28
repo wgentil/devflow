@@ -201,7 +201,7 @@ def dispatch(path,request,operation_id,*,purpose='review'):
                 input_after=verify_review_input(path.with_name(path.name+'.artifacts'),package)
                 result['review_input_validation']={'before':input_before,'after':input_after}
                 output=result.pop('output','')
-                if purpose=='review':result['review_report_hash']=seal_actual_report(output)
+                if purpose=='review':result['review_report_hash']=seal_actual_report(output,run=latest)
                 result['output_ref']=put_object(path.with_name(path.name+'.artifacts'),'session-model-output',output.encode())
             except (WorkflowError,OSError,ValueError) as exc:
                 actual=result if isinstance(result,dict) else {}

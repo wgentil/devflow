@@ -261,8 +261,8 @@ def dispatch(parsed: argparse.Namespace) -> dict:
             committed_receipt = (recorded.get('model_invocation_id')
                                  or resolve_review_receipt(run, recorded).get('invocation_id'))
             requested_receipt = reviewer['model_invocation_id'] or report.get('model_invocation_id') or committed_receipt
-            if ((report_hash(committed_report), recorded.get('actor_id'), recorded.get('invocation_ref'), committed_receipt)
-                    != (report_hash(requested_report), parsed.actor_id, parsed.invocation_ref, requested_receipt)):
+            if ((report_hash(committed_report, run=run), recorded.get('actor_id'), recorded.get('invocation_ref'), committed_receipt)
+                    != (report_hash(requested_report, run=run), parsed.actor_id, parsed.invocation_ref, requested_receipt)):
                 raise WorkflowError('OPERATION_CONFLICT','Review retry belongs to different report or reviewer inputs.')
             return {**previous["payload"]["review"], "state_version": state["version"], "replayed": True}
         if reviewer['role'] == 'pr':

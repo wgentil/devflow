@@ -591,5 +591,44 @@ class EntryPointTests(SiteCase):
         self.assertEqual(caught.exception.code, 'SETTINGS_INVALID')
 
 
+class ReportCapPairTests(SiteCase):
+    """Every pair of checks over one reviewer report uses the same effective record cap."""
+
+    def report(self):
+        return {'verdict': 'pass', 'findings': [], 'blockers': [], 'reviewed_files': ['f' * 300000]}
+
+    def test_raised_run_override_admits_the_report_at_every_check_and_the_seal(self):
+        from workflow_lib.adversarial_reviews import seal_actual_report, semantic_report_hash
+        from workflow_lib.review_authorizations import acceptance_report_hash, seal_acceptance_output
+        from workflow_lib.review_policy import bounded
+        report = self.report()
+        output = json.dumps(report)
+        self.assertGreater(len(output), 262144)
+        run = {'limit_overrides': {'review.record_max_bytes': 524288}}
+        bounded(report, run=run)
+        expected = semantic_report_hash(report, run=run)
+        self.assertEqual(seal_actual_report(output, run=run), expected)
+        self.assertTrue(acceptance_report_hash(report, run=run))
+        self.assertTrue(seal_acceptance_output(output, run=run))
+
+    def test_without_the_override_the_same_report_refuses_everywhere(self):
+        from workflow_lib.adversarial_reviews import seal_actual_report, semantic_report_hash
+        from workflow_lib.review_policy import bounded
+        report = self.report()
+        for check in (lambda: bounded(report), lambda: semantic_report_hash(report)):
+            with self.assertRaises(WorkflowError) as caught:
+                check()
+            self.assertEqual(caught.exception.code, 'REVIEW_RECORD_LIMIT')
+        self.assertIsNone(seal_actual_report(json.dumps(report)))
+
+    def test_validate_adversarial_review_hashes_with_the_subjects_cap(self):
+        import inspect
+        from workflow_lib import adversarial_reviews, finding_index
+        for source in (inspect.getsource(adversarial_reviews.validate_adversarial_review),
+                       inspect.getsource(finding_index._recorded_review)):
+            self.assertNotIn('semantic_report_hash(sealed)', source)
+            self.assertNotIn('semantic_report_hash(review)', source)
+
+
 if __name__ == '__main__':
     unittest.main()

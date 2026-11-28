@@ -191,6 +191,21 @@ class LimitsTests(unittest.TestCase):
                                  '--operation-id', 'set-3'])
         self.assertEqual(code, 0, value)
 
+    def test_status_says_where_each_limit_really_applies(self):
+        repo = _repo(self.tmp(), {'schema_version': 1, 'limits': {'sqlite.busy_timeout_ms': 5000, 'review.record_max_bytes': 400000,
+                                                                  'context.brief_max_bytes': 100000}})
+        root = self.control(repo)
+        code, status = self.main(['run', 'status', '--root', root, '--run-id', 'run'])
+        self.assertEqual(code, 0, status)
+        limits = status['limits']
+        busy = limits['sqlite.busy_timeout_ms']
+        self.assertEqual((busy['value'], busy['source'], busy['applies'], busy['project_value_ignored']), (1000, 'default', 'default-only', 5000))
+        record = limits['review.record_max_bytes']
+        self.assertEqual((record['value'], record['source']), (400000, 'project'))
+        self.assertIn('run overrides only at replay', record['applies'])
+        brief = limits['context.brief_max_bytes']
+        self.assertEqual((brief['value'], brief['source'], brief['applies']), (100000, 'project', 'everywhere'))
+
     def test_agent_approval_without_user_provenance_refused(self):
         from workflow_lib.human_approvals import record_human_approval, require_human_approval
         subject = {'run_id': 'run', 'limit': 'context.brief_max_bytes', 'value': 200000}

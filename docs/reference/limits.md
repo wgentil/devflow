@@ -104,3 +104,16 @@ Sites that hold no repository:
 
 `build verify` and the typed verifiers record the accepted timeout in the tool claim, so a same-ID retry
 without `--timeout` reuses it after the project changes the setting.
+
+## Status and where a value applies
+
+`run status` lists every limit with `value`, `source` and `setting`, plus `applies`: `everywhere`,
+`default-only`, or the scopes where a project value is not applied. `sqlite.busy_timeout_ms` is
+`default-only`: status reports the default in effect and shows a committed or overridden value
+separately as `project_value_ignored` (or `run_override_ignored`). `review.record_max_bytes` is
+`run overrides only at replay`, because journal reducers never read settings; `context.artifact_max_bytes`
+applies a project value to host hook artifacts only.
+
+One report is checked by several functions (the record check, `semantic_report_hash`,
+`seal_actual_report`, the acceptance seal, finding grouping); all take the run's overrides, so a raised
+`review.record_max_bytes` admits and seals the same report everywhere.

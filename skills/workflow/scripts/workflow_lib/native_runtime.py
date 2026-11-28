@@ -604,9 +604,9 @@ def invoke(root,request,operation_id):
                 from .adversarial_reviews import seal_actual_report
                 if acceptance_controlled:
                     from .review_authorizations import seal_acceptance_output
-                    result['review_report_hash'] = seal_acceptance_output(result.get('output', ''))
+                    result['review_report_hash'] = seal_acceptance_output(result.get('output', ''), run=run)
                 else:
-                    result['review_report_hash']=seal_actual_report(result.get('output',''))
+                    result['review_report_hash']=seal_actual_report(result.get('output',''),run=run)
             _retain_agent_messages(root,binding,identifier,start['expected_scope'],backend,result)
             result['output_ref']=_blob(root,result.pop('output',''))
         except NativeError as exc:

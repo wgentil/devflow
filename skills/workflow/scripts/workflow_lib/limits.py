@@ -189,8 +189,36 @@ def effective_limit(name: str, *, settings: dict | None = None, run: dict | None
     return {'name': name, 'value': value, 'source': source, 'setting': limit.setting}
 
 
+# Where a registered limit's project or override value does not apply. Everything else applies everywhere.
+APPLIES = {
+    'sqlite.busy_timeout_ms': 'default-only',
+    'review.record_max_bytes': 'run overrides only at replay (journal reducers never read settings)',
+    'context.artifact_max_bytes': 'host hook artifacts only; other stores use the default',
+}
+
+
 def effective_limits(settings: dict | None, run: dict | None) -> dict:
-    return {name: effective_limit(name, settings=settings, run=run) for name in LIMITS}
+    """Every limit's effective entry for status, with ``applies`` saying where the value really takes effect.
+
+    A default-only limit reports the default; a project or override value it ignores is shown as ``project_value_ignored``
+    (and ``run_override_ignored``) instead of as the value in effect."""
+    result = {}
+    for name in LIMITS:
+        entry = effective_limit(name, settings=settings, run=run)
+        applies = APPLIES.get(name, 'everywhere')
+        entry['applies'] = applies
+        if applies == 'default-only':
+            ignored = entry
+            entry = {**effective_limit(name), 'applies': applies}
+            if ignored['source'] == 'project':
+                entry['project_value_ignored'] = ignored['value']
+            elif ignored['source'] == 'run-override':
+                entry['run_override_ignored'] = ignored['value']
+                project = ((settings or {}).get('limits') or {}).get(name)
+                if project is not None:
+                    entry['project_value_ignored'] = project
+        result[name] = entry
+    return result
 
 
 def limit_error(code: str, name: str, measured: int, effective: dict, message: str) -> WorkflowError:

@@ -250,7 +250,7 @@ def dispatch_delegation(root: Path, request: dict, operation_id: str, bridge=Non
         from .review_policy import review_version
         if review_version(run)==1 and request['stage']=='review' and result.get('status')=='completed':
             from .adversarial_reviews import seal_actual_report
-            result['review_report_hash']=seal_actual_report(result.get('output',''))
+            result['review_report_hash']=seal_actual_report(result.get('output',''),run=run)
         result['output_ref'] = _blob(root, result.pop('output', ''))
         if result.get('observation_source') not in {'host-effective-configuration', 'host-invocation-metadata'}:
             result.update(observed=None, observation_source=None)

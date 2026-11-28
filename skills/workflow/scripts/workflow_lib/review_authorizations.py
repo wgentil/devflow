@@ -294,19 +294,19 @@ def controlled_acceptance(subject):
                for row in subject.get('review_model_authorizations', {}).values())
 
 
-def acceptance_report_hash(report):
+def acceptance_report_hash(report, *, run=None):
     """Versioned seal for this new path; historical semantic hashes stay unchanged."""
     from .adversarial_reviews import semantic_report_hash
     return digest({'schema_version': 1, 'kind': 'observed-acceptance-output',
-                   'report_hash': semantic_report_hash(report), 'requirements': report.get('requirements')})
+                   'report_hash': semantic_report_hash(report, run=run), 'requirements': report.get('requirements')})
 
 
-def seal_acceptance_output(output):
+def seal_acceptance_output(output, *, run=None):
     import json
     try:
         report = json.loads(output)
         if isinstance(report, dict) and isinstance(report.get('review'), dict): report = report['review']
-        return acceptance_report_hash(report)
+        return acceptance_report_hash(report, run=run)
     except (WorkflowError, ValueError, TypeError, AttributeError):
         return None
 

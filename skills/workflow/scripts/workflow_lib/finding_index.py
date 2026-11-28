@@ -105,7 +105,7 @@ def _recorded_review(subject,review_id,*,diagnostic_allowed=True):
         from .adversarial_reviews import semantic_report_hash
         validate_review_model(subject,package,review)
         receipt=subject.get('model_receipts',{}).get(review.get('model_invocation_id'),{})
-        need(receipt.get('review_report_hash')==semantic_report_hash(review),'Grouping/disposition must come from sealed actual reviewer output.')
+        need(receipt.get('review_report_hash')==semantic_report_hash(review,run=subject),'Grouping/disposition must come from sealed actual reviewer output.')
         need(diagnostic_allowed or (receipt.get('diagnostic') is False and review.get('diagnostic') is not True),'Diagnostic invocations cannot resolve or reject original obligations.')
     return review,package
 
