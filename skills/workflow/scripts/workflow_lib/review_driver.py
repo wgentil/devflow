@@ -279,13 +279,14 @@ def _advance(location,request,operation_id,request_hash):
             adapter.live(subject)
             adapter.event('orchestration-driver-claim',{'operation_id':operation_id,'request_hash':request_hash,'owner_pid':os.getpid(),'input_hash':input_binding(subject)},operation_id+':driver-claim')
             _,subject=adapter.read();cycle=next((c for c in subject['review_orchestration']['cycles'] if c['status']=='active'),None)
+            stamp=None
             if not cycle and (action['scope']['finding_ids'] or action['scope'].get('gate_ids')):
-                action=orchestration_next(subject,now())
-                adapter.event('orchestration-begin-cycle',{'cycle_id':operation_id+':cycle','now_ms':now(),'input_hash':action['input_hash']},operation_id+':begin')
+                stamp=now();action=orchestration_next(subject,stamp)
+                adapter.event('orchestration-begin-cycle',{'cycle_id':operation_id+':cycle','now_ms':stamp,'input_hash':action['input_hash']},operation_id+':begin')
                 _,subject=adapter.read();cycle=subject['review_orchestration']['cycles'][-1]
-            stamp=now();action=orchestration_next(subject,stamp);cycle_id=cycle['cycle_id'] if cycle else 'final'
+            stamp=now() if stamp is None else stamp;action=orchestration_next(subject,stamp);cycle_id=cycle['cycle_id'] if cycle else 'final'
             if action['kind']=='finish-cycle':
-                adapter.event('orchestration-finish-cycle',{'cycle_id':cycle_id,'now_ms':now(),'input_hash':action['input_hash']},operation_id+':finish-cycle')
+                adapter.event('orchestration-finish-cycle',{'cycle_id':cycle_id,'now_ms':stamp,'input_hash':action['input_hash']},operation_id+':finish-cycle')
                 result={'advanced':True,'executed':False,'action':action,'recorded':True}
             else:
                 adapter.event('orchestration-claim-action',{'cycle_id':cycle_id,'action_id':operation_id,'now_ms':stamp,'input_hash':action['input_hash']},operation_id+':action-claim')

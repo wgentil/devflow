@@ -345,27 +345,40 @@ print(json.dumps(review_driver.advance_orchestration(Path(SESSION),json.loads(Pa
         run=read_current(root,run_id='run')['data']['runs']['run'];proof=run['verification_proofs'][result['result_ref']]
         self.assertEqual(proof['phase'],'RED');self.assertEqual(proof['target_outcomes']['retention'],'failed')
         self.assertEqual(len(run['review_orchestration']['cycles']),1)
-    def test_budget_expiring_between_pick_and_claim_returns_time_limit(self):
+    def budget_expiring_after_pick(self,steps_before,pick_number):
+        """Run one step whose clock is open until its Nth pick returns and expired from then on; the step must block, not raise."""
         from unittest.mock import patch
         from workflow_lib.storage_access import read_current
-        base,repo,root,request=self.owned_workflow(2)
-        driver=self.api()
-        first=driver.advance_orchestration(root,request,'budget-cycle')  # opens the cycle, so the next step reaches the claim
-        self.assertTrue(first['advanced'],first)
-        orchestration=read_current(root,run_id='run')['data']['runs']['run']['review_orchestration']
-        started,limit=orchestration['started_ms'],orchestration['policy']['max_elapsed_ms']
-        picked=[]
-        real=driver.orchestration_next
-        def pick(*args,**kwargs):
-            try:return real(*args,**kwargs)
-            finally:picked.append(1)
-        # The budget is still open at the second pick (the one the claim must match) and expired at the next read.
-        clock=lambda:started+limit-1 if len(picked)<2 else started+limit
-        with patch.object(driver,'now',clock),patch.object(driver,'orchestration_next',pick):
-            result=driver.advance_orchestration(root,request,'budget-race')
-        self.assertGreaterEqual(len(picked),2)
+        base,repo,root,request=self.owned_workflow(2);policy,backend=self.transport(root,base)
+        request['reviewers']={'item':{p:{'host':'codex','binding_id':'review-'+p,'actor_id':'review-'+p,
+            'session_id':'session-'+p,'estimated_cost':1} for p in ('code','test','architecture','security')}}
+        driver=self.api();real=driver.orchestration_next
+        with patch('workflow_lib.native_runtime.policy',return_value=policy),patch('workflow_lib.native_runtime.CodexBackend',backend):
+            for number in range(steps_before):
+                self.assertTrue(driver.advance_orchestration(root,request,'before-%d'%number)['advanced'])
+            orchestration=read_current(root,run_id='run')['data']['runs']['run']['review_orchestration']
+            started,limit=orchestration['started_ms'],orchestration['policy']['max_elapsed_ms']
+            picks=[]
+            def pick(*args,**kwargs):
+                try:return real(*args,**kwargs)
+                finally:picks.append(1)
+            clock=lambda:started+limit-1 if len(picks)<pick_number else started+limit
+            with patch.object(driver,'now',clock),patch.object(driver,'orchestration_next',pick):
+                result=driver.advance_orchestration(root,request,'budget-race')  # a raised WorkflowError fails the test
+        self.assertGreaterEqual(len(picks),pick_number)
         blocked=result['next_action']
         self.assertEqual((blocked['kind'],blocked['reason_code']),('blocked','TIME_LIMIT'),result)
+        return result
+    def test_budget_expiring_between_pick_and_claim_returns_time_limit(self):
+        result=self.budget_expiring_after_pick(1,2)  # step 1: the claim follows the second pick
+        self.assertEqual(result['action']['kind'],'rationale',result)
+    def test_budget_expiring_between_pick_and_begin_cycle_returns_time_limit(self):
+        result=self.budget_expiring_after_pick(0,2)  # step 0: the begin-cycle event follows the second pick
+        self.assertEqual(result['action']['kind'],'verify',result)
+    def test_budget_expiring_between_pick_and_finish_cycle_returns_time_limit(self):
+        result=self.budget_expiring_after_pick(12,2)  # step 12: the finish-cycle event follows the second pick
+        self.assertEqual(result['action']['kind'],'finish-cycle',result)
+        self.assertTrue(result['recorded'],result)
     def test_workflow_format1_executes_owned_red(self):self.workflow_baseline(1)
     def test_workflow_format2_executes_owned_red(self):self.workflow_baseline(2)
 
