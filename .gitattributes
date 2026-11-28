@@ -9,3 +9,6 @@ definitions/** text=auto eol=lf
 
 # Routed references use content-bound byte budgets and generated reports.
 docs/reference/** text=auto eol=lf
+
+# The uncached-protection oracle is hashed byte for byte; never convert its line endings.
+tests/fixtures/protected_changes_uncached_baseline.py.txt -text

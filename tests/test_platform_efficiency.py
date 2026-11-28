@@ -153,7 +153,8 @@ class VerifiedBlobReuseTests(unittest.TestCase):
         return repo
 
     def oracle(self):
-        raw=self.git(ROOT,'show','d221829aa4215db82229e6996fc73f56cbc3fb60:skills/workflow/scripts/workflow_lib/protected_changes.py').stdout
+        # Vendored byte-exact copy (git blob 133545f17d7ae609669faa5de4e91506f0fb9a1f): no git history needed.
+        raw=(ROOT/'tests/fixtures/protected_changes_uncached_baseline.py.txt').read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),'8b92d69f003497c6448a38b4eaa96c68416f83b690e240328eab1b0e7c95ba77')
         module=types.ModuleType('workflow_lib._perf6_uncached_baseline');module.__package__='workflow_lib'
         exec(compile(raw,'<approved-admission-uncached-protection>','exec'),module.__dict__)

@@ -8,10 +8,13 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'skills/workflow/scripts'))
 from test_hosts import host_state, attachment
+from host_isolation import isolate_hosts
 from workflow_lib.hosts import apply_host_event
 from workflow_lib.store import WorkflowError, read_state, transact
 
 class NativeModelTests(unittest.TestCase):
+    def setUp(self):
+        isolate_hosts(self)
     def backend(self):
         from workflow_lib.native_models import CodexBackend
         return CodexBackend
