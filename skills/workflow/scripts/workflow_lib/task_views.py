@@ -13,6 +13,7 @@ from .context_budget import decision_bytes, retrieval_limit
 from .context_artifacts import resolve_cached_units, store_context_artifact
 from .document_units import canonical, digest, document_path, prefetch_sources, select_document_units
 from .documentation import load_documentation_policy
+from .limits import brief_limit_fields, resolve_brief_budget
 from .specs import content_hash, render_spec, validate_spec
 from .store import WorkflowError
 
@@ -128,8 +129,9 @@ def _measure_view(envelope,task,max_bytes,omitted,*,optional_slices=(),details=N
 
 
 def build_task_view(run: dict, envelope: dict, selection: dict, sources: dict, policy: dict, *,
-                    root: Path | None, max_bytes: int = 20000, representation: str = 'markdown',
+                    root: Path | None, max_bytes: int | None = None, representation: str = 'markdown',
                     output_mode: str = 'full') -> dict:
+    max_bytes = resolve_brief_budget(max_bytes, run=run)
     if type(max_bytes) is not int or max_bytes <= 0 or representation not in {'markdown', 'json'} or output_mode not in {'full', 'refs'}:
         raise WorkflowError('CONTEXT_OPTIONS_INVALID', 'positive byte budget and supported representation/output mode required')
     spec = selection.get('spec')
@@ -233,6 +235,7 @@ def build_task_view(run: dict, envelope: dict, selection: dict, sources: dict, p
     if decision_bytes(result) > max_bytes:
         raise WorkflowError('CONTEXT_BUDGET_EXCEEDED', 'mandatory task context exceeds max_bytes', {
             'required_bytes': result['budget']['serialized_bytes'], 'max_bytes': max_bytes,
+            **brief_limit_fields(max_bytes, result['budget']['serialized_bytes'], run=run),
             'phase':'composition','component_bytes':result['budget']['component_bytes'],
             'artifact_refs': refs or {sid: source['path'] for sid, source in sources.items()},
             'action': 'Rescope the task or explicitly increase the context byte budget; do not truncate required facts.'})
@@ -240,10 +243,12 @@ def build_task_view(run: dict, envelope: dict, selection: dict, sources: dict, p
 
 
 def prepare_task_view(root: Path, run: dict, envelope: dict, item_ids: list[str], *, stage: str = 'implementation',
-                      max_bytes: int = 20000, representation: str = 'markdown', output_mode: str = 'full', state: dict | None = None) -> dict:
+                      max_bytes: int | None = None, representation: str = 'markdown', output_mode: str = 'full', state: dict | None = None) -> dict:
     """Safe direct entry; authoritative preflight remains outside composition."""
-    from .context_preparation import prepare_context,compose_prepared,assert_preparation_current,finish_prepared
+    from .context_preparation import prepare_context,compose_prepared,assert_preparation_current,finish_prepared,add_limit_fields
     prepared=prepare_context(root,run,envelope,item_ids,stage=stage,state=state,max_bytes=max_bytes,representation=representation,output_mode=output_mode)
-    result=compose_prepared(prepared.payload)
+    try:result=compose_prepared(prepared.payload)
+    except WorkflowError as exc:
+        add_limit_fields(exc.details,exc.code,prepared);raise
     assert_preparation_current(root,prepared,prepared._state)
     return finish_prepared(prepared,result)

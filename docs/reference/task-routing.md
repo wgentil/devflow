@@ -100,7 +100,7 @@ remain partial/blocked. Worker text is navigation, never verification proof or a
 trusted model observation; ordinary verification and independent review still apply.
 
 One complete task view is sent once, without duplicate skill preloads. Known
-UTF-8 configuration/prompt bytes are bounded at 20,000 by default. Hidden host
+UTF-8 configuration/prompt bytes are bounded by the shared `context.brief_max_bytes` budget (65,536 by default). Hidden host
 context, provider tokens and unknown usage remain outside that measurement;
 smaller input/output alone does not establish success or savings.
 

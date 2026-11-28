@@ -9,6 +9,9 @@ from .store import WorkflowError, _atomic_json
 from .hook_envelopes import project_control, HOST_OMITTED, HOST_MESSAGE, has_body_collections
 
 
+BUDGET_FIELDS=('required_bytes','max_bytes','component_bytes','limit','measured','effective','source','setting')
+
+
 def evaluate(project_dir, session_id, event, task_id=None):
     if event == 'Stop':return {'status':'inactive','reason_code':'PAUSE_ALLOWED'}
     try: project=discover_project(Path(project_dir))
@@ -84,7 +87,7 @@ def evaluate(project_dir, session_id, event, task_id=None):
         return {'status':'inactive','reason_code':'BRIEF_UNCHANGED'}
     except WorkflowError as exc:
         return {'status':'block','reason_code':exc.code,'message':str(exc),'evidence_refs':['journal:'+binding['run_id']],
-            **({k:exc.details[k] for k in ('required_bytes','max_bytes','component_bytes') if k in exc.details}
+            **({k:exc.details[k] for k in BUDGET_FIELDS if k in exc.details}
                if exc.code=='CONTEXT_BUDGET_EXCEEDED' else {})}
     if event != 'SessionStart' and prior.get('fingerprint') == brief['fingerprint']:return {'status':'inactive','reason_code':'BRIEF_UNCHANGED'}
     from .context_checkpoints import checkpoint_read
@@ -96,22 +99,27 @@ def evaluate(project_dir, session_id, event, task_id=None):
             recovery_reason='session-start' if event == 'SessionStart' else None)
     except WorkflowError as exc:
         return {'status':'block','reason_code':exc.code,'message':str(exc),
-            **({k:exc.details[k] for k in ('required_bytes','max_bytes','component_bytes') if k in exc.details}
+            **({k:exc.details[k] for k in BUDGET_FIELDS if k in exc.details}
                if exc.code=='CONTEXT_BUDGET_EXCEEDED' else {})}
     context_limit=brief['budget']['max_bytes']
+    from .limits import effective_limit,settings_for,limit_error
+    try:wire=effective_limit('hook.wire_max_bytes',settings=settings_for(state),run=state.get('runs',{}).get(binding['run_id']))
+    except WorkflowError:wire=effective_limit('hook.wire_max_bytes')
     fingerprint=brief['fingerprint']
     checkpoint_id=brief['checkpoint']['id']
     encoded=json.dumps(brief,separators=(',',':'))
     if ('work_items' in brief or 'implementation_contracts' in brief or has_body_collections(brief)
-            or len(encoded.encode()) > 8192):
+            or len(encoded.encode()) > wire['value']):
         from .context_artifacts import store_context_artifact
         ref=store_context_artifact(root,brief,{'binding_id':binding['binding_id'],'revision':binding['revision']})
         brief=project_control(brief,omitted=HOST_OMITTED)
         brief.update(reason_code='FULL_CONTEXT_REFERENCE',context_complete=False,artifact_ref=ref,
             message=HOST_MESSAGE)
         from .context_budget import reserved_wire_bytes
-        if reserved_wire_bytes(brief,context_limit) > 8192:
-            return {'status':'block','reason_code':'HOOK_OUTPUT_OVERFLOW','message':'Mandatory control state exceeds inline budget; inspect host brief.'}
+        reserved=reserved_wire_bytes(brief,context_limit)
+        if reserved > wire['value']:
+            return {'status':'block','reason_code':'HOOK_OUTPUT_OVERFLOW','message':'Mandatory control state exceeds inline budget; inspect host brief.',
+                **limit_error('HOOK_OUTPUT_OVERFLOW','hook.wire_max_bytes',reserved,wire,'').details}
     path.parent.mkdir(parents=True,exist_ok=True)
     _atomic_json(path,{'fingerprint':fingerprint,'checkpoint_id':checkpoint_id,'inputs':inputs.get('current')})
     from uuid import uuid4

@@ -79,7 +79,10 @@ remain in the verified artifact. Agents load the verified full artifact before w
 hydrates complete context for internal/native consumers; summary rows grant no
 execution or completion authority. Attempt, stage, package, clarification and
 blocking decisions stay inline. [Wire fields and recovery](../context-efficiency.md#hook-body-references)
-retain the 8,192-byte cap, artifact checks and ordinary gates.
+retain the 8,192-byte cap, artifact checks and ordinary gates. The cap and the
+Claude adapter's input cap and helper timeout come from the
+[limits registry](limits.md), so a project's committed settings apply to them; a
+brief over `context.brief_max_bytes` is refused with the limit fields.
 
 ## Review phase evidence at completion
 

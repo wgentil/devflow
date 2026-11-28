@@ -48,9 +48,15 @@ view includes task requirements and criteria, every applicable governing rule,
 stage documentation and supported dependency closure. Live spec-pair and governing
 checks run before cache reuse. Missing required sources or stale plans fail.
 
-Run/lifecycle/task views default to 20,000 exact UTF-8 bytes including envelope overhead.
-Attached host briefs and their CLI, native and delegation mirrors share a 65,536-byte default;
-`--max-bytes` explicitly overrides it. Optional omissions are named; required
+Every brief path shares one budget, `context.brief_max_bytes`, of 65,536 exact UTF-8
+bytes including envelope overhead: `run next/retry/reverify/brief`, `host brief`,
+prepare-context, attached host briefs and the native and delegation mirrors. A
+project raises it (up to 1,048,576) with a committed `docs/devflow-settings.json`
+change, with no source edit or plugin patch (see
+[limits](reference/limits.md)). `--max-bytes` overrides it for one call. A
+refusal names the limit, the measured and effective values, the source and the
+setting. Settings that cannot be read leave the default and the run's overrides;
+a brief is never refused for that. Optional omissions are named; required
 overflow returns references and a rescoping action. Bytes/4 is a token estimate
 only. Hidden host instructions, unrelated reads and history are outside coverage.
 
@@ -135,13 +141,14 @@ digests share the same helper boundaries. Offline regression checks use this
 pipeline without provider calls. No Git hooks or user
 configuration are installed, and hooks never launch model/provider work.
 
-Interactive defaults are a five-second deadline and an 8,192-byte inline result
-budget. The internal runner accepts explicit recorded overrides (1,024–1,048,576
+Interactive defaults are a five-second deadline (`hook.worker_deadline_seconds`) and
+an 8,192-byte inline result budget (`hook.wire_max_bytes`; `HOOK_OUTPUT_OVERFLOW`
+names it). The internal runner accepts explicit recorded overrides (1,024–1,048,576
 output bytes and up to 3,600 seconds). Process-tree cleanup follows timeout or
 overflow. Results record effective limits, elapsed time, exact output bytes,
 input/config/source identities and complete artifact references. Large prepared
 views use verified body references; internal callers hydrate the complete result.
-The fixed wrapper reserve is 768 bytes within the 8,192-byte default wire cap.
+The fixed wrapper reserve (`hook.wire_reserve_bytes`) is 768 bytes within the 8,192-byte default wire cap.
 
 Prepared results are validated against the original parent snapshot before timing
 metadata is finalized. Nested context, preparation identities, source hashes,
@@ -213,7 +220,7 @@ changing the operation. See [measurement limits](usage.md#context-measurements).
 
 Routed workers receive task facts and the required output alongside the existing
 complete task view. Known configuration, agent description and turn JSON/text
-bytes count toward the shared host default 65,536-byte budget. Required skill bodies
+bytes count toward the shared `context.brief_max_bytes` budget (65,536 by default). Required skill bodies
 already belong to that view, so additional caller preloads are rejected; optional
 skills are not preloaded automatically. Host-internal instructions remain unknown.
 

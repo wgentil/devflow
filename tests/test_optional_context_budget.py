@@ -22,10 +22,10 @@ class OptionalContextBudgetTests(unittest.TestCase):
         transact(self.root,state['version'],'optional-fixture',{'kind':'fixture','payload':{'runs':runs}})
         return run
     def view(self,run):
-        envelope=assemble_brief(run,run['context'],run['plan']['stage'],['W1'],20000)
+        envelope=assemble_brief(run,run['context'],run['plan']['stage'],['W1'],65536)
         return prepared_context(self.root,run,envelope,['W1'],stage='implementation')
     def test_cli_drops_optional_slice_when_only_combined_view_overflows(self):
-        self.configure(10000)
+        self.configure(55000)
         path=Path(__file__).resolve().parents[1]/'skills/workflow/scripts/run.py'
         spec=importlib.util.spec_from_file_location('optional_entry',path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
         output=io.StringIO()
@@ -41,7 +41,7 @@ class OptionalContextBudgetTests(unittest.TestCase):
         self.assertEqual(parts['serialized_bytes'],len(canonical(value)))
         self.assertEqual(sum(n for key,n in parts.items() if key!='serialized_bytes'),len(canonical(value)))
     def test_required_slice_remains_mandatory_when_optional_is_also_present(self):
-        run=self.configure(1000,required='REQUIRED'*1600)
+        run=self.configure(1000,required='REQUIRED'*6900)
         with self.assertRaises(WorkflowError) as caught:self.view(run)
         self.assertEqual(caught.exception.code,'CONTEXT_BUDGET_EXCEEDED')
         self.assertGreater(caught.exception.details['required_bytes'],20000)

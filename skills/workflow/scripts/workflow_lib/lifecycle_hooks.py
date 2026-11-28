@@ -13,10 +13,24 @@ from .context_budget import wire_decision_bytes
 from .document_units import canonical, digest
 from .hook_envelopes import project_control, load_control, HOST_MESSAGE, has_body_collections
 from .process_transport import JsonLineProcess
+from .limits import LIMITS, limit_error, resolve_brief_budget
 from .store import WorkflowError
 from .subprocess_env import minimal_env
 
 WORKER_PATH = Path(__file__).resolve().parents[1] / 'context_hooks.py'
+WIRE_MAX_BYTES = LIMITS['hook.wire_max_bytes'].default
+WIRE_RESERVE_BYTES = LIMITS['hook.wire_reserve_bytes'].default
+WORKER_DEADLINE_SECONDS = LIMITS['hook.worker_deadline_seconds'].default
+
+
+def _wire_overflow(measured, max_bytes, **extra):
+    """HOOK_OUTPUT_OVERFLOW with the limit fields; a caller bound other than the registry default is an argument."""
+    effective = {'value': max_bytes, 'source': 'default' if max_bytes == WIRE_MAX_BYTES else 'argument',
+                 'setting': LIMITS['hook.wire_max_bytes'].setting}
+    return limit_error('HOOK_OUTPUT_OVERFLOW', 'hook.wire_max_bytes', measured, effective,
+                       'Mandatory hook control exceeds the wire bound.').details | extra
+
+
 OPERATIONS = {'prepare-context', 'invalidate-context', 'plan-validation', 'digest-verification', 'check-context-regressions'}
 
 
@@ -41,8 +55,8 @@ def _finish(body, name, request, started, deadline_seconds, max_bytes, required)
     return body
 
 
-def _dispatch_worker(name: str, request: dict, *, deadline_seconds: float = 5,
-                       max_bytes: int = 8192, required: bool = False) -> dict:
+def _dispatch_worker(name: str, request: dict, *, deadline_seconds: float = WORKER_DEADLINE_SECONDS,
+                       max_bytes: int = WIRE_MAX_BYTES, required: bool = False) -> dict:
     started = time.monotonic()
     body = {'status': 'block', 'reason_code': 'HOOK_INPUT_INVALID'}
     valid = (name in OPERATIONS and isinstance(request, dict)
@@ -72,7 +86,7 @@ def _dispatch_worker(name: str, request: dict, *, deadline_seconds: float = 5,
                     from .hook_regressions import validate_reply
                     validate_reply(request,body,regression_policy)
             if len(canonical(body)) > max_bytes:
-                body = {'status': 'block', 'reason_code': 'HOOK_OUTPUT_OVERFLOW'}
+                body = {'status': 'block', 'reason_code': 'HOOK_OUTPUT_OVERFLOW', 'details': _wire_overflow(len(canonical(body)), max_bytes)}
         except WorkflowError as exc:
             body = {'status':'block','reason_code':exc.code,'details':exc.details}
         except TimeoutError:
@@ -81,7 +95,8 @@ def _dispatch_worker(name: str, request: dict, *, deadline_seconds: float = 5,
             body = {'status': 'block', 'reason_code': 'HOOK_OUTPUT_INVALID'}
     result = _finish(body, name, request, started, deadline_seconds, max_bytes, required)
     if valid and result['output_bytes'] > max_bytes:
-        result = _finish({'status': 'block', 'reason_code': 'HOOK_OUTPUT_OVERFLOW'}, name, request,
+        result = _finish({'status': 'block', 'reason_code': 'HOOK_OUTPUT_OVERFLOW',
+                          'details': _wire_overflow(result['output_bytes'], max_bytes)}, name, request,
                           started, deadline_seconds, max_bytes, required)
     if isinstance(request, dict) and isinstance(request.get('root'), str):
         from .context_metrics import record_context_measurement
@@ -130,7 +145,7 @@ def execute_hook(name: str, request: dict, *, max_bytes: int, deadline_seconds: 
     body = {'status': 'allow', 'reason_code': 'HOOK_COMPLETE', 'result': result,
             'source_hashes': source_hashes, 'configuration_hash': config_hash, 'artifact_refs': []}
     if ('work_items' in result or 'implementation_contracts' in result or has_body_collections(result)
-            or len(canonical(body)) > max_bytes - 768):
+            or len(canonical(body)) > max_bytes - WIRE_RESERVE_BYTES):
         ref = store_context_artifact(root, result, {'hook': name, 'request_hash': digest(request)})
         # Keep current control-state decisions visible beside the complete artifact.
         envelope = project_control(result)
@@ -138,12 +153,13 @@ def execute_hook(name: str, request: dict, *, max_bytes: int, deadline_seconds: 
         body['artifact_refs'] = [ref]
         if has_body_collections(result):
             body['message'] = HOST_MESSAGE
-        if wire_decision_bytes(body, result) > max_bytes - 768:
-            raise WorkflowError('HOOK_OUTPUT_OVERFLOW', 'mandatory hook control envelope exceeds output budget', {'artifact_refs': [ref]})
+        if wire_decision_bytes(body, result) > max_bytes - WIRE_RESERVE_BYTES:
+            raise WorkflowError('HOOK_OUTPUT_OVERFLOW', 'mandatory hook control envelope exceeds output budget',
+                                _wire_overflow(wire_decision_bytes(body, result), max_bytes, artifact_refs=[ref]))
     return body
 
 
-def _prepared_response(root,prepared,*,deadline_seconds=5,max_bytes=8192,required=True):
+def _prepared_response(root,prepared,*,deadline_seconds=WORKER_DEADLINE_SECONDS,max_bytes=WIRE_MAX_BYTES,required=True):
     from .context_transport import store_preparation,remove_preparation
     from .context_preparation import assert_preparation_current,finish_prepared
     assert_preparation_current(root,prepared,prepared._state,phase='preflight')
@@ -178,12 +194,12 @@ def _prepared_response(root,prepared,*,deadline_seconds=5,max_bytes=8192,require
                 if size==response['output_bytes']:break
                 response['output_bytes']=size
             if wire_decision_bytes(response,result)>max_bytes:
-                raise WorkflowError('HOOK_OUTPUT_OVERFLOW','Prepared hook control envelope exceeds its output bound.')
+                raise WorkflowError('HOOK_OUTPUT_OVERFLOW','Prepared hook control envelope exceeds its output bound.',_wire_overflow(wire_decision_bytes(response,result),max_bytes))
         return response
     finally:remove_preparation(root,reference)
 
 
-def run_lifecycle_hook(name: str, request: dict, *, deadline_seconds: float=5,max_bytes: int=8192,required: bool=False)->dict:
+def run_lifecycle_hook(name: str, request: dict, *, deadline_seconds: float=WORKER_DEADLINE_SECONDS,max_bytes: int=WIRE_MAX_BYTES,required: bool=False)->dict:
     if name!='prepare-context' or not isinstance(request,dict):
         return _dispatch_worker(name,request,deadline_seconds=deadline_seconds,max_bytes=max_bytes,required=required)
     started=time.monotonic()
@@ -193,7 +209,7 @@ def run_lifecycle_hook(name: str, request: dict, *, deadline_seconds: float=5,ma
         root=Path(request['root']).resolve();state=read_current(root,run_id=request.get('run_id'),binding_id=request.get('envelope',{}).get('binding_id'));run=state['data'].get('runs',{}).get(request.get('run_id'))
         if not run:raise WorkflowError('RUN_NOT_FOUND','Context preparation needs a current run.')
         prepared=prepare_context(root,run,request.get('envelope',{}),request.get('item_ids',[]),stage=request.get('stage','implementation'),
-            state=state,max_bytes=request.get('context_max_bytes',20000),representation=request.get('representation','markdown'),output_mode=request.get('output_mode','full'))
+            state=state,max_bytes=request.get('context_max_bytes'),representation=request.get('representation','markdown'),output_mode=request.get('output_mode','full'))
         try:return _prepared_response(root,prepared,deadline_seconds=deadline_seconds,max_bytes=max_bytes,required=required)
         finally:prepared.release()
     except (WorkflowError,KeyError,OSError,TypeError,ValueError) as exc:
@@ -205,8 +221,8 @@ class CompositionUnchanged(Exception):
 
 
 def prepared_context(root: Path, run: dict, envelope: dict, item_ids: list[str], *, stage: str,
-                      max_bytes: int=20000,representation: str='markdown',output_mode: str='full',state: dict|None=None,prepared=None,on_prepared=None,checkpoint_operation=None,composition_inputs=None)->dict:
-    from .context_preparation import prepare_context,_require,normalize_stage,_accept_run,PreparedContext
+                      max_bytes: int|None=None,representation: str='markdown',output_mode: str='full',state: dict|None=None,prepared=None,on_prepared=None,checkpoint_operation=None,composition_inputs=None)->dict:
+    from .context_preparation import prepare_context,_require,normalize_stage,_accept_run,PreparedContext,add_limit_fields
     _require(not (prepared is not None and state is not None),'Supply state or prepared context, not both.')
     owns_preparation=prepared is None
     if prepared is None:prepared=prepare_context(root,run,envelope,item_ids,stage=stage,state=state,max_bytes=max_bytes,representation=representation,output_mode=output_mode,checkpoint_operation=checkpoint_operation)
@@ -216,7 +232,7 @@ def prepared_context(root: Path, run: dict, envelope: dict, item_ids: list[str],
         _require(prepared.scope['stage']==normalize_stage(stage) and prepared.scope['attempt_id']==(run.get('active_attempt') or {}).get('token'),'Prepared task stage or attempt differs.')
         _require(prepared.source_bindings.get('envelope_hash')==digest(envelope)
             and prepared.scope['run_id']==run['id'] and prepared.scope['item_ids']==item_ids
-            and prepared.scope['context_max_bytes']==max_bytes and prepared.scope['representation']==representation and prepared.scope['output_mode']==output_mode,
+            and prepared.scope['context_max_bytes']==resolve_brief_budget(max_bytes,data=prepared._state['data'],run=run) and prepared.scope['representation']==representation and prepared.scope['output_mode']==output_mode,
             'Prepared scope differs from this context request.')
     try:
         if owns_preparation and composition_inputs is not None:
@@ -230,7 +246,7 @@ def prepared_context(root: Path, run: dict, envelope: dict, item_ids: list[str],
                 assert_preparation_current(root,prepared,prepared._state)
                 raise CompositionUnchanged()
         response=_prepared_response(root,prepared)
-        if response['status']!='allow':raise WorkflowError(response['reason_code'],'Required context preparation failed.',{'phase':'composition','hook':response,**response.get('details',{})})
+        if response['status']!='allow':raise WorkflowError(response['reason_code'],'Required context preparation failed.',add_limit_fields({'phase':'composition','hook':response,**response.get('details',{})},response['reason_code'],prepared))
         authority={**prepared.payload['envelope'],'preparation':{**prepared.payload['envelope']['preparation'],
             'journal_version':prepared.journal_version,'binding_hash':prepared.binding_hash}}
         result=load_control(root,response['result'],expected=authority,prepared=prepared,finished=True)

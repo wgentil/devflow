@@ -5,6 +5,11 @@
   "details": {
     "required_bytes": 40130,
     "max_bytes": 20000,
+    "limit": "context.brief_max_bytes",
+    "measured": 40130,
+    "effective": 20000,
+    "source": "project",
+    "setting": "context.brief_max_bytes",
     "phase": "composition",
     "component_bytes": {
       "requirements": 37090,

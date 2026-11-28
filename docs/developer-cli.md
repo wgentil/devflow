@@ -17,7 +17,7 @@ identity returns full context even when given an old checkpoint ID.
 
 Preparation runs live journal/input preflight before dispatching its scoped worker.
 The internal Python lifecycle runner defaults to five seconds and 8,192 output
-bytes. Required preparation stops on errors; advisory diagnostics preserve verifier
+bytes (`hook.worker_deadline_seconds`, `hook.wire_max_bytes`). Required preparation stops on errors; advisory diagnostics preserve verifier
 outcomes. See [hook limits and behavior](context-efficiency.md#portable-lifecycle-hooks).
 
 Context hooks return `work_items` as ID/body-hash rows with `work_item_count`;
@@ -666,8 +666,9 @@ helper calls remain live-validating; no trusted-snapshot CLI flag is provided.
 A selected-item `run brief` scopes latest attempts to the selected work and its
 dependencies. `budget.component_bytes` reports actual UTF-8 wire costs. On
 `CONTEXT_BUDGET_EXCEEDED`, inspect `required_bytes`, `max_bytes`, `phase`,
-`component_bytes` and `action`. Explicit `run next/brief --max-bytes` can raise
-that request's context allowance; otherwise reduce task scope without omitting
+`component_bytes`, `action` and the limit fields (`limit`, `measured`, `effective`,
+`source`, `setting`). Raise the project's `context.brief_max_bytes` in the committed
+settings, or pass `run next/brief --max-bytes` for that request; otherwise reduce task scope without omitting
 required rules. No journal archive/compaction command is provided by this change.
 
 See the [synthetic required-overflow response](examples/context-preparation-diagnostics.json)

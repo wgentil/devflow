@@ -7,7 +7,9 @@ from .document_units import canonical
 from .store import WorkflowError
 
 
-DEFAULT_HOST_CONTEXT_MAX_BYTES = 65536
+from .limits import LIMITS
+
+DEFAULT_HOST_CONTEXT_MAX_BYTES = LIMITS['context.brief_max_bytes'].default
 
 
 def retrieval_limit(sources):

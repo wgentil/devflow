@@ -1,5 +1,5 @@
 """Read-only task completion and compact resume policy shared by both hosts."""
-from .context_budget import DEFAULT_HOST_CONTEXT_MAX_BYTES
+from .limits import resolve_brief_budget
 from copy import deepcopy
 import hashlib
 import json
@@ -152,9 +152,10 @@ def check_completion(state: dict, binding: dict, task_id: str, live: bool = True
 
 
 def host_brief(state: dict, binding: dict, *, control_root: Path | None = None,
-               max_bytes: int = DEFAULT_HOST_CONTEXT_MAX_BYTES, representation: str = 'markdown', output_mode: str = 'full',
+               max_bytes: int | None = None, representation: str = 'markdown', output_mode: str = 'full',
                stage_override: str | None = None,authoritative_state:dict|None=None,preparation_consumer=None,checkpoint_operation=None,composition_inputs=None) -> dict:
     run=state.get('runs',{}).get(binding['run_id'],{})
+    max_bytes=resolve_brief_budget(max_bytes,data=state,run=run)
     tasks=[t for t in state.get('host_tasks',{}).values() if t['binding_id']==binding['binding_id']]
     selected={t.get('item_id') for t in tasks if t.get('revision')==binding['revision']}
     if binding.get('item_id'):selected.add(binding['item_id'])

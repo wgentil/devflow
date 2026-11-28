@@ -29,7 +29,7 @@ class ContextBudgetTests(unittest.TestCase):
             value=self.f.build(representation=representation);text=canonical(value).decode()
             self.assertIn('Preserve the unknown shared decision.',text);self.assertNotIn('Unselected requirement',text)
     def test_large_required_rule_remains_blocking(self):
-        (self.f.root/'rules.md').write_text('# Rules\n## G1: Safety\n'+'必須'*10000+'\n## G2: Optional\nOther',encoding='utf-8')
+        (self.f.root/'rules.md').write_text('# Rules\n## G1: Safety\n'+'必須'*11667+'\n## G2: Optional\nOther',encoding='utf-8')
         with self.assertRaises(WorkflowError) as caught:self.f.build()
         self.assertEqual(caught.exception.code,'CONTEXT_BUDGET_EXCEEDED')
         self.assertGreater(caught.exception.details['component_bytes']['governing'],20000)

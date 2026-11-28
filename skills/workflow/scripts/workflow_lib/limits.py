@@ -104,11 +104,27 @@ def _unavailable(reason):
     return {'unavailable': True, 'reason': reason}
 
 
-def _git(repo, *args):
-    return subprocess.run(['git', *args], cwd=repo, capture_output=True, env=minimal_env())
+def _git(repo, *args, runner=None):
+    return (runner or subprocess.run)(['git', *args], cwd=repo, capture_output=True, env=minimal_env())
 
 
-def load_project_settings(repo: Path) -> dict:
+def project_settings_at(directory: Path, *, runner=None) -> dict:
+    """Settings of the repository that contains ``directory``; none readable means ``unavailable``.
+
+    ``runner`` replaces ``subprocess.run`` for the git calls, for a caller that owns its own process wrapper."""
+    directory = Path(directory)
+    if not directory.is_dir():
+        return _unavailable('the repository location is not a readable directory')
+    try:
+        top = _git(directory, 'rev-parse', '--show-toplevel', runner=runner)
+    except OSError as exc:
+        return _unavailable(f'git could not run ({exc.__class__.__name__})')
+    if top.returncode != 0 or not top.stdout.strip():
+        return _unavailable('the directory is not inside a Git repository')
+    return load_project_settings(Path(top.stdout.decode('utf-8', 'replace').strip()), runner=runner)
+
+
+def load_project_settings(repo: Path, *, runner=None) -> dict:
     """The settings committed at HEAD. A working-tree copy that differs is ignored and reported as ``uncommitted``.
 
     A repository or git that cannot be read returns ``{'unavailable': True, 'reason': ...}``; a path that is simply
@@ -117,17 +133,17 @@ def load_project_settings(repo: Path) -> dict:
     if not repo.is_dir():
         return _unavailable('the repository location is not a readable directory')
     try:
-        listing = _git(repo, 'ls-tree', '--name-only', 'HEAD', '--', SETTINGS_PATH)
+        listing = _git(repo, 'ls-tree', '--name-only', 'HEAD', '--', SETTINGS_PATH, runner=runner)
         if listing.returncode != 0:
             return _unavailable('git cannot read HEAD in the repository (not a repository or no commit)')
         working_exists = (repo / SETTINGS_PATH).is_file()
         if not listing.stdout.strip():
             return {'uncommitted': True} if working_exists else {}
-        blob = _git(repo, 'cat-file', 'blob', f'HEAD:{SETTINGS_PATH}')
+        blob = _git(repo, 'cat-file', 'blob', f'HEAD:{SETTINGS_PATH}', runner=runner)
         if blob.returncode != 0:
             return _unavailable('git cannot read the committed settings file')
         # git applies its line-ending filters, so core.autocrlf checkouts are not reported as edits.
-        differs = _git(repo, 'diff', '--quiet', 'HEAD', '--', SETTINGS_PATH).returncode != 0
+        differs = _git(repo, 'diff', '--quiet', 'HEAD', '--', SETTINGS_PATH, runner=runner).returncode != 0
     except OSError as exc:
         return _unavailable(f'git could not run ({exc.__class__.__name__})')
     try:
@@ -172,3 +188,29 @@ def effective_limits(settings: dict | None, run: dict | None) -> dict:
 def limit_error(code: str, name: str, measured: int, effective: dict, message: str) -> WorkflowError:
     return WorkflowError(code, message, {'limit': name, 'measured': measured, 'effective': effective['value'],
                                          'source': effective['source'], 'setting': effective['setting']})
+
+
+def resolve_brief_budget(max_bytes: int | None, *, data: dict | None = None, run: dict | None = None) -> int:
+    """The byte budget for one brief: an explicit value, else the effective ``context.brief_max_bytes``.
+
+    Project settings that are unavailable or uncommitted fall back to the default and the run's overrides; a brief is
+    never refused because the settings file cannot be read."""
+    if max_bytes is not None:
+        return max_bytes
+    settings = settings_for(data) if isinstance(data, dict) else {}
+    return effective_limit('context.brief_max_bytes', settings=settings, run=run)['value']
+
+
+def brief_limit_fields(max_bytes: int, measured: int, *, data: dict | None = None, run: dict | None = None) -> dict:
+    """The limit_error fields for a brief refused at ``max_bytes``.
+
+    The source is the one that supplies ``max_bytes`` today; a value that matches none of them was passed explicitly
+    (``argument``). Settings that cannot be read leave the default and the run's overrides."""
+    try:
+        settings = settings_for(data) if isinstance(data, dict) else {}
+    except WorkflowError:
+        settings = {}
+    effective = effective_limit('context.brief_max_bytes', settings=settings, run=run)
+    if effective['value'] != max_bytes:
+        effective = {**effective, 'value': max_bytes, 'source': 'argument'}
+    return limit_error('CONTEXT_BUDGET_EXCEEDED', 'context.brief_max_bytes', measured, effective, '').details

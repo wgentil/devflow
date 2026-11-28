@@ -19,7 +19,7 @@
   },
   "schema_version": 1,
   "stage_load_bytes": {
-    "acceptance": 12039,
+    "acceptance": 12229,
     "build-work": 11133,
     "context": 6499,
     "implementation": 11133,
@@ -33,9 +33,9 @@
     "review-work": 10150,
     "specification": 9858,
     "specify": 9858,
-    "stats": 7981,
+    "stats": 8027,
     "ux-reviewer": 6825,
-    "workflow": 12039
+    "workflow": 12229
   },
   "unit_bytes": {
     "common#1e6f0adae858d8e7": 3853,
@@ -101,7 +101,7 @@
     "guide.ux-reviewer.2#c60d72843aca9d51": 227,
     "guide.ux-reviewer.3#547a7a3be20dff74": 1225,
     "guide.ux-reviewer.4#ac4094c509328317": 472,
-    "guide.workflow#9e07883791b13172": 1845,
+    "guide.workflow#9e07883791b13172": 2035,
     "guide.workflow.10#f8f9bc5f244b2981": 113,
     "guide.workflow.11#e51607672fb9549d": 3024,
     "guide.workflow.12#1757cf0219546475": 171,
@@ -142,7 +142,7 @@
     "review.findings#06fa852c61e0e0ac": 503,
     "routing.escalation#8b77941fdf1f0989": 1579,
     "routing.host-controls#85503ba0e4c8d586": 1701,
-    "routing.outcomes#9e7b29b98e841dd6": 1628,
+    "routing.outcomes#9e7b29b98e841dd6": 1674,
     "routing.task-decisions#c888a6b16adcb56f": 2291,
     "setup.approval#c627a7acf47a5d98": 1149,
     "skill.build-work#1e6f0adae858d8e7": 3621,

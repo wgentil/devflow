@@ -17,5 +17,12 @@ and the approval, then record the accepted value in the `run.limit.overridden`
 event. The journal reducer only stores it, so replay never depends on the
 settings at `HEAD`. Journals written before these events replay unchanged.
 
+The brief budget `context.brief_max_bytes` is the single default for every
+context and host brief path; the hook wire bound, its reserve and deadline, and
+the Claude adapter's input cap and helper timeout are read from the same
+registry. The adapter reads the settings of the repository at the hook's `cwd`.
+Unreadable or uncommitted settings leave the defaults and run overrides, never a
+refusal.
+
 See [project limits](../setup-and-usage.md#project-limits-and-run-overrides) for
 the file format and commands, and the [example](../examples/devflow-settings.json).

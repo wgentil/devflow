@@ -7,6 +7,7 @@ import re
 import time
 from .document_units import canonical,digest,document_path,prefetch_sources
 from .store import WorkflowError
+from .limits import brief_limit_fields,resolve_brief_budget
 from .storage_access import read_current
 from .stored_records import working_identity
 from .repo_input_gate import preflight_inputs
@@ -125,7 +126,7 @@ def prepare_context(root,run,envelope,item_ids,**options):
 
 
 def _prepare_context(root:Path,run:dict,envelope:dict,item_ids:list[str],*,stage:str,state:dict|None=None,
-                    max_bytes:int=20000,representation:str='markdown',output_mode:str='full',checkpoint_operation=None)->PreparedContext:
+                    max_bytes:int|None=None,representation:str='markdown',output_mode:str='full',checkpoint_operation=None)->PreparedContext:
     started=time.monotonic();root=Path(root).resolve()
     borrowed_read_ms=state.get('_context_read_ms',0) if state is not None else 0
     state=read_current(root,run_id=run['id'],binding_id=envelope.get('binding_id')) if state is None else state
@@ -135,6 +136,7 @@ def _prepare_context(root:Path,run:dict,envelope:dict,item_ids:list[str],*,stage
     validated_files=_validated_governing_files(data)
     actual=data.get('runs',{}).get(run['id'])
     _require(isinstance(actual,dict),'Context preparation needs a current run.','RUN_NOT_FOUND');_accept_run(actual,run)
+    max_bytes=resolve_brief_budget(max_bytes,data=data,run=actual)
     from .action_policy import subject_decision, require_action
     action = 'dispatch' if stage in {'implementation', 'build'} else 'review-report'
     for item_id in item_ids or [None]:
@@ -303,8 +305,19 @@ def finish_prepared(prepared,result,worker_ms=0):
         'journal_version':prepared.journal_version,'binding_hash':prepared.binding_hash}
     result=_measure_view({k:v for k,v in result.items() if k!='task_view'},result['task_view'],prepared.scope['context_max_bytes'],result.get('budget',{}).get('optional_omitted',[]),optional_slices=prepared.payload['selection'].get('optional_slices',[]))
     from .context_budget import decision_bytes
-    _require(decision_bytes(result)<=prepared.scope['context_max_bytes'],'Prepared context exceeds its byte budget.','CONTEXT_BUDGET_EXCEEDED')
+    measured=decision_bytes(result)
+    if measured>prepared.scope['context_max_bytes']:
+        exc=WorkflowError('CONTEXT_BUDGET_EXCEEDED','Prepared context exceeds its byte budget.',{'required_bytes':measured,'max_bytes':prepared.scope['context_max_bytes'],'phase':'preflight','action':'Retry preparation from current authoritative inputs.'})
+        add_limit_fields(exc.details,exc.code,prepared);raise exc
     return result
+
+
+def add_limit_fields(details,code,prepared):
+    """A refused brief names the limit, the measured and effective values, their source and the setting."""
+    if code!='CONTEXT_BUDGET_EXCEEDED' or type(details.get('required_bytes')) is not int:return details
+    data=prepared._state['data']
+    details.update(brief_limit_fields(prepared.scope['context_max_bytes'],details['required_bytes'],data=data,run=data.get('runs',{}).get(prepared.scope['run_id'])))
+    return details
 
 
 def normalize_stage(stage):

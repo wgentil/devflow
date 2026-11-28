@@ -1,0 +1,261 @@
+"""AUT-1: one registered brief budget on every brief path; the hook and the Claude adapter read the registry."""
+import argparse
+import copy
+import importlib.util
+import inspect
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
+import run as entry  # noqa: E402
+from large_context_fixtures import make_context_project  # noqa: E402
+from workflow_lib.limits import LIMITS, effective_limit  # noqa: E402
+from workflow_lib.store import WorkflowError, read_state, transact  # noqa: E402
+
+SETTINGS = 'docs/devflow-settings.json'
+HOOK = ROOT / 'adapters/claude-code/hook.py'
+
+
+def _git(repo, *args):
+    subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false',
+                    *args], cwd=repo, check=True, capture_output=True)
+
+
+def commit_settings(repo, limits):
+    path = Path(repo) / SETTINGS
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({'schema_version': 1, 'limits': limits}), encoding='utf-8')
+    _git(repo, 'add', SETTINGS)
+    _git(repo, 'commit', '-q', '-m', 'raise a limit in committed settings')
+
+
+class _Parsed(BaseException):
+    pass
+
+
+def parsed_namespace(argv):
+    """The namespace the real command line parser builds for argv, without running the command."""
+    original = argparse.ArgumentParser.parse_args
+
+    def capture(self, args=None, namespace=None):
+        parsed = original(self, args, namespace)
+        raise _Parsed(parsed)
+
+    with patch.object(argparse.ArgumentParser, 'parse_args', capture):
+        try:
+            entry.main(argv)
+        except _Parsed as stop:
+            return stop.args[0]
+    raise AssertionError('the command line was not parsed')
+
+
+class BriefDefaultTests(unittest.TestCase):
+    def test_one_default_on_every_brief_path(self):
+        from workflow_lib.context_preparation import _prepare_context
+        from workflow_lib.host_completion import host_brief
+        from workflow_lib.lifecycle_hooks import prepared_context
+        from workflow_lib.limits import resolve_brief_budget
+        from workflow_lib.task_views import build_task_view, prepare_task_view
+        effective = effective_limit('context.brief_max_bytes')['value']
+        self.assertEqual(effective, 65536)
+        self.assertEqual(resolve_brief_budget(None), effective)
+        for function in (prepared_context, _prepare_context, build_task_view, prepare_task_view, host_brief):
+            default = inspect.signature(function).parameters['max_bytes'].default
+            self.assertIsNone(default, function.__name__)
+            self.assertEqual(resolve_brief_budget(default), effective, function.__name__)
+        for argv in (['run', 'brief', '--root', 'r', '--run-id', 'x'], ['run', 'next', '--root', 'r', '--run-id', 'x'],
+                     ['run', 'retry', '--root', 'r', '--run-id', 'x'],
+                     ['run', 'reverify', '--root', 'r', '--run-id', 'x', '--item', 'W1'],
+                     ['host', 'brief', '--root', 'r', '--binding-id', 'b', '--revision', '1']):
+            self.assertEqual(resolve_brief_budget(parsed_namespace(argv).max_bytes), effective, argv)
+
+    def test_default_budget_is_what_a_prepared_task_view_carries(self):
+        from workflow_lib.task_views import prepare_task_view
+        with tempfile.TemporaryDirectory() as tmp:
+            f = make_context_project(Path(tmp) / 'project')
+            view = prepare_task_view(f['root'], f['run'], {'run_id': 'current'}, ['W1'])
+        self.assertEqual(view['budget']['max_bytes'], effective_limit('context.brief_max_bytes')['value'])
+
+
+class RaisedSettingTests(unittest.TestCase):
+    def large_project(self, size, requirements=1):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        f = make_context_project(Path(temp.name) / 'project')
+        spec = copy.deepcopy(f['state']['data']['spec'])
+        for requirement in spec['requirements'][:requirements]:
+            requirement['text'] = 'X' * size
+        from workflow_lib.repo_specs import write_spec_pair
+        from workflow_lib.specs import content_hash
+        pair = {'repo_id': 'app', **write_spec_pair(f['repo'], 'docs/spec.json', spec, overwrite=True)}
+        runs = copy.deepcopy(f['state']['data']['runs'])
+        runs['current']['plan']['spec_hash'] = content_hash(spec)
+        runs['current']['plan']['work_items'][0]['requirement_ids'] = [r['id'] for r in spec['requirements'][:requirements]]
+        transact(f['root'], f['state']['version'], 'large-spec', {'kind': 'fixture', 'payload': {
+            'spec': spec, 'spec_pair': pair, 'approval': {**pair, 'confirmed': True}, 'runs': runs}})
+        _git(f['repo'], 'add', '.')
+        _git(f['repo'], 'commit', '-q', '-m', 'large specification')
+        return f
+
+    def prepare(self, f):
+        from workflow_lib.task_views import prepare_task_view
+        state = read_state(f['root'])
+        return prepare_task_view(f['root'], state['data']['runs']['current'], {'run_id': 'current'}, ['W1'], state=state)
+
+    def check_refusal_then_raise(self, f, call):
+        with self.assertRaises(WorkflowError) as caught:
+            call()
+        self.assertEqual(caught.exception.code, 'CONTEXT_BUDGET_EXCEEDED')
+        details = caught.exception.details
+        self.assertEqual((details['setting'], details['source'], details['limit']), ('context.brief_max_bytes', 'default', 'context.brief_max_bytes'))
+        self.assertEqual(details['effective'], 65536)
+        self.assertGreater(details['measured'], 65536)
+        commit_settings(f['repo'], {'context.brief_max_bytes': 131072})
+        return call()
+
+    def test_43kb_project_passes_prepare_context_after_raising_setting(self):
+        # Two 43,000-byte requirements: one alone is 60 KB with its envelope, under the single 65,536-byte default.
+        f = self.large_project(43000, requirements=2)
+        view = self.check_refusal_then_raise(f, lambda: self.prepare(f))
+        self.assertEqual(view['budget']['max_bytes'], 131072)
+
+    def test_80kb_project_passes_host_hook_after_raising_setting(self):
+        from workflow_lib.context_preparation import read_context_state
+        from workflow_lib.host_completion import host_brief
+        from workflow_lib.host_hook import evaluate
+        from workflow_lib.host_locators import write_locator
+        f = self.large_project(80000)
+        binding = {'binding_id': 'b1', 'host': 'claude', 'session_id': 's1', 'actor_id': 'a1', 'role': 'implementer',
+                   'run_id': 'current', 'project_dir': str(f['repo']), 'status': 'active', 'revision': 1, 'item_id': 'W1'}
+        transact(f['root'], read_state(f['root'])['version'], 'bind', {'kind': 'fixture', 'payload': {'host_bindings': {'b1': binding}}})
+        write_locator(f['repo'], 'claude', 's1', f['root'], 'b1')
+
+        def call():
+            state = read_context_state(f['root'], binding_id='b1')
+            return host_brief(state['data'], state['data']['host_bindings']['b1'], control_root=f['root'], authoritative_state=state)
+
+        def hook():
+            return evaluate(str(f['repo']), 's1', 'SessionStart')
+
+        refused = hook()
+        self.assertEqual((refused['status'], refused['reason_code']), ('block', 'CONTEXT_BUDGET_EXCEEDED'))
+        self.assertEqual((refused['limit'], refused['source'], refused['effective'], refused['setting']),
+                         ('context.brief_max_bytes', 'default', 65536, 'context.brief_max_bytes'))
+        self.assertGreater(refused['measured'], 65536)
+        commit_settings(f['repo'], {'context.brief_max_bytes': 131072})
+        self.assertEqual(call()['budget']['max_bytes'], 131072)
+        decision = hook()
+        self.assertEqual(decision['status'], 'allow', decision)
+
+
+class HookOverflowTests(unittest.TestCase):
+    def test_hook_overflow_names_limit(self):
+        from workflow_lib.lifecycle_hooks import run_lifecycle_hook
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = Path(tmp) / 'big.py'
+            output = json.dumps({'status': 'block', 'reason_code': 'WORKER_REFUSED', 'details': {'note': 'é' * 9000}})
+            worker.write_text('import sys\nsys.stdin.readline()\nprint(' + repr(output) + ')\n')
+            with patch('workflow_lib.lifecycle_hooks.WORKER_PATH', worker):
+                result = run_lifecycle_hook('invalidate-context', {'root': tmp, 'observed_sources': {}, 'policy_hash': 'x'}, required=True)
+        self.assertEqual((result['status'], result['reason_code']), ('block', 'HOOK_OUTPUT_OVERFLOW'))
+        details = result['details']
+        self.assertEqual((details['limit'], details['effective'], details['source'], details['setting']),
+                         ('hook.wire_max_bytes', 8192, 'default', 'hook.wire_max_bytes'))
+        self.assertGreater(details['measured'], 8192)
+
+
+class AdapterTests(unittest.TestCase):
+    def project(self, settings=None):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        repo = Path(temp.name).resolve() / 'project'
+        repo.mkdir()
+        _git(repo, 'init', '-q')
+        (repo / 'README.md').write_text('x\n', encoding='utf-8')
+        _git(repo, 'add', '.')
+        _git(repo, 'commit', '-q', '-m', 'init')
+        if settings:
+            commit_settings(repo, settings)
+        return repo
+
+    def payload(self, repo, event='TaskCompleted', padding=0):
+        return json.dumps({'hook_event_name': event, 'session_id': 's1', 'cwd': str(repo), 'task_id': 't1', 'pad': 'p' * padding})
+
+    def test_adapter_reads_io_cap_and_timeout_from_registry(self):
+        spec = importlib.util.spec_from_file_location('registry_adapter', HOOK)
+        adapter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(adapter)
+        repo = self.project({'claude_adapter.helper_timeout_seconds': 6})
+        reads, timeouts = [], []
+
+        class Stdin:
+            buffer = None
+
+        stdin = Stdin()
+        data = io.BytesIO(self.payload(repo, 'SessionStart').encode())
+
+        class Recording(io.BytesIO):
+            def read(self, size=-1):
+                reads.append(size)
+                return super().read(size)
+
+        stdin.buffer = Recording(data.getvalue())
+
+        real_run = subprocess.run
+
+        def helper(argv, *args, **kwargs):
+            if 'hook-evaluate' not in argv:
+                return real_run(argv, *args, **kwargs)
+            timeouts.append(kwargs.get('timeout'))
+            return subprocess.CompletedProcess(argv, 0, stdout=b'{"status":"inactive"}', stderr=b'')
+
+        with patch.object(adapter.sys, 'stdin', stdin), patch.object(adapter.subprocess, 'run', helper):
+            self.assertEqual(adapter.main(), 0)
+        self.assertEqual(reads, [LIMITS['claude_adapter.io_max_bytes'].hard_max + 1])
+        self.assertEqual(timeouts, [6])
+        timeouts.clear()
+        other = self.project()
+        stdin.buffer = Recording(self.payload(other, 'SessionStart').encode())
+        with patch.object(adapter.sys, 'stdin', stdin), patch.object(adapter.subprocess, 'run', helper):
+            self.assertEqual(adapter.main(), 0)
+        self.assertEqual(timeouts, [LIMITS['claude_adapter.helper_timeout_seconds'].default])
+
+    def run_adapter(self, raw):
+        return subprocess.run([sys.executable, '-B', str(HOOK)], input=raw, text=True, encoding='utf-8',
+                              capture_output=True, timeout=20)
+
+    def diagnostic_fields(self, result):
+        self.assertIn('{', result.stderr, result.stderr)
+        return json.loads(result.stderr[result.stderr.index('{'):result.stderr.rindex('}') + 1])
+
+    def test_adapter_refuses_input_over_effective_cap_with_limit_fields(self):
+        repo = self.project({'claude_adapter.io_max_bytes': 32768})
+        raw = self.payload(repo)
+        raw = self.payload(repo, padding=40000 - len(raw))
+        self.assertEqual(len(raw.encode()), 40000)
+        result = self.run_adapter(raw)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        fields = self.diagnostic_fields(result)
+        self.assertEqual((fields['limit'], fields['measured'], fields['effective'], fields['source'], fields['setting']),
+                         ('claude_adapter.io_max_bytes', 40000, 32768, 'project', 'claude_adapter.io_max_bytes'))
+        under = self.run_adapter(self.payload(repo, padding=1000))
+        self.assertNotIn('claude_adapter.io_max_bytes', under.stderr)
+
+    def test_adapter_refuses_input_over_hard_bound(self):
+        repo = self.project()
+        hard = LIMITS['claude_adapter.io_max_bytes'].hard_max
+        result = self.run_adapter(self.payload(repo, padding=hard + 10))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        fields = self.diagnostic_fields(result)
+        self.assertEqual((fields['limit'], fields['effective'], fields['source']), ('claude_adapter.io_max_bytes', hard, 'hard-bound'))
+
+
+if __name__ == '__main__':
+    unittest.main()
