@@ -146,13 +146,8 @@ def _input_bytes(parsed) -> int:
     return total
 
 
-def main(argv: list[str] | None = None) -> int:
-    started = time.monotonic()
-    parsed = None
-    result = {}
-    code = "ok"
-    input_bytes = 0
-    initial_state = None
+def build_parser() -> argparse.ArgumentParser:
+    """The devflow argument parser; recovery entries are validated against it."""
     parser = argparse.ArgumentParser(prog="devflow")
     parser.add_argument('--binding-id', dest='mutation_binding_id')
     parser.add_argument('--binding-revision', type=int)
@@ -344,6 +339,32 @@ def main(argv: list[str] | None = None) -> int:
     resolve_finding_command.add_argument("--evidence-refs-json", required=True)
     resolve_finding_command.add_argument("--operation-id")
     register_command_groups(commands)
+    return parser
+
+
+def _refusal(exc: WorkflowError, parsed, argv) -> dict:
+    """The error JSON of a refusal: its details plus the blocker IDs and the exact recovery (AUT-9)."""
+    from workflow_lib.recovery import attach
+    given = list(sys.argv[1:] if argv is None else argv)
+    spelled = given[given.index("--root") + 1] if "--root" in given[:-1] else None  # the spelling the caller used
+    context = {"root": spelled or getattr(parsed, "root", None), "run_id": getattr(parsed, "run_id", None),
+               "item_id": getattr(parsed, "item", None) or getattr(parsed, "item_id", None),
+               "binding_id": getattr(parsed, "binding_id", None), "revision": getattr(parsed, "revision", None),
+               "project_dir": getattr(parsed, "project_dir", None),
+               "attempt_id": getattr(parsed, "attempt_id", None),
+               "argv": given}
+    from workflow_lib.recovery import fill_text
+    return {"error": exc.code, "message": fill_text(exc.message, context), **attach(exc.code, exc.details, context)}
+
+
+def main(argv: list[str] | None = None) -> int:
+    started = time.monotonic()
+    parsed = None
+    result = {}
+    code = "ok"
+    input_bytes = 0
+    initial_state = None
+    parser = build_parser()
     try:
         parsed = parser.parse_args(argv)
         from workflow_lib.store import HOST_CONTEXT
@@ -356,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
                 from commands.enforcement import import_root_preflight
                 parsed.checked_import_request = import_root_preflight(parsed)  # Also assigns the canonical --root.
         except WorkflowError as exc:  # Refused before the binding read: no root is read, locked, measured or recorded.
-            write_utf8(json.dumps({"error": exc.code, "message": exc.message, **exc.details}, separators=(",", ":"), ensure_ascii=False) + "\n")
+            write_utf8(json.dumps(_refusal(exc, parsed, argv), separators=(",", ":"), ensure_ascii=False) + "\n")
             return 2
         if parsed.mutation_binding_id or parsed.binding_revision is not None:
             if not parsed.mutation_binding_id or parsed.binding_revision is None or not getattr(parsed,'root',None):
@@ -905,7 +926,7 @@ def main(argv: list[str] | None = None) -> int:
         result = exc.result
     except WorkflowError as exc:
         code = "error"
-        result = {"error": exc.code, "message": exc.message, **exc.details}
+        result = _refusal(exc, parsed, argv)
         serialized = json.dumps(result, separators=(",", ":"), ensure_ascii=False)
         emitted_bytes = write_utf8(serialized + "\n")
         _measure_cli(parsed, result, code, started, emitted_bytes, input_bytes)

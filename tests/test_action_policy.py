@@ -28,6 +28,7 @@ class ActionPolicyTests(unittest.TestCase):
 
     def test_require_action_blocks_with_blockers_and_recovery(self):
         from workflow_lib.store import WorkflowError
+        from workflow_lib.recovery import render
         p = self.policy()
         decision = p.evaluate_action('delivery', {'run_id': 'r'},
             {'policy_version': 1, 'state_version': 4, 'required_evidence': ['acceptance'], 'evidence': {}})
@@ -35,7 +36,7 @@ class ActionPolicyTests(unittest.TestCase):
             p.require_action(decision)
         error = caught.exception
         self.assertEqual(error.code, 'ACTION_BLOCKED')
-        self.assertEqual(str(error), 'REQUIRED_EVIDENCE_MISSING: acceptance\n' + decision['recovery'][0])
+        self.assertEqual(str(error), 'REQUIRED_EVIDENCE_MISSING: acceptance\n' + render([decision['recovery'][0]]))
         self.assertEqual(error.details.get('blocker_ids'), ['acceptance'])
         self.assertEqual(error.details.get('recovery'), decision['recovery'])
 

@@ -7,7 +7,7 @@ from .store import WorkflowError
 ACTIONS = frozenset({'attempt', 'dispatch', 'proof', 'finding', 'completion', 'delivery', 'review-report'})
 
 
-def evaluate_action(action: str, scope: dict, context: dict) -> dict:
+def evaluate_action(action: str, scope: dict, context: dict, *, run_id: str | None = None) -> dict:
     if not isinstance(scope, dict) or not isinstance(context, dict):
         raise WorkflowError('INVALID_ACTION_CONTEXT', 'Object scope and context required.')
     required = context.get('required_evidence', [])
@@ -39,9 +39,17 @@ def evaluate_action(action: str, scope: dict, context: dict) -> dict:
     if blockers:
         reasons.append('REQUIRED_EVIDENCE_MISSING')
     if reasons:
-        result.update(status='block', reason_codes=reasons, blocker_ids=blockers[:100],
-                      omitted_blocker_count=max(0, len(blockers)-100),
-                      recovery=['Supply current required evidence or resolve the reported policy/action error.'])
+        from .recovery import action_recovery
+        shown = blockers[:100]
+        if not shown:  # every denial names a blocker: a policy or action the release cannot evaluate has no evidence ID
+            shown = [code for code in reasons if code in {'UNSUPPORTED_POLICY', 'UNSUPPORTED_ACTION'}]
+            shown = ['policy:' + code for code in shown]
+        scope_id = scope.get('item_id') if isinstance(scope.get('item_id'), str) else None
+        recovery = action_recovery(blockers[:100], reasons,
+                                   {'run_id': run_id or scope.get('run_id'), 'item_id': scope_id,
+                                    'state_version': context.get('state_version')})
+        result.update(status='block', reason_codes=reasons, blocker_ids=shown,
+                      omitted_blocker_count=max(0, len(blockers)-100), recovery=recovery)
     return result
 
 
@@ -52,7 +60,8 @@ def blocked_action_details(decision: dict) -> dict:
     if blockers:
         message += ': ' + ', '.join(blockers)
     if recovery:
-        message += '\n' + '\n'.join(recovery)
+        from .recovery import render
+        message += '\n' + render([recovery[0]])
     return {'message': message, 'blocker_ids': blockers, 'recovery': recovery}
 
 
@@ -117,7 +126,7 @@ def subject_decision(subject: dict, action: str, scope: dict) -> dict:
             if selected != 1:
                 raise WorkflowError('REVIEW_POLICY_BLOCKED', 'Shared enforcement required for selected review policy.')
         except WorkflowError:
-            return evaluate_action(action, scope, {'policy_version':'unsupported-review-policy'})
+            return evaluate_action(action, scope, {'policy_version':'unsupported-review-policy'}, run_id=subject.get('id'))
         review_context = {'review_policy_hash':digest(subject['review_policy']),
                           'risk_hash':digest({'assessments':subject.get('risk_assessments', {}),'escalations':subject.get('review_risk_escalations',[])}),
                           'implementation_contract_hash':digest(subject.get('implementation_contracts', {}))}
@@ -159,7 +168,7 @@ def subject_decision(subject: dict, action: str, scope: dict) -> dict:
         'source_identity': subject.get('source_identity'),
         'spec_hash': subject.get('plan', {}).get('spec_hash'),
         **({'review_contract_hash': subject['review_contract_hash']} if subject.get('review_contract_hash') else {}),
-        'required_evidence': [row['id'] for row in blockers], 'evidence': {}})
+        'required_evidence': [row['id'] for row in blockers], 'evidence': {}}, run_id=subject.get('id'))
     if implementation and implementation['status']=='block':decision['implementation_prerequisites']=implementation
     return decision
 

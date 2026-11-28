@@ -131,7 +131,10 @@ def _dispatch(parsed):
         binding=state['data'].get('host_bindings',{}).get(parsed.binding_id)
         if not binding: raise WorkflowError('BINDING_REQUIRED','Known binding required.')
         from workflow_lib.releases import release_descriptor
-        return check_completion(state['data'],binding,parsed.task_id,installed_release=release_descriptor(),control_root=Path(parsed.root))
+        decision=check_completion(state['data'],binding,parsed.task_id,installed_release=release_descriptor(),control_root=Path(parsed.root))
+        from workflow_lib.host_hook import _with_recovery
+        return _with_recovery(decision,{'root':parsed.root,'binding_id':parsed.binding_id,'revision':binding.get('revision'),
+            'run_id':binding.get('run_id'),'task_id':parsed.task_id,'project_dir':binding.get('project_dir')})
     if parsed.host_command == 'status':
         state = read_host(Path(parsed.root),binding_id=getattr(parsed,'binding_id',None),host=getattr(parsed,'host',None),session_id=getattr(parsed,'session_id',None),operation_id=getattr(parsed,'operation_id',None),request=locals().get('request'))
         binding = binding_for_session(state['data'],parsed.host,parsed.session_id)

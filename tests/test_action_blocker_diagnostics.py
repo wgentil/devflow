@@ -44,7 +44,8 @@ class HardeningTests(unittest.TestCase):
         expected = reason + ': ' + ', '.join(decision['blocker_ids'])
         self.assertTrue(decision.get('message', '').startswith(expected), decision)
         self.assertIn('\n', decision['message'])
-        self.assertIn(decision['recovery'][0], decision['message'])
+        from workflow_lib.recovery import render
+        self.assertIn(render([decision['recovery'][0]]), decision['message'])
 
     def test_run_next_names_missing_contract(self):
         with tempfile.TemporaryDirectory() as temporary:

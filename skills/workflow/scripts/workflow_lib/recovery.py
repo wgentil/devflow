@@ -1,0 +1,474 @@
+"""AUT-9: every refusal names its blockers and its exact next step.
+
+A recovery entry is one of
+  {'kind': 'command', 'cli': 'devflow', 'argv': [...], 'inputs': {...}}
+  {'kind': 'human-decision', 'decision': <name>, 'argv': [...]}   (the command that records the decision)
+  {'kind': 'settings-change', 'file': 'docs/devflow-settings.json', 'key': 'limits.<name>', 'value': int|bool,
+   'then': [...]}                                                  (the devflow command to re-run after the commit)
+Entries may carry the extra keys ``inputs`` (human decisions), ``supply`` and ``note`` (prose).
+
+Everything here is pure data. Nothing reads settings, a repository or the journal, and ``attach`` never raises, so
+hook paths may call it: a hook never blocks because of settings.
+"""
+import shlex
+
+GENERIC_TEXT = 'Supply current required evidence or resolve the reported policy/action error.'
+SETTINGS_FILE = 'docs/devflow-settings.json'
+DECISIONS = frozenset({'specification-approval', 'reviewer-authorization', 'external-finding-decision',
+                       'waiver-provenance', 'waiver-independence', 'waiver-severity', 'protected-change-approval',
+                       'limit-override-approval', 'amend-item-approval', 'delivery-approval'})
+APPROVAL_DECISIONS = {'limit-override': 'limit-override-approval', 'amend-item': 'amend-item-approval'}
+PLACEHOLDERS = {'<root>': 'root', '<run-id>': 'run_id', '<item-id>': 'item_id', '<binding-id>': 'binding_id',
+                '<revision>': 'revision'}
+
+
+def command(argv, inputs=None, **extra):
+    return {'kind': 'command', 'cli': 'devflow', 'argv': [str(a) for a in argv], 'inputs': inputs or {}, **extra}
+
+
+def human(decision, argv, **extra):
+    return {'kind': 'human-decision', 'decision': decision, 'argv': [str(a) for a in argv], **extra}
+
+
+def setting(key, value, then, **extra):
+    return {'kind': 'settings-change', 'file': SETTINGS_FILE, 'key': key, 'value': value,
+            'then': [str(a) for a in then], **extra}
+
+
+class _Ctx:
+    """The command context with a readable placeholder for every value the refused command did not carry."""
+    def __init__(self, context):
+        context = context if isinstance(context, dict) else {}
+        self.argv = context.get('argv') if isinstance(context.get('argv'), list) else None
+        self.n = context.get('state_version') if type(context.get('state_version')) is int else 1
+        for field, token in (('root', '<root>'), ('run_id', '<run-id>'), ('item_id', None), ('binding_id', '<binding-id>'),
+                             ('revision', '<revision>'), ('project_dir', '<project-dir>'),
+                             ('attempt_id', '<attempt-id>'), ('session_id', '<session-id>'),
+                             ('task_id', '<task-id>')):
+            value = context.get(field)
+            setattr(self, field, str(value) if value not in (None, '') else token)
+
+    def scope(self, *tokens):
+        return [t for t in tokens]
+
+    def rerun(self):
+        """The command that was refused, else the closest read-only command that shows the same state."""
+        if self.argv:
+            return [str(a) for a in self.argv]
+        if self.binding_id != '<binding-id>':
+            return ['host', 'brief', '--root', self.root, '--binding-id', self.binding_id, '--revision', self.revision]
+        return ['run', 'status', '--root', self.root, '--run-id', self.run_id]
+
+    def op(self, prefix):
+        return f'{prefix}:{self.item_id or self.run_id}:{self.n}'
+
+
+def fill(entries, context):
+    """Replace the placeholder tokens an entry was built with by the values of this command's context."""
+    ctx = _Ctx(context)
+    values = {token: getattr(ctx, field) for token, field in PLACEHOLDERS.items() if getattr(ctx, field)}
+
+    def sub(text):
+        if text in values:
+            return values[text]
+        return text
+    out = []
+    for entry in entries:
+        copy = dict(entry)
+        for key in ('argv', 'then'):
+            if isinstance(copy.get(key), list):
+                copy[key] = [sub(a) if isinstance(a, str) else a for a in copy[key]]
+        out.append(copy)
+    return out
+
+
+def fill_text(text, context):
+    """``fill`` for a rendered line: the placeholder tokens a message was rendered with, shell-quoted as ``render`` wrote them."""
+    ctx = _Ctx(context)
+    for token, field in PLACEHOLDERS.items():
+        value = getattr(ctx, field)
+        if value and value != token:
+            text = text.replace(shlex.quote(token), shlex.quote(value))
+    return text
+
+
+# -- limits -------------------------------------------------------------------------------------------------------
+
+def _limit_name(details, default=None):
+    name = details.get('limit') if isinstance(details.get('limit'), str) else default
+    return name
+
+
+def _needed(details):
+    for key in ('required_bytes', 'measured', 'value'):
+        if type(details.get(key)) is int and details[key] > 0:
+            return details[key]
+    return None
+
+
+def _hard_max(details, name):
+    if type(details.get('hard_max')) is int:
+        return details['hard_max']
+    from .limits import LIMITS  # the registry is static data
+    limit = LIMITS.get(name)
+    return limit.hard_max if limit else None
+
+
+def _hard_bound(details, name, needed):
+    hard = _hard_max(details, name)
+    return details.get('source') == 'hard-bound' or hard is None or (needed is not None and needed > hard)
+
+
+def _reduce(details, ctx, name):
+    """No setting can raise a hard bound: the input has to get smaller, or retained data has to be released."""
+    hard = _hard_max(details, name)
+    return [command(ctx.rerun(), {'input': {'reduce_below_bytes_or_units': hard, 'limit': name,
+                                            'why': 'the limit is at its hard bound; no setting raises it'}},
+                    note='Make the input smaller and run this command again; `devflow state gc --dry-run` lists retained data to release.')]
+
+
+def _limit_setting(default=None):
+    def build(details, context):
+        ctx = _Ctx(context)
+        name = _limit_name(details, default)
+        needed = _needed(details)
+        if name is None or _hard_bound(details, name, needed):
+            return _reduce(details, ctx, name or 'unknown')
+        value = needed if needed is not None else (_hard_max(details, name) or 1)
+        return [setting('limits.' + name, value, ctx.rerun())]
+    return build
+
+
+def _limit_override(details, context):
+    ctx = _Ctx(context)
+    name = _limit_name(details)
+    needed = _needed(details)
+    if name is None or _hard_bound(details, name, needed):
+        return _reduce(details, ctx, name or 'unknown')
+    approval = human('limit-override-approval',
+                     ['run', 'approve', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<approval.json>'],
+                     inputs={'--input': {'schema': 'human-approval', 'kind': 'limit-override',
+                                         'subject': {'run_id': ctx.run_id, 'limit': name, 'value': needed},
+                                         'needs': ['actor_id', "provenance {kind: 'user-message', ref}"]}})
+    return [approval,
+            command(['run', 'set-limit', '--root', ctx.root, '--run-id', ctx.run_id, '--limit', name,
+                     '--value', needed, '--operation-id', ctx.op('limit')], {})]
+
+
+def _limit_hard_bound(details, context):
+    ctx = _Ctx(context)
+    name = _limit_name(details) or 'unknown'
+    return _reduce({**details, 'source': 'hard-bound'}, ctx, name)
+
+
+# -- approvals and settings ---------------------------------------------------------------------------------------
+
+SUPPLY = {
+    'SUBJECT_INVALID': 'a subject {run_id: <this run>, limit: <registered limit name>, value: <integer>}',
+    'KIND_OR_SUBJECT_INVALID': "a kind of 'limit-override' or 'amend-item' and a subject object",
+    'ACTOR_MISSING': 'the approving human as a non-empty actor_id',
+    'ACTOR_IS_REVIEWER': 'an actor_id of the user, who did not review this run (a reviewer cannot approve)',
+}
+
+
+def _approval(details, context, required):
+    ctx = _Ctx(context)
+    kind = details.get('approval_kind')
+    decision = APPROVAL_DECISIONS.get(kind, 'limit-override-approval')
+    extra = {}
+    if not required:
+        reason = details.get('reason') if isinstance(details.get('reason'), str) else ''
+        extra['supply'] = SUPPLY.get(reason, 'an actor_id independent of the run and provenance '
+                                             "{kind: 'user-message', ref} naming the user's message") + f' (refused: {reason or "unspecified"})'
+    return [human(decision, ['run', 'approve', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<approval.json>'],
+                  inputs={'--input': {'schema': 'human-approval', 'kind': kind or 'limit-override',
+                                      'subject_hash': details.get('subject_hash', '')}}, **extra)]
+
+
+def _approval_required(details, context):
+    return _approval(details, context, True)
+
+
+def _approval_invalid(details, context):
+    return _approval(details, context, False)
+
+
+def _settings_invalid(details, context):
+    ctx = _Ctx(context)
+    field = details.get('field') if isinstance(details.get('field'), str) else ''
+    from .limits import LIMITS
+    note = f'Correct or remove `{field or "the file"}` so the file is {{"schema_version": 1, "limits": {{name: int}}, "review": {{...}}}}.'
+    if field.startswith('limits.') and field[7:] in LIMITS:
+        entry = setting(field, LIMITS[field[7:]].default, ctx.rerun(), note=note)
+    elif field == 'review.require_different_model':
+        entry = setting(field, False, ctx.rerun(), note=note)
+    else:
+        entry = setting('schema_version', 1, ctx.rerun(), note=note)
+    return [entry]
+
+
+def _settings_unavailable(details, context):
+    ctx = _Ctx(context)
+    return [command(['repo', 'register', '--root', ctx.root, '--repo-id', '<repo-id>', '--location', '<repository-path>',
+                     '--operation-id', ctx.op('register-repo')],
+                    {'--location': {'path': 'the repository checkout that holds docs/devflow-settings.json'}},
+                    then=ctx.rerun(),
+                    note='Restore or re-register the repository location, or make git runnable, then run `then` again.')]
+
+
+# -- named non-policy refusals ------------------------------------------------------------------------------------
+
+def _spec_approval(details, context):
+    ctx = _Ctx(context)
+    return [human('specification-approval',
+                  ['spec', 'approve', '--root', ctx.root, '--confirm-hash', '<content-hash>', '--actor-id', '<approving-human>'],
+                  inputs={'--confirm-hash': {'from': 'spec render or spec validate of the current specification'}})]
+
+
+def _plan_stale(details, context):
+    ctx = _Ctx(context)
+    return [command(['plan', 'validate', '--root', ctx.root, '--file', '<plan.json>',
+                     '--operation-id', ctx.op('plan')],
+                    {'--file': {'schema': 'plan', 'against': 'the currently approved specification hash'}})]
+
+
+def _attach_binding(details, context):
+    ctx = _Ctx(context)
+    return [command(['host', 'attach', '--root', ctx.root, '--file', '<attachment.json>', '--loaded-release', '<release>'],
+                    {'--file': {'schema': 'host-attachment', 'binding_id': ctx.binding_id},
+                     '--loaded-release': {'from': 'the installed release descriptor'}})]
+
+
+def _test_integrity(details, context):
+    ctx = _Ctx(context)
+    argv = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id,
+            '--phase', 'red', '--argv-json', '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>',
+            '--operation-id', ctx.op('red')]
+    return [command(argv, {'--argv-json': {'schema': 'verify-argv', 'item_id': ctx.item_id},
+                           '--test-path': {'from': 'the approved item contract'},
+                           '--target-id': {'from': 'the approved item contract'}})]
+
+
+def _protected_change(details, context):
+    ctx = _Ctx(context)
+    return [command(['enforcement', 'propose-protected-change', '--root', ctx.root, '--input', '<proposal.json>',
+                     '--operation-id', ctx.op('protected-propose')],
+                    {'--input': {'schema': 'protected-change-proposal', 'run_id': ctx.run_id}}),
+            human('protected-change-approval',
+                  ['enforcement', 'approve-protected-change', '--root', ctx.root, '--input', '<approval.json>',
+                   '--operation-id', ctx.op('protected-approve')],
+                  inputs={'--input': {'schema': 'protected-change-approval', 'needs': ['exact proposal hash', 'user approval']}})]
+
+
+def _gate_runner(details, context):
+    ctx = _Ctx(context)
+    return [command(['harden', 'configure', '--root', ctx.root, '--input', '<harden-configure.json>', '--operation-id', ctx.op('harden')],
+                    {'--input': {'schema': 'harden-configure', 'run_id': ctx.run_id}})]
+
+
+def _review_authorization(details, context):
+    ctx = _Ctx(context)
+    return [human('reviewer-authorization',
+                  ['review', 'authorize-model', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<authorization.json>',
+                   '--operation-id', ctx.op('authorize')],
+                  inputs={'--input': {'schema': 'review-authorization', 'run_id': ctx.run_id}})]
+
+
+def _worker_backend(details, context):
+    ctx = _Ctx(context)
+    return [command(['run', 'start', '--root', ctx.root, '--run-id', '<new-run-id>', '--operation-id', ctx.op('new-run')],
+                    {'--run-id': {'new': True, 'why': 'the native host executable changed within this run'}})]
+
+
+def _run_status(details, context):
+    ctx = _Ctx(context)
+    return [command(['run', 'status', '--root', ctx.root, '--run-id', ctx.run_id], {})]
+
+
+def _repair_status(details, context):
+    ctx = _Ctx(context)
+    return [command(['repair', 'status', '--root', ctx.root, '--run-id', ctx.run_id], {})]
+
+
+def _host_check(details, context):
+    """The hook decision a mapped task is refused on, re-read from the journal (read-only)."""
+    ctx = _Ctx(context)
+    return [command(['host', 'check', '--root', ctx.root, '--binding-id', ctx.binding_id, '--task-id', ctx.task_id],
+                    {})]
+
+
+def _reattach(details, context):
+    return _attach_binding(details, context)
+
+
+def _governing_docs(details, context):
+    if _limit_name(details):
+        return _limit_setting()(details, context)
+    return []
+
+
+RECOVERY = {
+    'SPEC_NOT_APPROVED': _spec_approval,
+    'SPEC_APPROVAL_STALE': _spec_approval,
+    'PLAN_STALE': _plan_stale,
+    'CONTEXT_BUDGET_EXCEEDED': _limit_setting('context.brief_max_bytes'),
+    'BINDING_DETACHED': _attach_binding,
+    'HOOK_OUTPUT_OVERFLOW': _limit_setting('hook.wire_max_bytes'),
+    'HOOK_INPUT_OVER_LIMIT': _limit_setting('claude_adapter.io_max_bytes'),
+    'HOOK_OUTPUT_OVER_LIMIT': _limit_setting('claude_adapter.io_max_bytes'),
+    'TEST_INTEGRITY_BLOCKED': _test_integrity,
+    'PROTECTED_CHANGE_BLOCKED': _protected_change,
+    'GATE_RUNNER_CHANGED': _gate_runner,
+    'REVIEW_AUTHORIZATION_BLOCKED': _review_authorization,
+    'WORKER_BACKEND_CHANGED': _worker_backend,
+    'HUMAN_APPROVAL_REQUIRED': _approval_required,
+    'HUMAN_APPROVAL_INVALID': _approval_invalid,
+    'SETTINGS_INVALID': _settings_invalid,
+    'SETTINGS_UNAVAILABLE': _settings_unavailable,
+    'LIMIT_ABOVE_HARD_BOUND': _limit_hard_bound,
+    'LIMIT_ABOVE_EFFECTIVE': _limit_override,
+    'REVIEW_RECORD_LIMIT': _limit_override,
+    'NATIVE_PROMPT_OVER_LIMIT': _limit_setting('native.invoke_prompt_max_bytes'),
+    'SPEC_PAIR_OVER_LIMIT': _limit_setting('repository.read_max_bytes'),
+    'CONTEXT_SOURCE_OVER_LIMIT': _limit_setting('repository.read_max_bytes'),
+    'INVALID_GOVERNING_DOCS': _governing_docs,
+    'NATIVE_CONTEXT_OVERFLOW': _limit_setting('review.reviewer_prompt_max_bytes'),
+    # Host hook decisions that repair the attachment or name the run state to read.
+    'CONTROL_ROOT_UNAVAILABLE': _reattach, 'NOT_ATTACHED': _reattach, 'ATTACHMENT_NOT_DISCOVERED': _reattach,
+    'LOCATOR_MISSING': _reattach, 'LOCATOR_ROOT_MISMATCH': _reattach, 'LOCATOR_BINDING_MISMATCH': _reattach,
+    'PROJECT_BINDING_MISMATCH': _reattach, 'TASK_MAPPING_UNAVAILABLE': _reattach, 'STALE_BINDING': _reattach,
+    'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
+    'REPAIR_LEASE_ACTIVE': _repair_status,
+    'ACTIVE_ATTEMPT': _run_status, 'TASK_ATTEMPT_STALE': _run_status, 'FINAL_PROOF_REQUIRED': _run_status,
+    'VERIFIED_RESULT_REQUIRED': _run_status,
+}
+
+SCOPES = {'SPEC_NOT_APPROVED': 'spec', 'SPEC_APPROVAL_STALE': 'spec', 'PLAN_STALE': 'plan', 'BINDING_DETACHED': 'binding',
+          'TEST_INTEGRITY_BLOCKED': 'test-integrity', 'PROTECTED_CHANGE_BLOCKED': 'protected-change',
+          'GATE_RUNNER_CHANGED': 'gate-runner', 'REVIEW_AUTHORIZATION_BLOCKED': 'review-authorization',
+          'WORKER_BACKEND_CHANGED': 'worker-backend', 'SETTINGS_UNAVAILABLE': 'settings'}
+
+
+def blocker_ids_for(code, details):
+    """The specific blocker IDs: those the refusal already names, else derived from its details."""
+    existing = details.get('blocker_ids')
+    if isinstance(existing, list) and existing and all(isinstance(b, str) and b for b in existing):
+        return list(existing)
+    if isinstance(details.get('limit'), str) and details['limit']:
+        return ['limit:' + details['limit']]
+    if isinstance(details.get('approval_kind'), str) and details['approval_kind']:
+        return [f"approval:{details['approval_kind']}:{str(details.get('subject_hash', ''))[:12] or 'unsubmitted'}"]
+    if code == 'SETTINGS_INVALID':
+        return ['setting:' + str(details.get('field') or details.get('path') or 'file')]
+    return [f"{SCOPES.get(code, 'refusal')}:{code}"]
+
+
+def recovery_for(code, details, context):
+    builder = RECOVERY.get(code)
+    if builder is None:
+        return []
+    try:
+        return builder(details if isinstance(details, dict) else {}, context if isinstance(context, dict) else {})
+    except Exception:  # pure data on a refusal path: a builder fault never replaces the refusal
+        return []
+
+
+def attach(code, details, context):
+    """``details`` plus ``blocker_ids`` and ``recovery``. A code without a builder is returned unchanged."""
+    details = details if isinstance(details, dict) else {}
+    try:
+        existing = details.get('recovery')
+        if isinstance(existing, list) and existing and all(isinstance(e, dict) for e in existing):
+            entries = fill(existing, context)  # a policy decision already built its own
+            extra = {}
+        else:
+            entries = fill(recovery_for(code, details, context), context)
+            extra = {'recovery_hint': existing} if isinstance(existing, str) else {}
+        if not entries:
+            return dict(details)
+        return {**details, **extra, 'blocker_ids': blocker_ids_for(code, details), 'recovery': entries}
+    except Exception:
+        return dict(details)
+
+
+def hook_attach(code, details, context):
+    """``attach`` for a hook decision: a code without a builder still names the read-only check that shows its state."""
+    attached = attach(code, details, context)
+    if attached.get('recovery'):
+        return attached
+    try:
+        base = dict(details) if isinstance(details, dict) else {}
+        blockers = base.get('blocker_ids')
+        if not (isinstance(blockers, list) and blockers):
+            blockers = [f"{SCOPES.get(code, 'hook')}:{code}"]
+        return {**base, 'blocker_ids': blockers, 'recovery': fill(_host_check(base, context), context)}
+    except Exception:
+        return dict(details) if isinstance(details, dict) else {}
+
+
+def render(entries):
+    """One line per entry, for a person or the adapter's stderr."""
+    lines = []
+    for entry in entries or []:
+        if isinstance(entry, str):  # a denial recorded before recovery entries were structured
+            lines.append(entry)
+            continue
+        kind = entry.get('kind')
+        if kind == 'command':
+            line = 'Run: devflow ' + shlex.join(entry['argv'])
+            if entry.get('inputs'):
+                line += ' (write ' + ', '.join(f'{name} {_brief(value)}' for name, value in entry['inputs'].items()) + ')'
+        elif kind == 'human-decision':
+            line = f"Needs the human decision {entry['decision']}, then run: devflow " + shlex.join(entry['argv'])
+            if entry.get('supply'):
+                line += ' (supply ' + entry['supply'] + ')'
+        elif kind == 'settings-change':
+            line = (f"Set {entry['key']} to {entry['value']} in {entry['file']} and commit it, then run: devflow "
+                    + shlex.join(entry['then']))
+        else:
+            continue
+        if entry.get('note'):
+            line += ' -- ' + entry['note']
+        lines.append(line)
+    return '\n'.join(lines)
+
+
+def _brief(value):
+    if isinstance(value, dict):
+        return ', '.join(f'{k}={v}' for k, v in value.items() if isinstance(v, (str, int)))
+    return str(value)
+
+
+# -- action policy blockers ---------------------------------------------------------------------------------------
+
+def action_recovery(blocker_ids, reasons, context):
+    """Recovery entries for an action-policy denial, one per blocker ID (placeholders are filled at the writer)."""
+    ctx = _Ctx(context)
+    out = []
+    for blocker in blocker_ids:
+        if blocker.startswith('contract:'):
+            code = blocker[len('contract:'):]
+            if code == 'FIX_RATIONALE_REQUIRED':
+                out.append(command(['review', 'rationale', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<rationale.json>',
+                                    '--operation-id', ctx.op('rationale')],
+                                   {'--input': {'schema': 'fix-rationale', 'item_id': ctx.item_id}}))
+            else:
+                out.append(command(['review', 'contract', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<contract.json>',
+                                    '--operation-id', ctx.op('contract')],
+                                   {'--input': {'schema': 'implementation-contract', 'item_id': ctx.item_id or '<item-id>'}}))
+        elif blocker.startswith('effect:tool:'):
+            out.append(command(['enforcement', 'reconcile-tool', '--root', ctx.root, '--input', '<reconcile.json>',
+                                '--operation-id', ctx.op('reconcile')],
+                               {'--input': {'schema': 'tool-reconciliation', 'effect_id': blocker[len('effect:'):]}}))
+        elif blocker.startswith('effect:'):
+            out.append(command(['enforcement', 'effect-transition', '--root', ctx.root, '--input', '<transition.json>',
+                                '--operation-id', ctx.op('effect')],
+                               {'--input': {'schema': 'effect-transition', 'effect_id': blocker[len('effect:'):]}}))
+        else:
+            out.append(command(['enforcement', 'answer', '--root', ctx.root, '--input', '<answer.json>',
+                                '--operation-id', ctx.op('answer')],
+                               {'--input': {'schema': 'clarification-answer', 'question_id': blocker}}))
+    for reason in reasons:
+        if reason in {'UNSUPPORTED_POLICY', 'UNSUPPORTED_ACTION'}:
+            out.append(command(['run', 'inspect', '--root', ctx.root, '--run-id', ctx.run_id], {}))
+    return out

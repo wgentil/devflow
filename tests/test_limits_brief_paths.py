@@ -437,7 +437,7 @@ class ExplicitBudgetTests(LargeProject, unittest.TestCase):
         details = value
         self.assertEqual((details['limit'], details['measured'], details['effective'], details['source']),
                          ('context.brief_max_bytes', 70000, 65536, 'default'))
-        self.assertEqual(details['recovery'], 'run set-limit --limit context.brief_max_bytes --value 70000')
+        self.assertEqual(details['recovery_hint'], 'run set-limit --limit context.brief_max_bytes --value 70000')
         code, value = self.brief(f, 2000000)
         self.assertEqual(value['error'], 'LIMIT_ABOVE_HARD_BOUND')
         commit_settings(f['repo'], {'context.brief_max_bytes': 131072})

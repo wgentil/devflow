@@ -13,6 +13,7 @@ from workflow_lib.utf8_io import write_utf8, warn_utf8
 from workflow_lib.hook_envelopes import HookReferenceError
 from workflow_lib.limits import LIMITS, effective_limit, hook_settings, limit_error, project_settings_at, repository_top
 from workflow_lib.store import WorkflowError
+from workflow_lib.recovery import hook_attach, render
 
 # The settings read runs git through the process runner bound at import, apart from the one helper call below.
 GIT_RUN=subprocess.run
@@ -73,6 +74,17 @@ def limits_context(payload,started):
     return effective,[advisory] if advisory else []
 
 
+def recovery_text(decision,payload,*,code=None):
+    """The exact next step of a decision or refusal as stderr lines. Pure data: no settings are read, nothing raises."""
+    try:
+        entries=decision.get('recovery') if isinstance(decision,dict) else None
+        if not (isinstance(entries,list) and entries and all(isinstance(e,dict) for e in entries)):
+            context={'project_dir':payload.get('cwd'),'session_id':payload.get('session_id'),'task_id':payload.get('task_id')}
+            entries=hook_attach(code or decision.get('reason_code') or '',decision,context).get('recovery') or []
+        return render(entries)
+    except Exception:return ''
+
+
 # Internal DevFlow failures only; authority, protection, budget and reference refusals always block.
 ADVISORY_PROMPT_REASONS=frozenset({'HOOK_OUTPUT_INVALID','HOOK_DEADLINE_EXCEEDED','HOOK_INTERNAL_ERROR'})
 
@@ -112,7 +124,10 @@ def main():
             detail=''
             if reason=='CONTEXT_BUDGET_EXCEEDED':
                 detail=' '+json.dumps({k:decision[k] for k in LIMIT_FIELDS if k in decision},sort_keys=True,separators=(',',':'))
-            write_utf8('DevFlow: '+reason+'. '+decision.get('message','Inspect host status and rework the mapped task.')+detail+'\n',stream=sys.stderr)
+            steps=recovery_text(decision,payload)
+            write_utf8('DevFlow: '+reason+'. '+decision.get('message','Inspect host status and rework the mapped task.')+detail+'\n'
+                +('Blockers: '+', '.join(str(b) for b in decision['blocker_ids'])+'\n' if isinstance(decision.get('blocker_ids'),list) and decision['blocker_ids'] else '')
+                +(steps+'\n' if steps else ''),stream=sys.stderr)
             if event=='UserPromptSubmit' and reason in ADVISORY_PROMPT_REASONS:return 0
             return 2 if event in {'TaskCompleted', 'UserPromptSubmit'} else 0
         if decision.get('brief'):
@@ -158,7 +173,10 @@ def main():
     except WorkflowError as exc:
         if exc.code not in {'HOOK_INPUT_OVER_LIMIT','HOOK_OUTPUT_OVER_LIMIT','HOOK_OUTPUT_OVERFLOW'}:raise
         fields={k:exc.details[k] for k in LIMIT_FIELDS if k in exc.details}
-        write_utf8('DevFlow hook diagnostic: '+exc.code+': '+str(exc)[:500]+' '+json.dumps(fields,sort_keys=True,separators=(',',':'))+'. Inspect attachment before completing mapped work.\n',stream=sys.stderr)
+        try:steps=recovery_text(fields,locals().get('payload') or {},code=exc.code)
+        except Exception:steps=''
+        write_utf8('DevFlow hook diagnostic: '+exc.code+': '+str(exc)[:500]+' '+json.dumps(fields,sort_keys=True,separators=(',',':'))+'. Inspect attachment before completing mapped work.\n'
+            +(steps+'\n' if steps else ''),stream=sys.stderr)
         if exc.code=='HOOK_OUTPUT_OVERFLOW':return 1 # unchanged: an overflow never blocked before limits named it
         return 2 if event in {'TaskCompleted', 'UserPromptSubmit'} else 0
     except (OSError,ValueError,TypeError) as exc:

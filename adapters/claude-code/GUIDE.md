@@ -18,6 +18,11 @@ unverified. See [platform validation](../../docs/windows-validation.md). The ada
 runs tests, calls providers, changes ownership or creates attempts. The brief cache
 is disposable; completion always rereads shared eligibility and live repository data.
 
+Every blocking or advisory decision, and every limit diagnostic, prints its blocker IDs
+and the exact next step on stderr: a `devflow` command with the inputs to write, a named
+human decision, or the settings change to commit. See
+[refusal recovery](../../docs/reference/python-enforcement.md#refusal-recovery).
+
 Malformed payloads get bounded diagnostics; mapped failures block when event/session
 scope is known. Corrupt project-local locators can be diagnosed from journal state.
 An external control root whose locator is lost needs explicit attachment repair.

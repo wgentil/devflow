@@ -112,6 +112,30 @@ durable execution claims, source observations and protected-context receipts.
 Infrastructure apply consumes its exact authorization when claimed; renaming an
 operation cannot reuse that authorization.
 
+## Refusal recovery
+
+Every refusal from a command, the action policy or the host hook carries `blocker_ids`
+(a nonempty list naming what caused it, for example
+`contract:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE` or `limit:context.brief_max_bytes`) and
+`recovery` (a nonempty list of entries). The existing error keys stay; the new keys are
+additive. An entry is one of:
+
+- `{"kind": "command", "cli": "devflow", "argv": [...], "inputs": {...}}`: run this command;
+  `inputs` names each file or value the agent must write first.
+- `{"kind": "human-decision", "decision": <name>, "argv": [...]}`: a person decides, then the
+  agent runs `argv` to record it. Decisions are `specification-approval`,
+  `reviewer-authorization`, `external-finding-decision`, `waiver-provenance`,
+  `waiver-independence`, `waiver-severity`, `protected-change-approval`,
+  `limit-override-approval`, `amend-item-approval` and `delivery-approval`.
+- `{"kind": "settings-change", "file": "docs/devflow-settings.json", "key": "limits.<name>",
+  "value": <int or bool>, "then": [...]}`: commit the setting, then run `then`.
+
+A limit refusal whose source is `hard-bound` gets no settings-change entry, because no
+setting raises a hard bound; its entry re-runs the refused command with a smaller input.
+A refusal that already held a string `recovery` keeps it as `recovery_hint`. The recovery
+is built from the refusal's details alone: hook paths never read settings or raise to
+attach it. The Claude adapter prints the blocker IDs and one line per entry on stderr.
+
 ## Dispatch, budgets and recovery
 
 Native and interactive work dispatch reserve finite known cost/attempt allowances

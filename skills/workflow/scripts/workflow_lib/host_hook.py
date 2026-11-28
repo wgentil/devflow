@@ -14,10 +14,25 @@ BUDGET_FIELDS=('required_bytes','max_bytes','component_bytes','limit','measured'
 
 def evaluate(project_dir, session_id, event, task_id=None):
     """The hook decision. Unusable project settings never change it: the defaults apply and an advisory names why."""
-    notes={}
+    notes={'context':{'project_dir':str(project_dir),'session_id':session_id,'task_id':task_id}}
     result=_evaluate(project_dir,session_id,event,task_id,notes)
+    result=_with_recovery(result,notes['context'])
     if notes.get('advisory') and isinstance(result,dict):result={**result,'advisory':notes['advisory']}
     return result
+
+
+def _with_recovery(result, context):
+    """Every block decision names its blockers and the exact next step. Pure data: no settings are read."""
+    if not isinstance(result,dict) or result.get('status')!='block':return result
+    from .recovery import hook_attach
+    try:
+        code=result.get('reason_code') or 'HOST_CHECK_FAILED'
+        legacy=result.get('blockers')
+        base=result if result.get('blocker_ids') or not (isinstance(legacy,list) and legacy and all(isinstance(b,str) for b in legacy)) else {**result,'blocker_ids':legacy}
+        from .recovery import fill_text
+        out=hook_attach(code,base,context)
+        return {**out,'message':fill_text(out['message'],context)} if isinstance(out.get('message'),str) else out
+    except Exception:return result
 
 
 def _evaluate(project_dir, session_id, event, task_id, notes):
@@ -35,6 +50,7 @@ def _evaluate(project_dir, session_id, event, task_id, notes):
     if locator and index and Path(locator['control_root']).resolve() != Path(index['control_root']).resolve():
         issue='LOCATOR_ROOT_MISMATCH'
     root=Path(locator['control_root']) if locator else Path(index['control_root']) if index else project/'.devflow/control'
+    notes['context']['root']=str(root)
     if not locator and index:issue=issue or 'LOCATOR_MISSING' 
     if not root.is_dir():
         return {'status':'block' if known_mapped else 'inactive','reason_code':'CONTROL_ROOT_UNAVAILABLE'}
@@ -44,6 +60,8 @@ def _evaluate(project_dir, session_id, event, task_id, notes):
     if event=='TaskCompleted' and 'claude:'+session_id+':'+task_id in state.get('host_tasks',{}):
         known_mapped=True
     binding=binding_for_session(state,'claude',session_id)
+    if binding:notes['context'].update(binding_id=binding['binding_id'],revision=binding['revision'],run_id=binding.get('run_id'))
+    elif locator:notes['context']['binding_id']=locator['binding_id']
     if locator:
         pointed=state.get('host_bindings',{}).get(locator['binding_id'])
         if not pointed or pointed.get('session_id') != session_id or pointed.get('host') != 'claude':
