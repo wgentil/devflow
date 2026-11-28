@@ -428,6 +428,9 @@ def _interpreter_forbidden(details, context):
 
 
 def _env_allow_invalid(details, context):
+    if details.get('reason') == 'missing':
+        return _amend_item({**details, 'code': 'env'}, context,
+                           'Add env_allow to verification_command (a list of environment variable names; [] for none).')
     return _amend_item({**details, 'code': 'env'}, context,
                        'Make verification_command.env_allow a list of distinct environment variable names and '
                        'report_format json or junit.')
@@ -447,8 +450,18 @@ def _gate_configure(note):
 def _protected_uncommitted(details, context):
     ctx = _Ctx(context)
     paths = details.get('paths') if isinstance(details.get('paths'), list) else []
+    named = ', '.join(str(p) for p in paths)
+    if details.get('stage') == 'before-protection':
+        return [command(['enforcement', 'protect-inventory', '--root', ctx.root, '--input', '<inventory.json>',
+                         '--operation-id', ctx.op('protect-inventory')],
+                        {'--input': {'schema': 'protect-inventory', 'run_id': ctx.run_id}},
+                        note=f'Commit these paths with git ({named}), then run this command again.')]
     return [command(['run', 'preflight', '--root', ctx.root, '--run-id', ctx.run_id], {},
-                    note='Commit these protected paths with git (' + ', '.join(str(p) for p in paths) + '), then run this check again.')]
+                    note=f'Restore the protected paths to their committed content with git ({named}), then run this check again.'),
+            command(['enforcement', 'propose-protected-change', '--root', ctx.root, '--input', '<proposal.json>',
+                     '--operation-id', ctx.op('protected-propose')],
+                    {'--input': {'schema': 'protected-change-proposal', 'run_id': ctx.run_id}},
+                    note='Only if the change is intended: propose it for review and approval instead, then commit it.')]
 
 
 def _runner_report(details, context):

@@ -629,8 +629,6 @@ def main(argv: list[str] | None = None) -> int:
                     run_state["actors"] = {"implementer": parsed.actor_id}
                 from workflow_lib.run_preflight import preflight
                 preflight_report = preflight(root, data, run_state)  # AUT-4: every prerequisite, all items at once
-                from workflow_lib.run_preflight import refuse_if_blocked
-                refuse_if_blocked({"problems": [p for p in preflight_report["problems"] if p["code"] == "PROTECTED_PATHS_UNCOMMITTED"]})
                 receipt = _commit(root, state["version"], _operation_id(parsed, f"run-start:{parsed.run_id}"),
                                   {"kind": "run.started", "payload": {"run": run_state}})
                 result = {**receipt, **run_summary(run_state,control_root=Path(parsed.root)), "preflight": preflight_report}

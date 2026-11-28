@@ -1,6 +1,8 @@
 """AUT-4: every verification prerequisite is checked once, before item work starts, each problem with an exact recovery."""
+import base64
 import json
 import os
+from unittest import mock
 import subprocess
 import sys
 import tempfile
@@ -12,7 +14,7 @@ ENTRY = ROOT / 'skills/workflow/scripts/run.py'
 sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
 sys.path.insert(0, str(ROOT / 'tests'))
 from workflow_lib.plans import validate_plan
-from workflow_lib.run_preflight import PROBLEM_CODES, dry_runner_report
+from workflow_lib.run_preflight import PROBLEM_CODES, classify_report, dry_runner_report, protected_problem, uncommitted_paths
 from workflow_lib.recovery import RECOVERY
 from workflow_lib.specs import approval_record, content_hash
 from workflow_lib.store import WorkflowError, read_state, transact
@@ -193,8 +195,7 @@ class PreflightTests(PreflightCase):
                          [('RUNNER_REPORT_UNSTRUCTURED', 'W1', 'warn')])
         self.assertIn('skills/build-work/REFERENCE.md#runner-reports-and-executable-failures', report['problems'][0]['detail'])
         self.assert_recovery(report['problems'][0])
-        self.assertEqual(started['run_id'] if 'run_id' in started else 'r1', 'r1')  # a warning never blocks the run
-        self.assertIn('r1', read_state(self.control)['data']['runs'])
+        self.assertEqual(read_state(self.control)['data']['runs']['r1']['status'], 'active')  # a warning never blocks the run
 
     def test_dry_runner_report_classifies_the_output(self):
         self.assertEqual(dry_runner_report([str(self.runner('v2', stdout=V2))], self.repo, []), 'v2')
@@ -280,6 +281,157 @@ class PreflightTests(PreflightCase):
         self.assertEqual(refused['paths'], ['tests/test_b.py'])
         self.assertIsNone(read_state(self.control)['data']['runs']['r1'].get('active_attempt'))
         self.assertEqual(self.cli('run', 'preflight', '--root', self.control, '--run-id', 'r1')['status'], 'block')
+
+
+class PreflightFixRoundTests(PreflightCase):
+    def start(self, items):
+        self.seed(items)
+        return self.cli('run', 'start', '--root', self.control, '--run-id', 'r1')
+
+    def test_venv_linked_shell_is_forbidden_and_never_run(self):
+        windows = os.name == 'nt'
+        shell = Path(os.environ.get('SystemRoot', 'C:\\Windows'), 'System32', 'cmd.exe') if windows else Path('/bin/sh')
+        marker = self.base / 'ran'
+        script = self.repo / 'tests' / 'test_a.py'
+        script.write_text(f'touch {marker}\n')
+        git(self.repo, 'commit', '-qam', 'script')
+        bin_dir = self.repo / 'venv' / ('Scripts' if windows else 'bin')
+        bin_dir.mkdir(parents=True)
+        (self.repo / 'venv' / 'pyvenv.cfg').write_text('home = x\n')
+        link = bin_dir / ('runner.exe' if windows else 'runner')
+        try:
+            link.symlink_to(shell)
+        except OSError as exc:
+            self.skipTest(f'symlinks unavailable: {exc}')
+        argv = ['./venv/' + bin_dir.name + '/' + link.name, 'tests/test_a.py']
+        started = self.start([declared('W1', 'R1', 'tests/test_a.py', argv=argv, env_allow=[], report_format='json'),
+                              declared('W2', 'R2', 'tests/test_b.py'), declared('W3', 'R3', 'tests/test_c.py')])
+        self.assertEqual([(p['code'], p['item_id']) for p in started['preflight']['problems']],
+                         [('VERIFY_INTERPRETER_FORBIDDEN', 'W1')])
+        self.assertFalse(marker.exists())
+        plans = self.repo / 'docs' / 'plans'
+        plans.mkdir(parents=True)
+        (plans / 'p.json').write_text(json.dumps({'work_items': [declared(
+            'W1', 'R1', 'tests/test_a.py', argv=argv, env_allow=[], report_format='json')]}))
+        result = self.cli('setup', 'ground-check', '--project-dir', self.repo)
+        self.assertNotIn('warnings', result)
+        self.assertFalse(marker.exists())
+
+    def test_the_format_is_classified_not_the_outcome(self):
+        green_v2 = json.dumps({'schema': 'devflow-test-report-v2', 'tests': [{'id': 'a', 'outcome': 'passed'}]})
+        self.assertEqual(classify_report(green_v2), 'v2')
+        self.assertEqual(classify_report(V2), 'v2')
+        no_phase = json.dumps({'schema': 'devflow-test-report-v2', 'tests': [{'id': 'a', 'outcome': 'failed'}]})
+        self.assertEqual(classify_report(no_phase), 'unstructured')
+        self.assertEqual(classify_report(json.dumps({'schema': 'other', 'tests': []})), 'unstructured')
+        green_junit = '<testsuite><testcase classname="m" name="a"/></testsuite>'
+        self.assertEqual(classify_report(green_junit), 'junit-markers')
+        self.assertEqual(classify_report(JUNIT), 'junit-markers')
+        self.assertEqual(classify_report('<testsuite></testsuite>'), 'unstructured')
+        self.assertEqual(classify_report('<html/>'), 'unstructured')
+
+    def test_governing_markers_extend_the_junit_check(self):
+        custom = '<testsuite><testcase classname="m" name="a"><failure type="ProjectPredicate" message="x"/></testcase></testsuite>'
+        self.assertEqual(classify_report(custom), 'unstructured')
+        receipt = {'files': {'g': {'path': 'docs/markers.json', 'content_base64': base64.b64encode(
+            json.dumps({'junit_assertion_markers': ['ProjectPredicate']}).encode()).decode()}}}
+        self.assertEqual(classify_report(custom, receipt), 'junit-markers')
+        tool = self.runner('custom', stdout=custom)
+        self.assertEqual(dry_runner_report([str(tool)], self.repo, []), 'unstructured')
+        self.assertEqual(dry_runner_report([str(tool)], self.repo, [], governing_receipt=receipt), 'junit-markers')
+
+    def test_green_structured_runners_do_not_warn_at_run_start(self):
+        green_v2 = self.runner('v2', stdout=json.dumps({'schema': 'devflow-test-report-v2', 'tests': [{'id': 'a', 'outcome': 'passed'}]}))
+        green_junit = self.runner('junit', stdout='<testsuite><testcase classname="m" name="a"/></testsuite>')
+        started = self.start([
+            declared('W1', 'R1', 'tests/test_a.py', argv=['./tools/' + green_v2.name, 'tests/test_a.py'], env_allow=[], report_format='json'),
+            declared('W2', 'R2', 'tests/test_b.py', argv=['./tools/' + green_junit.name, 'tests/test_b.py'], env_allow=[], report_format='junit'),
+            declared('W3', 'R3', 'tests/test_c.py')])
+        self.assertEqual(started['preflight'], {'status': 'ok', 'problems': []})
+
+    def test_missing_env_allow_is_reported_as_missing(self):
+        tool = self.runner(stdout=V2)
+        started = self.start([declared('W1', 'R1', 'tests/test_a.py', argv=['./tools/' + tool.name, 'tests/test_a.py'],
+                                       report_format='json'),
+                              declared('W2', 'R2', 'tests/test_b.py'), declared('W3', 'R3', 'tests/test_c.py')])
+        problems = started['preflight']['problems']
+        self.assertEqual([(p['code'], p['item_id'], p.get('reason')) for p in problems], [('ENV_ALLOW_INVALID', 'W1', 'missing')])
+        self.assert_recovery(problems[0])
+        self.assertEqual(problems[0]['recovery'][0]['argv'][:2], ['run', 'amend-item'])
+        self.assertIn('env_allow', problems[0]['recovery'][0]['note'])
+
+    def test_each_distinct_command_is_dry_run_once(self):
+        tool = self.runner(stdout=V2)
+        argv = ['./tools/' + tool.name, 'tests/test_a.py']
+        self.seed([declared('W1', 'R1', 'tests/test_a.py', argv=argv, env_allow=[], report_format='json'),
+                   declared('W2', 'R2', 'tests/test_a.py', argv=argv, env_allow=[], report_format='json'),
+                   declared('W3', 'R3', 'tests/test_a.py', argv=argv, env_allow=['HOME'], report_format='json')])
+        data = read_state(self.control)['data']
+        from workflow_lib.runs import start_run
+        from workflow_lib.run_preflight import preflight
+        run = start_run(data, 'r1', data['plan'])
+        with mock.patch('workflow_lib.run_preflight.dry_runner_report', return_value='v2') as dry:
+            preflight(self.control, data, run, parts=('items',))
+        self.assertEqual(dry.call_count, 2)  # (argv, []) once and (argv, ['HOME']) once
+
+    def test_unobservable_protected_paths_fail_closed(self):
+        outside = self.base / 'not-a-repo'
+        outside.mkdir()
+        with self.assertRaises(WorkflowError) as caught:
+            uncommitted_paths(outside, ['a.py'])
+        self.assertEqual(caught.exception.code, 'PROTECTION_OBSERVATION_FAILED')
+        problem = protected_problem('app', outside, ['a.py'], {'root': str(self.control), 'run_id': 'r1'}, stage='before-protection')
+        self.assertEqual((problem['code'], problem['severity'], problem['reason'], problem['paths']),
+                         ('PROTECTED_PATHS_UNCOMMITTED', 'block', 'unobservable', ['a.py']))
+
+    def test_configure_without_an_operation_id_reports_every_gate_problem(self):
+        self.seed([declared('W1', 'R1', 'tests/test_a.py'), declared('W2', 'R2', 'tests/test_b.py'),
+                   declared('W3', 'R3', 'tests/test_c.py')])
+        self.cli('run', 'start', '--root', self.control, '--run-id', 'r1')
+        good = self.runner('good', stdout='ok\n')
+        request = {'run_id': 'r1', 'actor_id': 'human', 'gates': {
+            'a': {'repo_id': 'app', 'command': ['./tools/missing']},
+            'b': {'repo_id': 'app', 'command': ['./tools/good'], 'runner': {'which': str(good), 'sha256': '0' * 64}}}}
+        path = self.base / 'gates.json'
+        path.write_text(json.dumps(request))
+        before = read_state(self.control)['version']
+        result = subprocess.run([sys.executable, str(ENTRY), 'harden', 'configure', '--root', str(self.control),
+                                 '--input', str(path)], cwd=tempfile.gettempdir(), env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        refused = json.loads(result.stdout)
+        self.assertEqual({p['code'] for p in refused['problems']}, {'GATE_RUNNER_UNRESOLVED', 'GATE_RUNNER_HASH_DIFFERS'})
+        self.assertEqual(read_state(self.control)['version'], before)
+
+    def test_protected_recovery_depends_on_where_the_refusal_comes_from_and_clears_it(self):
+        self.seed([declared('W1', 'R1', 'tests/test_a.py'), declared('W2', 'R2', 'tests/test_b.py'),
+                   declared('W3', 'R3', 'tests/test_c.py')])
+        self.cli('run', 'start', '--root', self.control, '--run-id', 'r1')
+        request = {'run_id': 'r1', 'record': {'repo_id': 'app', 'inventory': {'paths': ['tests/test_a.py'], 'governing_digest': None},
+                                              'authorization': {}}}
+        from workflow_lib.document_units import digest
+        request['record']['authorization'] = {'approved': True, 'actor_id': 'fixture-user', 'reason': 'declared contract',
+                                              'governing_digest': None, 'inventory_hash': digest(request['record']['inventory'])}
+        target = self.repo / 'tests' / 'test_a.py'
+        target.write_text('x = 2\n')
+        refused = self.cli('enforcement', 'protect-inventory', '--root', self.control, '--operation-id', 'inventory',
+                           request=request, ok=False)
+        entry = refused['recovery'][0]
+        self.assertEqual(entry['argv'][:2], ['enforcement', 'protect-inventory'])
+        self.assertIn('Commit', entry['note'])
+        git(self.repo, 'commit', '-qam', 'declare')  # the recovery: commit, then run the same command
+        self.cli('enforcement', 'protect-inventory', '--root', self.control, '--operation-id', 'inventory', request=request)
+        target.write_text('x = 3\n')
+        after = self.cli('run', 'next', '--root', self.control, '--run-id', 'r1', ok=False)
+        self.assertEqual(after['error'], 'PROTECTED_PATHS_UNCOMMITTED')
+        self.assertEqual([e['argv'][:2] for e in after['recovery']], [['run', 'preflight'], ['enforcement', 'propose-protected-change']])
+        self.assertIn('Restore', after['recovery'][0]['note'])
+        git(self.repo, 'checkout', '--', 'tests/test_a.py')  # the recovery: restore
+        self.assertEqual(self.cli('run', 'preflight', '--root', self.control, '--run-id', 'r1')['status'], 'ok')
+        target.write_text('x = 4\n')  # an intended change: propose it, then commit it
+        self.cli('enforcement', 'propose-protected-change', '--root', self.control, '--operation-id', 'proposal',
+                 request={'run_id': 'r1', 'record': {'repo_id': 'app'}})
+        git(self.repo, 'commit', '-qam', 'intended change')
+        self.assertEqual(self.cli('run', 'preflight', '--root', self.control, '--run-id', 'r1')['status'], 'ok')
 
 
 if __name__ == '__main__':
