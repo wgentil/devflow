@@ -1,7 +1,7 @@
 {
   "diagrams": [
     {
-      "mermaid": "flowchart TD\n    Start[Agent starts or resumes a run] --> Pre[Run-start and plan-validation preflight]\n    Pre -->|prerequisite missing| Fix[Refusal names the field and the exact recovery command]\n    Fix --> Pre\n    Pre --> Item[Item work: contract, RED, GREEN]\n    Item --> Review[Review phase: same-harness reviewers by default]\n    Review --> Decide{Needs a human?}\n    Decide -->|approval, waiver, scope, limit raise| Human[Human approval stop]\n    Human --> Item\n    Decide -->|no| Next{More items?}\n    Next -->|yes| Item\n    Next -->|no| Deliver[Delivery: human approval]\n    Item -.->|fixed limit, deadlock, late surprise, opaque error| Defect[Non-approval stop = release defect, counted by the autonomy test]",
+      "mermaid": "flowchart TD\n    Start[Agent starts or resumes a run] --> Pre[Run-start and plan-validation preflight, including the gate and verify dry check]\n    Pre -->|prerequisite missing| Fix[Refusal names the field and the exact recovery command]\n    Fix --> Pre\n    Pre --> Item[Item work: contract, RED, GREEN]\n    Item -->|host re-pin or gate runner reconfigure| Recover[Recover in place with a recorded event]\n    Recover --> Item\n    Item --> Review[Review phase: same-harness reviewers by default]\n    Review --> Decide{Needs a human?}\n    Decide -->|approval, waiver, finding decision, amend-item, limit raise| Human[Human approval stop]\n    Human --> Item\n    Decide -->|no| Next{More items?}\n    Next -->|yes| Item\n    Next -->|no| Deliver[Delivery: human approval]\n    Item -.->|fixed limit, deadlock, late surprise, opaque error, run restart| Defect[Non-approval stop = release defect, counted by the autonomy test]",
       "title": "Every stop in a run is either a human approval or a defect"
     }
   ],
@@ -29,6 +29,48 @@
       "id": "G4",
       "question": "Should this spec live in the public repository (docs/specs) once approved, or stay private?",
       "status": "answered"
+    },
+    {
+      "answer": "User message of 2026-11-27: GATE-8's one human approval per run stays the default. AUT-8 adds only shipped reviewer mappings and the same-harness, same-model or different-model selection.",
+      "id": "G5",
+      "question": "AUT-8: does GATE-8's per-run reviewer authorization stay, or do shipped mappings replace it?",
+      "status": "answered"
+    },
+    {
+      "answer": "User message of 2026-11-27: AUT-2 explicitly supersedes that test for SPEC_NOT_APPROVED, CONTEXT_BUDGET_EXCEEDED and BINDING_DETACHED, through an approved protected-test change.",
+      "id": "G6",
+      "question": "AUT-2 contradicts the Phase 1 test test_prompt_hook_authority_refusals_still_block. How is that resolved?",
+      "status": "answered"
+    },
+    {
+      "answer": "User message of 2026-11-27: keep AUT-3, marked as met by the Phase 1 collection projection, with criteria pointing at the existing tests; only verification remains.",
+      "id": "G7",
+      "question": "AUT-3 is already met by the Phase 1 collection projection. Is it kept?",
+      "status": "answered"
+    },
+    {
+      "answer": "User message of 2026-11-27: (a) WORKER_BACKEND_CHANGED re-pins in place, with a recorded event, only at the same resolved path and when every Phase 1 identity check passes, so only version and sha256 differ; anything else remains a stop (AUT-11). (b) Reconfigure after GATE_RUNNER_CHANGED keeps the proofs of gates whose runner identity is unchanged (AUT-11). (c) Run start dry-checks gate and build verify commands for argv binding, interpreter refusal, env_allow, runner resolution and hash (AUT-4). (d) run amend-item is reachable on enforced runs under a human approval (AUT-4). Code at 184bbe0: native_runtime.py:101-112 and 124-140, native_models.py:148-227, journal_domains.py:662-688, hardening.py:13-37, action_policy.py:183-185.",
+      "id": "G8",
+      "question": "Which Phase 1 stops recover automatically instead of needing a new run or a late fix?",
+      "status": "answered"
+    },
+    {
+      "answer": "User message of 2026-11-27: add the Phase 1 human-approval codes, including the GATE-8 per-run reviewer approval, EXTERNAL_FINDING_HUMAN_DECISION and WAIVER_SEVERITY_FORBIDDEN, which stay human by design.",
+      "id": "G9",
+      "question": "Which Phase 1 human-approval codes join AUT-10's stop taxonomy?",
+      "status": "answered"
+    },
+    {
+      "answer": "User message of 2026-11-27: no other follow-up items are added; native Windows parity is added separately (G11).",
+      "id": "G10",
+      "question": "Do other Phase 1 follow-ups join this release?",
+      "status": "answered"
+    },
+    {
+      "answer": "User message of 2026-11-27: yes. Native Windows parity for Phase 1 joins this release as AUT-12, and the AUT-10 acceptance run requires green platform CI. The CI test-isolation fix (tests starting the real codex CLI, and the oracle that reads git history) lands first, separately.",
+      "id": "G11",
+      "question": "Platform CI on 184bbe0 fails on native Windows in the Phase 1 tests. Does that join this release?",
+      "status": "answered"
     }
   ],
   "mode": "new",
@@ -36,57 +78,210 @@
     {
       "acceptance_criteria": [
         "A single limits definition lists every limit with its default and hard upper bound; no other module hard-codes these values (checked by a test that scans for the literals)",
+        "The two current brief budget defaults (DEFAULT_HOST_CONTEXT_MAX_BYTES of 65,536 and the 20,000-byte literals in lifecycle hooks, context preparation, task views and the run command) collapse into one registered default used by every brief path",
         "Limits are read from a committed project settings file; changing a value there needs no DevFlow approval",
         "A run-scoped override above the project value is refused without a recorded human approval, and accepted with one",
         "A value above a limit's hard upper bound is refused wherever it is set",
         "Run status shows each effective limit and its source",
-        "Every limit refusal includes reason code, limit name, measured value, effective value, source and setting name",
-        "A project whose prompt brief needs about 43 KB against the 20,000-byte default passes after raising the brief budget in project settings, with no source edit and no plugin hand-patch"
+        "Every limit refusal includes reason code, limit name, measured value, effective value, source and setting name, including the read-limit refusals (SPEC_PAIR_OVER_LIMIT, CONTEXT_SOURCE_OVER_LIMIT, INGEST_FILE_TOO_LARGE and INVALID_GOVERNING_DOCS over the read limit) and HOOK_OUTPUT_OVERFLOW",
+        "A project whose brief exceeds the registered default (for example about 43 KB against today's 20,000-byte prepare-context default, and about 80 KB against today's 65,536-byte host brief default) passes on both the prepare-context path and the host hook path after raising the brief budget in project settings, with no source edit and no plugin hand-patch"
       ],
       "id": "AUT-1",
       "provenance": {
         "kind": "derived",
         "sources": [
           {
-            "commit": "7f5a070",
-            "end_line": 136,
-            "path": "skills/workflow/scripts/workflow_lib/host_completion.py",
-            "start_line": 134
+            "commit": "184bbe0",
+            "end_line": 10,
+            "path": "skills/workflow/scripts/workflow_lib/context_budget.py",
+            "start_line": 10
           },
           {
-            "commit": "7f5a070",
-            "end_line": 125,
+            "commit": "184bbe0",
+            "end_line": 196,
             "path": "skills/workflow/scripts/workflow_lib/lifecycle_hooks.py",
-            "start_line": 125
+            "start_line": 196
           },
           {
-            "commit": "7f5a070",
-            "end_line": 164,
+            "commit": "184bbe0",
+            "end_line": 208,
             "path": "skills/workflow/scripts/workflow_lib/lifecycle_hooks.py",
-            "start_line": 154
+            "start_line": 207
           },
           {
-            "commit": "7f5a070",
-            "end_line": 18,
+            "commit": "184bbe0",
+            "end_line": 128,
+            "path": "skills/workflow/scripts/workflow_lib/context_preparation.py",
+            "start_line": 127
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 131,
+            "path": "skills/workflow/scripts/workflow_lib/task_views.py",
+            "start_line": 131
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 243,
+            "path": "skills/workflow/scripts/workflow_lib/task_views.py",
+            "start_line": 243
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 262,
+            "path": "skills/workflow/scripts/run.py",
+            "start_line": 244
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 114,
+            "path": "skills/workflow/scripts/workflow_lib/host_hook.py",
+            "start_line": 104
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 146,
+            "path": "skills/workflow/scripts/workflow_lib/lifecycle_hooks.py",
+            "start_line": 132
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 186,
+            "path": "skills/workflow/scripts/workflow_lib/lifecycle_hooks.py",
+            "start_line": 186
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 14,
+            "path": "adapters/claude-code/hook.py",
+            "start_line": 14
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 38,
+            "path": "adapters/claude-code/hook.py",
+            "start_line": 37
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 14,
+            "path": "skills/workflow/scripts/workflow_lib/bounded_io.py",
+            "start_line": 8
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 14,
+            "path": "skills/workflow/scripts/workflow_lib/ingestion.py",
+            "start_line": 14
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 61,
+            "path": "skills/workflow/scripts/workflow_lib/ingestion.py",
+            "start_line": 60
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 86,
+            "path": "skills/workflow/scripts/workflow_lib/repo_specs.py",
+            "start_line": 86
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 167,
+            "path": "skills/workflow/scripts/workflow_lib/document_units.py",
+            "start_line": 167
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 113,
+            "path": "skills/workflow/scripts/workflow_lib/governing_docs.py",
+            "start_line": 111
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 54,
             "path": "skills/workflow/scripts/workflow_lib/hardening.py",
-            "start_line": 18
+            "start_line": 54
           },
           {
-            "commit": "7f5a070",
-            "end_line": 44,
+            "commit": "184bbe0",
+            "end_line": 672,
+            "path": "skills/workflow/scripts/workflow_lib/journal_domains.py",
+            "start_line": 671
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 157,
             "path": "skills/workflow/scripts/workflow_lib/native_runtime.py",
-            "start_line": 44
+            "start_line": 155
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 335,
+            "path": "skills/workflow/scripts/workflow_lib/native_runtime.py",
+            "start_line": 334
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 536,
+            "path": "skills/workflow/scripts/workflow_lib/native_models.py",
+            "start_line": 536
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 577,
+            "path": "skills/workflow/scripts/workflow_lib/native_models.py",
+            "start_line": 577
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 49,
+            "path": "skills/workflow/scripts/commands/build.py",
+            "start_line": 49
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 186,
+            "path": "skills/workflow/scripts/workflow_lib/session_models.py",
+            "start_line": 186
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 27,
+            "path": "skills/workflow/scripts/workflow_lib/review_policy.py",
+            "start_line": 27
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 14,
+            "path": "skills/workflow/scripts/workflow_lib/context_artifacts.py",
+            "start_line": 14
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 191,
+            "path": "skills/workflow/scripts/workflow_lib/sqlite_store.py",
+            "start_line": 191
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 185,
+            "path": "skills/workflow/scripts/workflow_lib/runs.py",
+            "start_line": 172
           }
         ]
       },
-      "text": "Each limit that can stop a run (context brief budget, hook output bound, review package cap, reviewer prompt cap, reviewer and gate timeouts, SQLite busy timeout) has exactly one default in one place. Projects set limits in a committed project settings file, so a change is an ordinary reviewed commit and needs no further approval. A run-scoped override above the project value needs a human approval recorded with its actor. Each limit also has a hard upper bound in DevFlow (for example, the reviewer prompt cannot exceed what the model accepts) that no setting can exceed. A refusal caused by a limit names the limit, the measured value, the effective value, its source (default, project setting or run override) and the setting that changes it.",
+      "text": "Each limit that can stop a run has exactly one default in one place. At 184bbe0 these limits are: the context brief budget, which has two defaults today (20,000 bytes for prepare-context and the run context commands, 65,536 bytes for host and hook briefs) that collapse into one; the hook wire bound of 8,192 bytes with a 768-byte reserve; the Claude adapter input and output cap of 65,536 bytes and its 8-second helper timeout; the 5-second lifecycle worker deadline; the 1 MiB repository read cap for specification pairs, governing documents and context sources; the 1 MiB ingest per-file cap; the 256 KiB review record cap; the 32 MiB context artifact cap; the 20,000-byte specialist prompt cap; the 262,144-byte reviewer prompt cap; the 300-second reviewer invoke timeout; the 900-second build verify timeout; the gate timeout (900 seconds by default, 1 to 1,200 seconds per gate); and the 1,000 ms SQLite busy timeout. The per-unit untrusted-envelope overhead counts against the brief budget. Projects set limits in a committed project settings file, so a change is an ordinary reviewed commit and needs no further approval. A run-scoped override above the project value needs a human approval recorded with its actor. Each limit also has a hard upper bound in DevFlow (for example, the reviewer prompt cannot exceed what the model accepts) that no setting can exceed. A refusal caused by a limit names the limit, the measured value, the effective value, its source (default, project setting or run override) and the setting that changes it.",
       "title": "Every size, time and count limit is configurable from one setting"
     },
     {
       "acceptance_criteria": [
-        "With an unapproved spec, a stale plan, or a brief over budget, a prompt is delivered to the agent with an advisory naming the reason code and the recovery command",
+        "With an unapproved spec, a stale plan, a brief over budget or a detached binding, a prompt is delivered to the agent with an advisory naming the reason code and the recovery command",
+        "test_prompt_hook_composition.test_prompt_hook_authority_refusals_still_block is changed only through a recorded, approved protected-test change; afterwards it asserts the advisory for SPEC_NOT_APPROVED, CONTEXT_BUDGET_EXCEEDED and BINDING_DETACHED and still asserts blocking for HOOK_REFERENCE_INVALID, CONTEXT_SCOPE_CHANGED and CONTEXT_PREPARATION_STALE",
+        "A UserPromptSubmit helper failure from malformed or oversized helper output is advisory, like the existing internal-failure advisories",
         "The same states still make every mutating helper command refuse with the same reason codes as before",
-        "TaskCompleted blocking behaviour is unchanged (existing tests pass unmodified)",
+        "TaskCompleted blocking behaviour is unchanged (existing TaskCompleted tests pass unmodified)",
         "Recovering from SPEC_NOT_APPROVED then PLAN_STALE then CONTEXT_BUDGET_EXCEEDED needs no terminal command outside the session"
       ],
       "id": "AUT-2",
@@ -94,83 +289,254 @@
         "kind": "derived",
         "sources": [
           {
-            "commit": "7f5a070",
+            "commit": "184bbe0",
+            "end_line": 16,
+            "path": "adapters/claude-code/hook.py",
+            "start_line": 14
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 47,
+            "path": "adapters/claude-code/hook.py",
+            "start_line": 38
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 91,
+            "path": "adapters/claude-code/hook.py",
+            "start_line": 89
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 54,
+            "path": "skills/workflow/scripts/workflow_lib/host_hook.py",
+            "start_line": 54
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 88,
+            "path": "skills/workflow/scripts/workflow_lib/host_hook.py",
+            "start_line": 85
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 18,
+            "path": "skills/workflow/scripts/workflow_lib/repo_input_gate.py",
+            "start_line": 18
+          },
+          {
+            "commit": "184bbe0",
             "end_line": 28,
             "path": "skills/workflow/scripts/workflow_lib/repo_input_gate.py",
             "start_line": 28
           },
           {
-            "commit": "7f5a070",
-            "end_line": 147,
+            "commit": "184bbe0",
+            "end_line": 151,
             "path": "skills/workflow/scripts/workflow_lib/context_preparation.py",
-            "start_line": 147
+            "start_line": 151
           },
           {
-            "commit": "7f5a070",
-            "end_line": 57,
-            "path": "skills/workflow/scripts/workflow_lib/host_hook.py",
-            "start_line": 55
+            "commit": "184bbe0",
+            "end_line": 306,
+            "path": "skills/workflow/scripts/workflow_lib/context_preparation.py",
+            "start_line": 306
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 103,
+            "path": "tests/test_prompt_hook_composition.py",
+            "start_line": 97
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 105,
+            "path": "tests/test_prompt_hook_composition.py",
+            "start_line": 105
           }
         ]
       },
-      "text": "UserPromptSubmit may refuse to inject context but must not block the user's prompt for a state the user or agent has to fix by talking to the agent: unapproved or stale specification, stale plan, context over budget, detached or mismatched binding. In those cases it lets the prompt through with an advisory that names the state and the recovery. Enforcement stays where it is today: mutating helper commands (run next, build verify, review, delivery) keep refusing, and TaskCompleted keeps blocking.",
+      "text": "UserPromptSubmit may refuse to inject context but must not block the user's prompt for a state the user or agent has to fix by talking to the agent: unapproved or stale specification, stale plan, context over budget, detached or mismatched binding. In those cases it lets the prompt through with an advisory that names the state and the recovery command, as Phase 1 already does for internal hook failures. Reference, scope and preparation refusals (HOOK_REFERENCE_INVALID, CONTEXT_SCOPE_CHANGED, CONTEXT_PREPARATION_STALE) keep blocking. Enforcement stays where it is today: mutating helper commands (run next, build verify, review, delivery) keep refusing, and TaskCompleted keeps blocking. This requirement supersedes the Phase 1 test test_prompt_hook_authority_refusals_still_block for SPEC_NOT_APPROVED, CONTEXT_BUDGET_EXCEEDED and BINDING_DETACHED. That protected test changes only through an approved protected-test change (user decision, 2026-11-27).",
       "title": "The prompt hook never blocks the reply that would unblock it"
     },
     {
       "acceptance_criteria": [
-        "An envelope with 3 and with 30 preserved findings both fit the default hook output bound",
-        "A missing, tampered or reordered finding body refuses",
-        "Envelopes without findings are byte-identical to before",
-        "If an equivalent finding projection has already shipped in an earlier release, this requirement is satisfied by it plus the 30-finding test"
+        "tests/test_hook_control_collections.py test_current_correction_frame_with_rationales_fits, test_30_findings_30_rationales_fit and test_100_findings_100_rationales_fit pass: envelopes with 3, 30 and 100 findings fit the default hook output bound",
+        "test_collection_tamper_reorder_missing_refuses passes: a missing, tampered, reordered or extra collection row, or a missing or corrupt artifact, refuses",
+        "test_absent_collections_wire_bytes_unchanged passes: envelopes without findings are byte-identical to before",
+        "tests/test_declared_effort_reviewers.py test_many_declared_reviews_keep_hook_control_bounded passes on the host hook path",
+        "The release containing the projection is published (0.3.21 is an unreleased candidate at 184bbe0)"
       ],
       "id": "AUT-3",
       "provenance": {
         "kind": "derived",
         "sources": [
           {
-            "commit": "7f5a070",
-            "end_line": 150,
-            "path": "skills/workflow/scripts/workflow_lib/lifecycle_hooks.py",
-            "start_line": 125
+            "commit": "184bbe0",
+            "end_line": 122,
+            "path": "skills/workflow/scripts/workflow_lib/hook_envelopes.py",
+            "start_line": 80
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 183,
+            "path": "skills/workflow/scripts/workflow_lib/hook_envelopes.py",
+            "start_line": 142
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 114,
+            "path": "skills/workflow/scripts/workflow_lib/host_hook.py",
+            "start_line": 104
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 435,
+            "path": "tests/test_hook_control_collections.py",
+            "start_line": 425
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 456,
+            "path": "tests/test_hook_control_collections.py",
+            "start_line": 456
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 505,
+            "path": "tests/test_hook_control_collections.py",
+            "start_line": 505
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 340,
+            "path": "tests/test_declared_effort_reviewers.py",
+            "start_line": 340
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 3,
+            "path": "docs/releases/v0.3.21.md",
+            "start_line": 1
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 55,
+            "path": "docs/releases/v0.3.21.md",
+            "start_line": 51
           }
         ]
       },
-      "text": "Hook and context control envelopes carry bounded rows (id, severity or status, binding hash) for findings, work items and contracts, with full bodies in the verified context artifact. The inline envelope size does not grow with the number or length of findings. Consumers verify row-to-artifact correspondence and refuse on mismatch.",
+      "text": "Hook and context control envelopes carry whole-collection references (name, record count, binding hash, and severity or status counts) for findings, fix rationales, reviewer evidence, artifacts and context values, and id-and-hash rows for work items and contracts, with full bodies in the verified context artifact. The inline envelope size does not grow with the number or length of findings. Consumers recompute the projection from the verified artifact and refuse on mismatch. Decisions, approvals, permissions and instructions stay inline. The Phase 1 collection projection (hook body references in the 0.3.21 candidate) already meets this requirement, so its remaining scope is verification only: the existing tests keep passing and the projection ships in a published release. No new projection code is written for it.",
       "title": "Inline control envelopes carry references, not bodies"
     },
     {
       "acceptance_criteria": [
-        "Plan validation reports every item missing test targets when the run policy requires them",
-        "Run start (and setup ground-check) warns when a dry runner invocation does not emit devflow-test-report-v2 rows with failure_phase, citing the docs",
+        "Plan validation reports every item missing verification_inputs or verification_target_ids when the run policy requires them",
+        "Run start (and setup ground-check) warns when a dry runner invocation emits neither devflow-test-report-v2 rows with failure_phase nor JUnit failures matching the shipped or governing junit_assertion_markers, citing the docs",
+        "Run start dry-checks every gate command and every declared build verify command and reports, for all items at once, each VERIFY_ARGV_UNBOUND, VERIFY_INTERPRETER_FORBIDDEN, invalid or missing env_allow entry, GATE_RUNNER_UNRESOLVED and runner hash that differs from the configured one, each with the exact fix command",
         "Run start refuses while protected paths have uncommitted changes, naming the paths",
-        "A test-only amendment succeeds with an open attempt and is journaled with its actor; any other plan change still requires amend-item",
-        "Release notes and build docs describe the report format with a migration example and a recommended phase mapping (CI script exits never test-assertion)"
+        "build extend-tests journals the actor who requested the amendment, accepts the item's own missing test files and target IDs as well as added ones, and succeeds with the attempt open",
+        "run amend-item on an enforced run succeeds with a recorded human approval without discarding the run, and without that approval refuses with a recovery naming the approval to record",
+        "Release notes and build docs describe the devflow-test-report-v2 and JUnit marker formats with a generic-to-v2 migration example and a recommended phase mapping (CI script exits never test-assertion), extending the existing build-work guide, reference and setup-and-usage text"
       ],
       "id": "AUT-4",
       "provenance": {
         "kind": "derived",
         "sources": [
           {
-            "commit": "7f5a070",
-            "end_line": 19,
-            "path": "skills/workflow/scripts/workflow_lib/test_integrity.py",
-            "start_line": 11
-          },
-          {
-            "commit": "7f5a070",
-            "end_line": 292,
-            "path": "skills/workflow/scripts/workflow_lib/evidence.py",
-            "start_line": 289
-          },
-          {
-            "commit": "7f5a070",
+            "commit": "184bbe0",
             "end_line": 15,
             "path": "skills/workflow/scripts/workflow_lib/plans.py",
             "start_line": 15
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 27,
+            "path": "skills/workflow/scripts/workflow_lib/test_integrity.py",
+            "start_line": 6
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 65,
+            "path": "skills/workflow/scripts/workflow_lib/test_integrity.py",
+            "start_line": 52
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 201,
+            "path": "skills/workflow/scripts/workflow_lib/evidence.py",
+            "start_line": 150
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 416,
+            "path": "skills/workflow/scripts/workflow_lib/evidence.py",
+            "start_line": 413
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 37,
+            "path": "skills/workflow/scripts/workflow_lib/hardening.py",
+            "start_line": 13
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 688,
+            "path": "skills/workflow/scripts/workflow_lib/journal_domains.py",
+            "start_line": 671
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 43,
+            "path": "skills/workflow/scripts/workflow_lib/enforcement_live.py",
+            "start_line": 28
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 35,
+            "path": "skills/workflow/scripts/commands/build.py",
+            "start_line": 28
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 125,
+            "path": "skills/workflow/scripts/commands/build.py",
+            "start_line": 116
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 57,
+            "path": "skills/workflow/scripts/workflow_lib/test_extensions.py",
+            "start_line": 40
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 185,
+            "path": "skills/workflow/scripts/workflow_lib/action_policy.py",
+            "start_line": 183
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 284,
+            "path": "skills/workflow/scripts/run.py",
+            "start_line": 284
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 33,
+            "path": "docs/releases/v0.3.21.md",
+            "start_line": 31
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 49,
+            "path": "docs/releases/v0.3.21.md",
+            "start_line": 47
           }
         ]
       },
-      "text": "Plan validation and run start check everything an item will need to record RED and GREEN under the run's policy: each item declares test files and target IDs when the policy requires them; the configured runner's output uses the devflow-test-report-v2 schema (or a supported format with failure phases); protected-path changes are committed before item work. Missing prerequisites are reported for all items at once, with the exact fix. A test-only amendment (adding an item's own test files and target IDs) is allowed without closing the open attempt and without a full amend-item ruling.",
+      "text": "Plan validation and run start check everything an item will need to record RED and GREEN under the run's policy, so missing prerequisites surface before item work instead of at first RED or at GREEN. Each item declares verification_inputs and verification_target_ids when the policy requires them. The configured runner's output is devflow-test-report-v2 rows with failure_phase, or JUnit failures that match the shipped or governing junit_assertion_markers. Protected-path changes are committed before item work. When the run starts, DevFlow dry-checks every gate command and every build verify command: argv binding of declared test paths, inline-interpreter refusal, env_allow, runner resolution and runner hash. Missing prerequisites are reported for all items at once, with the exact fix. A test-only amendment uses the existing build extend-tests command, which records its actor, may also declare the item's own missing test files and target IDs, and works with the attempt open. Any other plan change uses run amend-item, which becomes reachable on enforced runs under a recorded human approval, so a plan fix does not need a new run (user decision, 2026-11-27).",
       "title": "RED prerequisites are checked when the plan is validated, not at first RED"
     },
     {
@@ -184,34 +550,78 @@
         "kind": "derived",
         "sources": [
           {
-            "commit": "7f5a070",
-            "end_line": 274,
+            "commit": "184bbe0",
+            "end_line": 277,
             "path": "skills/workflow/scripts/workflow_lib/store.py",
-            "start_line": 266
+            "start_line": 269
           },
           {
-            "commit": "7f5a070",
-            "end_line": 292,
+            "commit": "184bbe0",
+            "end_line": 8,
+            "path": "skills/workflow/scripts/workflow_lib/test_integrity.py",
+            "start_line": 6
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 361,
             "path": "skills/workflow/scripts/workflow_lib/evidence.py",
-            "start_line": 289
+            "start_line": 361
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 416,
+            "path": "skills/workflow/scripts/workflow_lib/evidence.py",
+            "start_line": 413
           }
         ]
       },
-      "text": "Recording a RED or GREEN proof compares the declared targets' outcomes with the proof's target outcomes, consistent with the verification-time check. Non-target rows in a runner report are retained by reference for audit and never block recording.",
+      "text": "Recording a RED or GREEN proof compares the declared targets' outcomes with the proof's target outcomes, consistent with the verification-time check. Non-target rows in a runner report are retained by reference for audit and never block recording. This applies to devflow-test-report-v2 and JUnit reports alike.",
       "title": "Proof recording compares only the declared targets"
     },
     {
       "acceptance_criteria": [
         "Commit an approved runner change, then record RED by stubbing item files in the same run: succeeds",
         "Any difference between committed and approved protected content still refuses",
-        "Editing an unprotected file does not invalidate a protected-change review; editing a protected file does"
+        "Editing an unprotected file does not invalidate a protected-change review; editing a protected file does",
+        "The behaviour holds for proposal_version 2 per-repository proposals, and journals with earlier proposals replay unchanged"
       ],
       "id": "AUT-6",
       "provenance": {
-        "assumption": "Behaviour observed in a user project and reported in wgentil/devflow#12 (third comment); the exact source lines of the whole-worktree comparison are to be cited during planning.",
-        "kind": "assumed"
+        "kind": "derived",
+        "sources": [
+          {
+            "commit": "184bbe0",
+            "end_line": 90,
+            "path": "skills/workflow/scripts/workflow_lib/protected_changes.py",
+            "start_line": 62
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 112,
+            "path": "skills/workflow/scripts/workflow_lib/protected_changes.py",
+            "start_line": 99
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 35,
+            "path": "skills/workflow/scripts/workflow_lib/protection_receipts.py",
+            "start_line": 12
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 25,
+            "path": "skills/workflow/scripts/workflow_lib/enforcement_live.py",
+            "start_line": 9
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 959,
+            "path": "skills/workflow/scripts/workflow_lib/store.py",
+            "start_line": 954
+          }
+        ]
       },
-      "text": "A protected-path change that was approved and independently reviewed stays approved after it is committed, when the committed blobs equal the approved content. Validity of a protected-change review depends on the protected paths and their content, not on the whole worktree, so stubbing unprotected item files for RED does not invalidate it.",
+      "text": "A protected-path change that was approved and independently reviewed stays approved after it is committed, when the committed blobs equal the approved content. Validity of a protected-change review depends on the protected paths and their content, not on the whole worktree, so stubbing unprotected item files for RED does not invalidate it. Today two whole-state couplings break this: the protected snapshot includes the index and commit layers, so a commit changes the observation hash that approvals and reviews bind to; and an independent disposition counts only when its review package's source identity equals the current whole-repository source identity. The behaviour must hold for proposal_version 2 per-repository proposals.",
       "title": "An approved protected change survives its own commit"
     },
     {
@@ -225,10 +635,16 @@
         "kind": "derived",
         "sources": [
           {
-            "commit": "7f5a070",
-            "end_line": 40,
+            "commit": "184bbe0",
+            "end_line": 41,
             "path": "skills/workflow/scripts/workflow_lib/releases.py",
             "start_line": 11
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 160,
+            "path": "skills/workflow/scripts/workflow_lib/hosts.py",
+            "start_line": 145
           }
         ]
       },
@@ -237,9 +653,11 @@
     },
     {
       "acceptance_criteria": [
-        "A Claude Code project completes item, branch and acceptance review with Claude reviewers and no Codex involvement",
+        "A fresh install ships nonempty eligible same-harness reviewer mappings for the Claude and Codex hosts, and the per-run reviewer authorization can select one without naming a custom model",
+        "Each run records exactly one reviewer-authorization human approval, as GATE-8 requires today, and no further reviewer approval per review",
+        "A Claude Code project completes item, branch and acceptance review with Claude reviewers and no Codex involvement on a live Claude host (item review over synthetic transport is already shown by test_claude_only_project_completes_item_review_v1)",
         "The recorded reviewer model differs from the implementer model when an eligible alternative exists, with the rationale in the review evidence",
-        "On a single-model harness, review proceeds without a human approval and the evidence records same-model review",
+        "On a single-model harness, review proceeds after the per-run reviewer authorization and the evidence records same-model review",
         "With the project setting requiring a different model, a single-model harness refuses review with a reason naming the setting",
         "A Codex project behaves the same with Codex reviewers",
         "Selecting a different harness still works and is recorded as cross-harness"
@@ -249,48 +667,151 @@
         "kind": "derived",
         "sources": [
           {
-            "commit": "7f5a070",
-            "end_line": 276,
-            "path": "skills/workflow/scripts/workflow_lib/native_models.py",
-            "start_line": 276
+            "commit": "184bbe0",
+            "end_line": 13,
+            "path": "skills/workflow/scripts/workflow_lib/review_authorizations.py",
+            "start_line": 9
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 38,
+            "path": "skills/workflow/scripts/workflow_lib/review_authorizations.py",
+            "start_line": 28
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 113,
+            "path": "skills/workflow/scripts/workflow_lib/review_authorizations.py",
+            "start_line": 98
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 143,
+            "path": "skills/workflow/scripts/workflow_lib/model_policy.py",
+            "start_line": 128
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 52,
+            "path": "definitions/model-policy.json",
+            "start_line": 49
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 126,
+            "path": "tests/test_declared_effort_reviewers.py",
+            "start_line": 126
           }
         ]
       },
-      "text": "The default reviewer host is the implementer's host. Where the harness offers another capable model, the default reviewer model differs from the implementer's. When only one capable model is available, same-model review at the required effort is allowed by default and recorded as same-model in the review evidence; a project setting can require a different model instead. Independence comes from a separate invocation, a fresh context and a fixed brief for each perspective, each with a distinct reviewer identity. Claude reviewers are admissible using launcher-recorded configured effort when the harness does not report effective effort, and the evidence records which kind of effort evidence was used. Eligible same-harness mappings ship so a fresh install can review without a custom authorization. Cross-harness review remains an explicit opt-in.",
+      "text": "The default reviewer host is the implementer's host. DevFlow ships eligible same-harness reviewer mappings, so the one per-run reviewer authorization that Phase 1 requires (GATE-8) selects a shipped mapping instead of a custom model. That one human approval per run stays the default, and the autonomy acceptance test counts it. Where the harness offers another capable model, the default reviewer model differs from the implementer's. When only one capable model is available, same-model review at the required effort is allowed by default and recorded as same-model in the review evidence; a project setting can require a different model instead. Independence comes from a separate invocation, a fresh context and a fixed brief for each perspective, each with a distinct reviewer identity. Claude reviewers remain admissible using launcher-recorded configured effort, with the evidence class recorded, as Phase 1 already provides. Cross-harness review remains an explicit opt-in. This requirement adds only the shipped mappings and the same-harness, same-model or different-model selection (user decision, 2026-11-27).",
       "title": "Reviewers come from the implementer's harness by default"
     },
     {
       "acceptance_criteria": [
-        "A test enumerates refusal sites and fails on any refusal without blocker identifiers and a recovery field",
-        "run next on a run missing implementation contracts names contract:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE and the command that records it"
+        "A test enumerates refusal sites and fails on any refusal without blocker identifiers and a recovery field holding an exact command or a named human decision",
+        "run next on a run missing implementation contracts names contract:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE and a recovery entry that is the exact review contract command that records it",
+        "Non-policy refusals, including TEST_INTEGRITY_BLOCKED, PROTECTED_CHANGE_BLOCKED, GATE_RUNNER_CHANGED, REVIEW_AUTHORIZATION_BLOCKED and HOOK_OUTPUT_OVERFLOW, carry blocker identifiers and the exact recovery command in their error details",
+        "Host hook decisions carry the blocker identifiers and recovery command, and the Claude adapter prints them for every blocking or advisory decision"
       ],
       "id": "AUT-9",
       "provenance": {
         "kind": "derived",
         "sources": [
           {
-            "commit": "7f5a070",
-            "end_line": 49,
+            "commit": "184bbe0",
+            "end_line": 63,
             "path": "skills/workflow/scripts/workflow_lib/action_policy.py",
-            "start_line": 36
+            "start_line": 26
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 49,
+            "path": "tests/test_action_blocker_diagnostics.py",
+            "start_line": 49
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 277,
+            "path": "skills/workflow/scripts/workflow_lib/store.py",
+            "start_line": 269
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 25,
+            "path": "skills/workflow/scripts/workflow_lib/hardening.py",
+            "start_line": 25
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 38,
+            "path": "skills/workflow/scripts/workflow_lib/review_authorizations.py",
+            "start_line": 33
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 114,
+            "path": "skills/workflow/scripts/workflow_lib/host_hook.py",
+            "start_line": 113
+          },
+          {
+            "commit": "184bbe0",
+            "end_line": 45,
+            "path": "adapters/claude-code/hook.py",
+            "start_line": 40
           }
         ]
       },
-      "text": "Every blocking refusal from a helper or hook carries a reason code, the specific blocker identifiers, and the exact next command (or human decision) that resolves it. Generic codes without blockers, such as ACTION_BLOCKED REQUIRED_EVIDENCE_MISSING with no blocker ID, are not allowed.",
+      "text": "Every blocking refusal from a helper or hook carries a reason code, the specific blocker identifiers, and a recovery entry that is the exact next command, with its arguments filled in from the run, or the named human decision that resolves it. The recovery travels through every refusal path: action-policy denials, other helper refusals and hook decisions, and the Claude adapter prints it. Generic codes without blockers, such as ACTION_BLOCKED REQUIRED_EVIDENCE_MISSING with no blocker ID, and generic recovery text, such as 'Supply current required evidence or resolve the reported policy/action error.', are not allowed.",
       "title": "Every refusal names its blocker and its next command"
     },
     {
       "acceptance_criteria": [
         "Acceptance evidence lists every stop with its classification and reason code",
-        "Zero stops caused by fixed limits, hook deadlocks, late prerequisite surprises, opaque errors or run restarts",
-        "Human approval count per item is reported and does not exceed the count in the release notes"
+        "The stop taxonomy classifies as human approvals: specification approval, the GATE-8 per-run reviewer authorization, EXTERNAL_FINDING_HUMAN_DECISION, WAIVER_PROVENANCE_REQUIRED, WAIVER_INDEPENDENCE_REQUIRED, WAIVER_SEVERITY_FORBIDDEN, protected-change approval, run-scoped limit override, enforced-run amend-item approval and delivery",
+        "Zero stops caused by fixed limits, hook deadlocks, late prerequisite surprises, opaque errors or run restarts, including WORKER_BACKEND_CHANGED and GATE_RUNNER_CHANGED stops that the in-run recovery covers",
+        "The Claude-host acceptance run includes the outstanding Phase 1 exit walkthrough (one item, Claude host, no Codex)",
+        "Human approval count per item is reported and does not exceed the count in the release notes",
+        "The acceptance run is recorded on a commit whose platform CI passes on every job (AUT-12)"
       ],
       "id": "AUT-10",
       "provenance": {
+        "decision": "User message of 2026-11-27 (stop taxonomy; gap G9)",
         "kind": "authored"
       },
-      "text": "The release ships a recorded acceptance run: a real multi-item project (at least three items with tests, review and delivery) driven end to end by an agent on a Claude host and on a Codex host. Every stop is classified as a human approval or a defect. The release passes only with zero defect stops; human approvals are counted and reported.",
+      "text": "The release ships a recorded acceptance run: a real multi-item project (at least three items with tests, review and delivery) driven end to end by an agent on a Claude host and on a Codex host. The Claude-host run includes the outstanding Phase 1 exit walkthrough (one item, Claude host, no Codex). Every stop is classified as a human approval or a defect. Human-approval stops stay human by design: specification approval, the per-run reviewer authorization (GATE-8), EXTERNAL_FINDING_HUMAN_DECISION for each finding from an enveloped PR package, waiver approvals (WAIVER_PROVENANCE_REQUIRED, WAIVER_INDEPENDENCE_REQUIRED), WAIVER_SEVERITY_FORBIDDEN for critical and important findings, protected-change approval, a run-scoped limit override, an approved run amend-item on an enforced run, and delivery. A WORKER_BACKEND_CHANGED or GATE_RUNNER_CHANGED stop that the in-run recovery covers, and any run restart, is a defect. The release passes only with zero defect stops; human approvals are counted and reported.",
       "title": "An autonomy acceptance test proves every stop is a human decision"
+    },
+    {
+      "acceptance_criteria": [
+        "A host executable that differs only in version and sha256, at the same resolved path and passing every backend identity check, is re-pinned within the run with a journaled re-pin event naming the path and the old and new version and sha256; later invocations in the run use the new identity",
+        "The re-pin needs no new run and no hand-edit of run state",
+        "A host whose resolved path changed, that resolves inside the project, control root or a registered repository, that is a shell or env wrapper, or whose script interpreter fails the interpreter rules is not re-pinned and still refuses with WORKER_BACKEND_CHANGED or the existing backend refusal",
+        "Running harden configure again after GATE_RUNNER_CHANGED keeps the proofs of every gate whose runner path, runner sha256 and gate configuration are unchanged, and clears only the proofs of changed gates",
+        "The GATE_RUNNER_CHANGED refusal names the changed gates and the exact harden configure command"
+      ],
+      "id": "AUT-11",
+      "provenance": {
+        "decision": "User message of 2026-11-27 (automatic recovery; gap G8)",
+        "kind": "authored"
+      },
+      "text": "Two Phase 1 identity checks stop a run today and force a new run or a full re-proof. When the native host executable changes within a run (WORKER_BACKEND_CHANGED, for example after a Claude Code auto-update), DevFlow re-pins it in place and records a re-pin event with the old and new version and sha256. It does so only when the new host is at the same resolved path and passes every Phase 1 backend identity check (outside the project, the control root and registered repositories; not a shell or env wrapper; the script interpreter rules), so that only the version and sha256 differ. Any other change still stops with WORKER_BACKEND_CHANGED. When a gate runner changes (GATE_RUNNER_CHANGED) and harden configure is run again, DevFlow keeps the hardening proofs of gates whose runner identity and gate configuration are unchanged; only changed gates need new proof (user decision, 2026-11-27).",
+      "title": "Host and gate runner changes recover within the run"
+    },
+    {
+      "acceptance_criteria": [
+        "Every platform CI job passes on the release commit: ubuntu-latest, macos-latest and windows-latest on Python 3.11 and 3.x, both windows-legacy jobs, claude-plugin-windows and undefined-names",
+        "No Phase 1 test is skipped, removed or weakened on Windows; a test made Windows-aware asserts the Windows equivalent (Scripts and .exe paths, PATHEXT, drive and case rules)",
+        "No test starts a real claude or codex CLI, and the suite passes in a depth-1 checkout",
+        "docs/windows-validation.md records the CI run and per-job results for the release commit"
+      ],
+      "id": "AUT-12",
+      "provenance": {
+        "decision": "User message of 2026-11-27 (native Windows; gap G11)",
+        "kind": "authored"
+      },
+      "text": "Windows is a supported platform, but the Phase 1 hardening was never run on native Windows. At 184bbe0 the platform CI fails on windows-latest (Python 3.11 and 3.x) and in the windows-legacy 3.11 job. The failures are in the Phase 1 tests for gate runner identity, build verify argv, relative and venv commands, worker isolation and the minimal subprocess environment, declared-effort reviewers, and the review driver and liveness corrections. This release fixes the code or the tests so that every Phase 1 guarantee holds on native Windows, without weakening any check on any platform. A Windows-only difference in behaviour is documented in docs/hosts.md or docs/windows-validation.md. The test-isolation fix that keeps tests from starting a real host CLI and from reading git history lands before this release (user decision, 2026-11-27).",
+      "title": "Phase 1 hardening works on native Windows"
     }
   ],
   "title": "DevFlow autonomy release: run unattended except for human approvals"
