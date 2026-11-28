@@ -283,12 +283,12 @@ def _advance(location,request,operation_id,request_hash):
                 action=orchestration_next(subject,now())
                 adapter.event('orchestration-begin-cycle',{'cycle_id':operation_id+':cycle','now_ms':now(),'input_hash':action['input_hash']},operation_id+':begin')
                 _,subject=adapter.read();cycle=subject['review_orchestration']['cycles'][-1]
-            action=orchestration_next(subject,now());cycle_id=cycle['cycle_id'] if cycle else 'final'
+            stamp=now();action=orchestration_next(subject,stamp);cycle_id=cycle['cycle_id'] if cycle else 'final'
             if action['kind']=='finish-cycle':
                 adapter.event('orchestration-finish-cycle',{'cycle_id':cycle_id,'now_ms':now(),'input_hash':action['input_hash']},operation_id+':finish-cycle')
                 result={'advanced':True,'executed':False,'action':action,'recorded':True}
             else:
-                adapter.event('orchestration-claim-action',{'cycle_id':cycle_id,'action_id':operation_id,'now_ms':now(),'input_hash':action['input_hash']},operation_id+':action-claim')
+                adapter.event('orchestration-claim-action',{'cycle_id':cycle_id,'action_id':operation_id,'now_ms':stamp,'input_hash':action['input_hash']},operation_id+':action-claim')
                 try:
                     ref,executed=_execute(adapter,request,action,operation_id+':effect')
                     adapter.event('orchestration-record-action',{'cycle_id':cycle_id,'action_id':operation_id,'now_ms':now(),

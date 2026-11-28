@@ -345,6 +345,27 @@ print(json.dumps(review_driver.advance_orchestration(Path(SESSION),json.loads(Pa
         run=read_current(root,run_id='run')['data']['runs']['run'];proof=run['verification_proofs'][result['result_ref']]
         self.assertEqual(proof['phase'],'RED');self.assertEqual(proof['target_outcomes']['retention'],'failed')
         self.assertEqual(len(run['review_orchestration']['cycles']),1)
+    def test_budget_expiring_between_pick_and_claim_returns_time_limit(self):
+        from unittest.mock import patch
+        from workflow_lib.storage_access import read_current
+        base,repo,root,request=self.owned_workflow(2)
+        driver=self.api()
+        first=driver.advance_orchestration(root,request,'budget-cycle')  # opens the cycle, so the next step reaches the claim
+        self.assertTrue(first['advanced'],first)
+        orchestration=read_current(root,run_id='run')['data']['runs']['run']['review_orchestration']
+        started,limit=orchestration['started_ms'],orchestration['policy']['max_elapsed_ms']
+        picked=[]
+        real=driver.orchestration_next
+        def pick(*args,**kwargs):
+            try:return real(*args,**kwargs)
+            finally:picked.append(1)
+        # The budget is still open at the second pick (the one the claim must match) and expired at the next read.
+        clock=lambda:started+limit-1 if len(picked)<2 else started+limit
+        with patch.object(driver,'now',clock),patch.object(driver,'orchestration_next',pick):
+            result=driver.advance_orchestration(root,request,'budget-race')
+        self.assertGreaterEqual(len(picked),2)
+        blocked=result['next_action']
+        self.assertEqual((blocked['kind'],blocked['reason_code']),('blocked','TIME_LIMIT'),result)
     def test_workflow_format1_executes_owned_red(self):self.workflow_baseline(1)
     def test_workflow_format2_executes_owned_red(self):self.workflow_baseline(2)
 
