@@ -76,6 +76,11 @@ def dispatch(parsed):
         if parsed.enforcement_command == 'session-status': return read_session(path)
         request = cli_json_file(parsed.input)
         if parsed.enforcement_command == 'session-init': return initialize_session(path, request)
+        if isinstance(request, dict) and request.get('action') == 'approve-protected-change' and isinstance(request.get('record'), dict):
+            from workflow_lib.protected_changes import protected_content_hash
+            proposal = read_session(path)['subject'].get('protected_change_proposals', {}).get(request['record'].get('observation_hash'), {})
+            if isinstance(proposal.get('observation'), dict):  # fixed at record time from the retained proposal
+                request = {**request, 'record': {**request['record'], 'protected_content_hash': protected_content_hash(proposal['observation'])}}
         return transact_session(path, parsed.expected_version, parsed.operation_id, request)
 
     if parsed.enforcement_command == 'import-finding':  # The request checked by the preflight, never a second read.
@@ -174,6 +179,26 @@ def dispatch(parsed):
         observation = observe_protected_changes(Path(subject['repositories'][repo_id]['location']),
             protection['inventory'], protection['baseline'])
         request = {'run_id': request['run_id'], 'record': {'repo_id': repo_id, 'observation': observation, 'proposal_version': 2}}
+        parsed.expected_version = state['version']
+    if parsed.enforcement_command == 'approve-protected-change':
+        from workflow_lib.protected_changes import protected_content_hash
+        from workflow_lib.storage_access import operation_lookup
+        prior = operation_lookup(Path(parsed.root), parsed.operation_id)
+        if prior:
+            previous = prior.get('payload', {}).get('request', {})
+            stripped = {k: v for k, v in previous.get('record', {}).items() if k != 'protected_content_hash'}
+            if (prior.get('kind') != 'domain.enforcement.approve-protected-change'
+                    or previous.get('run_id') != request.get('run_id') or stripped != request.get('record')):
+                raise WorkflowError('OPERATION_CONFLICT', 'Operation belongs to another protected-change approval.')
+            return commit(parsed, prior['kind'], previous)
+        state = read_current(Path(parsed.root), run_id=request['run_id'])
+        subject = state['data'].get('runs', {}).get(request['run_id'])
+        if not subject: raise WorkflowError('RUN_UNAVAILABLE', 'Known run required.')
+        record = request.get('record', {})
+        proposal = subject.get('protected_change_proposals', {}).get(record.get('observation_hash'), {})
+        if isinstance(proposal.get('observation'), dict):
+            # The approved content is the proposed observation's; fixed here, never recomputed by a reducer.
+            request = {**request, 'record': {**record, 'protected_content_hash': protected_content_hash(proposal['observation'])}}
         parsed.expected_version = state['version']
     if parsed.enforcement_command == 'observe-source':
         from workflow_lib.enforcement_live import source_observation

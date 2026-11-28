@@ -213,6 +213,21 @@ Membership is reducer-owned: a proposal record that supplies `repo_ids` is refus
 repository joins only through its own proposal. The command records `proposal_version: 2`;
 other versions are refused. Workflow-journal proposals without a version were written before
 membership existed and replay as before: the latest proposing repository replaces the earlier one.
+
+An approved protected change stays approved after it is committed. `approve-protected-change`
+and every review recording command (run review, PR review, session review) store a
+`protected_content_hash` taken from the retained proposal: a digest of the inventory hash and, for each
+protected path, its type, sha256, executable bit, symlink target and referent. A deleted path and a
+newly created path both change it. A record covers a current observation when its `observation_hash`
+is equal (the earlier rule), or when its recorded content hash equals the hash of the current
+observation and every protected path's `HEAD` blob equals its worktree content (including mode and
+symlink target) with no unmerged index stage. Records written before this release carry no
+content hash and match only by `observation_hash`, so they replay unchanged and a commit still
+invalidates them. A review package for a protected change records `protected_content_hashes`; it stays
+current while those hashes match and the approved content is committed unchanged, so editing an
+unprotected file or committing the approved change does not invalidate it. A general code-review package
+keeps whole-worktree staleness. Any change to protected content, or an unmerged stage, still refuses with
+`PROTECTED_CHANGE_BLOCKED`, whose recovery is to propose the protected change again and approve it.
 A new workflow proposal without `proposal_version: 2` is refused with `PROPOSAL_VERSION_REQUIRED`
 by the shared append guard, whatever path submits it.
 

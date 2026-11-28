@@ -96,22 +96,98 @@ def proposal_repo_ids(proposal: dict) -> set:
     return set(ids) if isinstance(ids, list) else {proposal.get('repo_id')} - {None}
 
 
+def protected_content(observation: dict) -> dict:
+    """Worktree identity of every protected path: type, sha256, executable bit, symlink target and referent."""
+    content = {}
+    for name, entry in sorted(observation.get('after', {}).get('entries', {}).items()):
+        worktree = entry.get('worktree', {})
+        kind = worktree.get('type')
+        if kind == 'file':
+            content[name] = {'type': 'file', 'sha256': worktree.get('sha256'), 'executable': worktree.get('executable')}
+        elif kind == 'symlink':
+            referent = worktree.get('referent', {})
+            content[name] = {'type': 'symlink', 'target': worktree.get('target'),
+                'referent': {k: referent.get(k) for k in ('type', 'resolved_path', 'sha256', 'executable')}}
+        else:
+            content[name] = {'type': kind}
+    return content
+
+
+def protected_content_hash(observation: dict) -> str:
+    return digest({'inventory_hash': observation.get('after', {}).get('inventory_hash'),
+                   'content': protected_content(observation)})
+
+
+def committed_equals_worktree(observation: dict) -> bool:
+    """True when every protected path's HEAD blob equals its worktree content and the index holds no unmerged stage."""
+    entries = observation.get('after', {}).get('entries')
+    if not isinstance(entries, dict):
+        return False
+    for entry in entries.values():
+        worktree = entry.get('worktree', {})
+        if any(row.get('stage') != '0' for row in entry.get('index_preimages', [])):
+            return False
+        commit = entry.get('commit_preimages', [])
+        kind = worktree.get('type')
+        if kind == 'missing':
+            if commit:
+                return False
+            continue
+        if len(commit) != 1 or commit[0].get('content_base64') is None:
+            return False
+        row = commit[0]
+        if kind == 'file':
+            if row.get('mode') not in ('100644', '100755') or (row['mode'] == '100755') != bool(worktree.get('executable')):
+                return False
+            if row['content_base64'] != worktree.get('content_base64'):
+                return False
+        elif kind == 'symlink':
+            target = base64.b64encode(str(worktree.get('target', '')).encode('utf-8', 'surrogateescape')).decode('ascii')
+            if row.get('mode') != '120000' or row['content_base64'] != target:
+                return False
+        else:
+            return False
+    return True
+
+
 def validate_protected_changes(observation: dict, authorizations: list[dict], reviews: list[dict]) -> dict:
     expected = digest({k:v for k,v in observation.items() if k != 'observation_hash'})
     if expected != observation.get('observation_hash'):
         raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Observation hash mismatch.')
     if not observation.get('changed_paths') and not observation.get('inventory_changed'):
         return {'passed': True, 'observation_hash': expected}
-    approvals = [a for a in authorizations if a.get('approved') is True and a.get('observation_hash') == expected
+    current = {}
+    def covers(record):
+        if record.get('observation_hash') == expected:
+            return True
+        recorded = record.get('protected_content_hash')
+        if not isinstance(recorded, str) or not recorded:
+            return False  # Records without the field match only by observation hash.
+        if not current:
+            current.update(content=protected_content_hash(observation), committed=committed_equals_worktree(observation))
+        return current['committed'] and recorded == current['content']
+    approvals = [a for a in authorizations if a.get('approved') is True and covers(a)
                  and a.get('actor_id') and a.get('reason')]
-    independent = [r for r in reviews if r.get('observation_hash') == expected and r.get('verdict') == 'pass'
+    independent = [r for r in reviews if covers(r) and r.get('verdict') == 'pass'
                    and r.get('actor_id') and r.get('implementer_actor') and r['actor_id'] != r['implementer_actor']
                    and r.get('invocation_ref')]
     if not approvals or not independent:
         raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Exact protected-change approval and independent review required.',
             {'observation_hash': expected, 'changed_paths': observation.get('changed_paths', [])[:100],
-             'omitted_path_count': max(0, len(observation.get('changed_paths', []))-100)})
+             'omitted_path_count': max(0, len(observation.get('changed_paths', []))-100),
+             'protected_content_hash': protected_content_hash(observation),
+             'committed_equals_worktree': committed_equals_worktree(observation)})
     return {'passed': True, 'observation_hash': expected}
+
+
+def stamp_protected_dispositions(run: dict, dispositions) -> dict:
+    """Content hash of each disposed proposal, from the retained proposal only (never a live repository read)."""
+    stamps = {}
+    for row in dispositions if isinstance(dispositions, list) else []:
+        proposal = run.get('protected_change_proposals', {}).get(row.get('observation_hash') if isinstance(row, dict) else None)
+        if isinstance(proposal, dict) and isinstance(proposal.get('observation'), dict):
+            stamps[row['observation_hash']] = protected_content_hash(proposal['observation'])
+    return stamps
 
 
 def _symlink_referent(repo,path):

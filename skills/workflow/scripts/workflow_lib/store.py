@@ -473,7 +473,9 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
                      **{k:review[k] for k in ('perspective','test_quality','test_oracles','risk_confirmation','closure_dispositions','protected_dispositions','diagnostic','model_invocation_id','reviewed_inputs','review_input_ref','finding_equivalences','finding_partitions','finding_dispositions') if k in review}})
             except ValueError as exc:
                 raise WorkflowError('INVALID_EVENT', str(exc)) from exc
-            if expected != review:
+            # The content stamp is derived from retained proposals; records written before it replay unchanged.
+            if ({k: v for k, v in expected.items() if k != 'protected_content_hashes'}
+                    != {k: v for k, v in review.items() if k != 'protected_content_hashes'}):
                 raise WorkflowError('INVALID_EVENT', 'PR review record does not match validated report')
         if review.get('schema_version') == 2:
             from .reviews import validate_item_review_scope

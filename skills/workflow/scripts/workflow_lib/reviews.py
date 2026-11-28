@@ -154,6 +154,13 @@ def prepare_review(run: dict, role: str, repo_heads: dict,
     if enforcement_version(run) == 1:
         from .enforcement_live import source_observation
         body['source_identity'] = source_observation(run)['source_identity']
+        if run.get('protected_inventories'):
+            from .enforcement_live import protection_observations
+            from .protected_changes import protected_content_hash
+            observed = protection_observations(run)
+            if any(o.get('changed_paths') or o.get('inventory_changed') for o in observed.values()):
+                # Only a protected-change review binds protected content; a code review keeps whole-worktree staleness.
+                body['protected_content_hashes'] = {key: protected_content_hash(o) for key, o in observed.items()}
         from .review_enforcement import review_bindings
         body['enforcement_bindings'] = review_bindings(run, role, item_id, live=True)
     from .review_policy import review_version
@@ -306,6 +313,9 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict, *,
         if 'test_quality' in report:review['test_quality']=deepcopy(report['test_quality'])
         review['semantic_approvals'] = validate_oracle_acceptance(run, package, review)
         validate_review_contract(run,review)
+        from .protected_changes import stamp_protected_dispositions
+        stamps = stamp_protected_dispositions(run, review.get('protected_dispositions'))
+        if stamps: review['protected_content_hashes'] = stamps
     return review
 
 

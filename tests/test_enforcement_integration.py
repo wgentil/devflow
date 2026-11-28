@@ -90,7 +90,10 @@ class EnforcementIntegrationTests(unittest.TestCase):
                 self.cli(base,'propose-protected-change','--root',root,'--operation-id','proposal',request=proposal)
                 current=store.read_state(root)['data']['runs']['r']
                 self.assertEqual(current['protected_change_proposals'],subject['protected_change_proposals'])
-                self.assertEqual(current['protected_authorizations'],[approval['record']])
+                from workflow_lib.protected_changes import protected_content_hash
+                stored=current['protected_authorizations'][0]
+                self.assertEqual({k:v for k,v in stored.items() if k!='protected_content_hash'},approval['record'])
+                self.assertEqual(stored['protected_content_hash'],protected_content_hash(next(iter(subject['protected_change_proposals'].values()))['observation']))
                 from workflow_lib.enforcement_live import assert_protection_current
                 with self.assertRaises(store.WorkflowError):assert_protection_current(current)
                 self.assertEqual(target.read_text(),'different unapproved bytes')

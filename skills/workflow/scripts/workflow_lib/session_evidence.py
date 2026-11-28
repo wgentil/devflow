@@ -30,7 +30,8 @@ def context(subject):
             for f in subject.get('unresolved_findings',[])}}
 
 
-def package_current(subject, package):
+def package_current(subject, package, *, ignore_source=False):
+    """``ignore_source`` is for protected-change dispositions only: their protected content is bound separately."""
     if not isinstance(package,dict) or package.get('session_id')!=subject['id']:
         return False
     from .review_policy import review_version
@@ -41,6 +42,7 @@ def package_current(subject, package):
         from .adversarial_reviews import adversarial_bindings
         if package.get('adversarial_bindings')!=adversarial_bindings(subject,{'role':'session'}):return False
     bound=package.get('context',{});current=context(subject)
+    if ignore_source:bound={k:v for k,v in bound.items() if k!='source_identity'};current={k:v for k,v in current.items() if k!='source_identity'}
     # New findings are review output; packaged input obligations must remain exact.
     return ({k:v for k,v in bound.items() if k!='findings'}=={k:v for k,v in current.items() if k!='findings'}
         and all(current['findings'].get(k)==v for k,v in bound.get('findings',{}).items())
@@ -376,9 +378,12 @@ def record_review(path,report,operation_id):
             parsed=parse_test_evidence(read_object(logs,integrity['stdout_ref'],max_bytes=8*1024*1024).decode(),
                 read_object(logs,integrity['stderr_ref'],max_bytes=8*1024*1024).decode(),integrity['contract']['report_format'])
             need(parsed['outcomes']==integrity['outcomes'] and parsed['classification']==integrity['classification'],'Retained raw report differs from proof.')
-    _commit(path,state,operation_id,'session-review',{'review':report},client=report,kind='review')
+    from .protected_changes import stamp_protected_dispositions
+    stamps=stamp_protected_dispositions(state['subject'],report.get('protected_dispositions'))
+    stored={**report,'protected_content_hashes':stamps} if stamps else report
+    _commit(path,state,operation_id,'session-review',{'review':stored},client=report,kind='review')
     from .review_sessions import read_session
-    return next(r for r in read_session(path)['subject']['reviews']['session'] if r['review_id']==digest(report))
+    return next(r for r in read_session(path)['subject']['reviews']['session'] if r['review_id']==digest(stored))
 
 
 def complete(path,operation_id):

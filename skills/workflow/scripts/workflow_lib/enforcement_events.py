@@ -167,6 +167,10 @@ def apply_enforcement(subject: dict, action: str, record: dict, *, journal: bool
                 or record.get('provenance', {}).get('kind') != 'user-message'
                 or not record.get('provenance', {}).get('ref')):
             raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Actual user approval of the exact retained proposal required.')
+        if 'protected_content_hash' in record:
+            from .protected_changes import protected_content_hash
+            if record['protected_content_hash'] != protected_content_hash(proposal.get('observation', {})):
+                raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Approved protected content must be the exact retained proposal content.')
         updated.setdefault('protected_authorizations', []).append(deepcopy(record))
         return updated
     if action == 'observe-source':

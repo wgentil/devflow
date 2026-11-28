@@ -380,6 +380,9 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
         validate_adversarial_review(run,package,body)
         from .oracle_acceptance import validate_oracle_acceptance
         body['semantic_approvals']=validate_oracle_acceptance(run,package,body)
+    from .protected_changes import stamp_protected_dispositions
+    stamps = stamp_protected_dispositions(run, body.get('protected_dispositions'))
+    if stamps: body['protected_content_hashes'] = stamps
     return body
 
 

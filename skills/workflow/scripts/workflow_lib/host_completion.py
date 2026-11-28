@@ -42,6 +42,18 @@ def package_current(run, package):
             if _git(location,'status','--porcelain','--untracked-files=all').strip():return False
             return _hash({key:value for key,value in package.items() if key != 'package_hash'}) == package['package_hash']
         except (KeyError,OSError,ValueError):return False
+    if enforcement_version(run) is not None and isinstance(package.get('protected_content_hashes'),dict) and package['protected_content_hashes']:
+        # A protected-change review package: its approved content committed unchanged stays current.
+        try:
+            from .enforcement_live import protection_observations
+            from .protected_changes import protected_content_hash, committed_equals_worktree
+            observed=protection_observations(run)
+            if (set(observed)==set(package['protected_content_hashes'])
+                    and all(protected_content_hash(o)==package['protected_content_hashes'][k] for k,o in observed.items())
+                    and all(committed_equals_worktree(o) for o in observed.values() if o.get('changed_paths') or o.get('inventory_changed'))
+                    and any(o.get('changed_paths') or o.get('inventory_changed') for o in observed.values())):
+                return bool(package.get('repositories'))
+        except (WorkflowError,KeyError,OSError,ValueError):pass
     try:
         for repo in package.get('repositories',{}).values():
             location=Path(repo['location'])
