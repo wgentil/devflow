@@ -7,7 +7,7 @@
   ],
   "gaps": [
     {
-      "answer": "Ship as its own release immediately after the in-progress trust-and-gates release, before or alongside the efficiency work; land AUT-2 and AUT-9 before the efficiency changes that touch the same hook and helper paths.",
+      "answer": "Ship together with the Phase 1 trust-and-gates work in one release, 0.3.21, once the AUT-10 acceptance run passes (user decision, 2026-11-27: Phase 1 cannot ship alone because native Windows CI fails and its exit walkthrough is part of AUT-10); land AUT-2 and AUT-9 before the efficiency changes that touch the same hook and helper paths.",
       "id": "G1",
       "question": "Ship as its own release right after Phase 1, or merge into Phase 2 (efficiency)?",
       "status": "answered"
