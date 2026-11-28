@@ -28,6 +28,7 @@ from workflow_lib.runs import (abandon_attempt, issue_attempt, record_result, ru
 from workflow_lib.store import WorkflowError, transact  # noqa: E402
 from workflow_lib.storage_access import read_command, read_current, read_operation_context, operation_lookup, read_entity
 from workflow_lib.telemetry import record_offload  # noqa: E402
+from workflow_lib.action_policy import enforcement_version
 from workflow_lib.gates import (accept_requirements, amend_item, discard_run, gate_status,
                                 park_finding, resolve_finding, waive_finding)  # noqa: E402
 from workflow_lib.reviews import record_adjudication  # noqa: E402
@@ -819,10 +820,15 @@ def main(argv: list[str] | None = None) -> int:
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
             updated = amend_item(run, parsed.item_id, cli_json(parsed.replacement_json), cli_json(parsed.ruling_json))
+            payload = {"run_id": parsed.run_id, "plan": updated["plan"], "amendment": updated["amendments"][-1]}
+            if enforcement_version(run) is not None:
+                from workflow_lib.gates import amend_approval_subject
+                payload["approval_hash"] = approval_key("amend-item", amend_approval_subject(run, parsed.item_id, cli_json(parsed.replacement_json)))
             receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
-                {"kind": "run.item.amended", "payload": {"run_id": parsed.run_id,
-                 "plan": updated["plan"], "amendment": updated["amendments"][-1]}})
-            result = {"amendment": updated["amendments"][-1], "state_version": receipt["state_version"]}
+                {"kind": "run.item.amended", "payload": payload})
+            result = {"amendment": {**updated["amendments"][-1], **({"approval_hash": payload["approval_hash"]}
+                                                                    if "approval_hash" in payload else {})},
+                      "state_version": receipt["state_version"]}
         elif parsed.command == "run" and parsed.run_command == "discard":
             state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
             run = state["data"].get("runs", {}).get(parsed.run_id)

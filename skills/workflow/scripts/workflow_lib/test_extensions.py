@@ -41,7 +41,8 @@ def record_extension(subject,record):
     bounded(record,run=subject);require_review_policy(subject)
     need(subject.get('status')=='active','Active subject required.')
     need(not any(row.get('status') not in {'completed','failed','reconciled'} for row in list(subject.get('effects',{}).values())+list(subject.get('active_executions',{}).values())+list(subject.get('executions',{}).values())), 'Reconcile active workers before changing the locked regression contract.')
-    need(set(record)=={'item_id','token','item_contract_hash','clarification_binding','source_identity','input_bindings','target_ids','reason'},
+    need(set(record)-{'actor_id'}=={'item_id','token','item_contract_hash','clarification_binding','source_identity','input_bindings','target_ids','reason'}
+        and (record.get('actor_id') is None or (isinstance(record['actor_id'],str) and record['actor_id'].strip())),
         'Declare additive inputs/targets only; original plan/authority cannot be replaced.')
     item=(session_item(subject) if record['item_id']=='session' and subject.get('review_contract_hash') else next((i for i in subject.get('plan',{}).get('work_items',[]) if i['id']==record['item_id']),None))
     need(item and item.get('kind')=='code','Use an actual approved code item.')
@@ -88,10 +89,16 @@ def guard_extension(subject,record):
          'Supplemental inputs must match the actual current repository files.')
 
 
-def admit_extension(location,request,operation_id):
+_LEGACY=object()
+
+
+def admit_extension(location,request,operation_id,actor_id=_LEGACY):
+    """The CLI always passes the actor (None refuses); a direct library call that omits it keeps the earlier unattributed record."""
     from pathlib import Path
     from .review_driver import Subject
     from .test_inputs import capture_input_bindings
+    if actor_id is not _LEGACY and (not isinstance(actor_id,str) or not actor_id.strip()):
+        raise WorkflowError('TEST_EXTENSION_BLOCKED','Name the actor who asks for this amendment with --actor-id.',{'reason':'ACTOR_MISSING'})
     adapter=Subject(location,request);_,subject=adapter.read();adapter.live(subject)
     need(not set(request)-{'session','run_id','item_id','input_paths','target_ids','reason'},'Only explicit additive test scope is accepted.')
     item=session_item(subject) if adapter.session else next((i for i in subject['plan']['work_items'] if i['id']==request.get('item_id')),None)
@@ -101,5 +108,6 @@ def admit_extension(location,request,operation_id):
     record={k:v for k,v in binding.items() if k!='authority_hash'}
     record.update(source_identity=subject['source_identity'],input_bindings=capture_input_bindings(repo,request.get('input_paths',[])),
         target_ids=request.get('target_ids'),reason=request.get('reason'))
+    if actor_id is not _LEGACY:record['actor_id']=actor_id.strip()
     record_extension(subject,record)
     return adapter.event('test-extension',record,operation_id)

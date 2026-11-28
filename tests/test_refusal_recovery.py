@@ -36,6 +36,7 @@ SAMPLES = {
     'REVIEW_AUTHORIZATION_BLOCKED': {}, 'WORKER_BACKEND_CHANGED': {},
     'HUMAN_APPROVAL_REQUIRED': {'approval_kind': 'limit-override', 'subject_hash': 'a' * 64},
     'HUMAN_APPROVAL_INVALID': {'approval_kind': 'amend-item', 'subject_hash': 'b' * 64, 'reason': 'ACTOR_MISSING'},
+    'TEST_EXTENSION_BLOCKED': {'reason': 'ACTOR_MISSING'},
     'SETTINGS_INVALID': {'path': 'docs/devflow-settings.json', 'field': 'limits.context.brief_max_bytes'},
     'SETTINGS_UNAVAILABLE': {'reason': 'repository location is missing'},
     'LIMIT_ABOVE_HARD_BOUND': {'limit': 'context.brief_max_bytes', 'value': 2000000, 'hard_max': 1048576},

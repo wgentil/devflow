@@ -567,8 +567,11 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
         if (amendment.get("new_plan_hash") != new_hash or not isinstance(replacement, dict)
                 or replacement.get("id") != amendment.get("item_id") or replacement not in payload["plan"].get("work_items", [])):
             raise WorkflowError("INVALID_EVENT", "amendment does not bind the updated plan")
+        if "approval_hash" in payload and not (isinstance(payload["approval_hash"], str) and payload["approval_hash"]):
+            raise WorkflowError("INVALID_EVENT", "amendment approval_hash must be a non-empty string")
         run["plan"] = deepcopy(payload["plan"])
-        run.setdefault("amendments", []).append(amendment)
+        run.setdefault("amendments", []).append({**amendment, **({"approval_hash": payload["approval_hash"]}
+                                                                  if "approval_hash" in payload else {})})
         item_id = amendment["item_id"]
         if item_id not in run.get("items", {}):
             raise WorkflowError("INVALID_EVENT", "amendment references unknown item")

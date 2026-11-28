@@ -84,7 +84,7 @@ class CliJsonReceiptTests(unittest.TestCase):
         path.write_text(json.dumps({'input_paths': ['AGENTS.md'], 'target_ids': ['agents-guidance'],
                                     'reason': 'Retain the repository guidance as a supplemental regression input.'}))
         return root, ('build', 'extend-tests', '--root', str(root), '--run-id', 'run', '--item', 'W1',
-                      '--input', str(path), '--operation-id', 'owned-extension')
+                      '--input', str(path), '--operation-id', 'owned-extension', '--actor-id', 'fixture-user')
 
     def test_sqlite_review_reuse_returns_json_receipt(self):
         root, args = self.reuse_fixture()

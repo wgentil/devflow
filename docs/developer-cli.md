@@ -907,8 +907,8 @@ review next --session /absolute/review.sqlite3 --execute --input driver.json --o
 repair recover --session /absolute/review.sqlite3 --input recovery.json --operation-id recovery-1
 review repair-proposal --session /absolute/review.sqlite3 --input scope.json --operation-id proposal-1
 review authorize-repair --session /absolute/review.sqlite3 --input authorized-proposal.json --operation-id scope-authorization-1
-build extend-tests --root /absolute/control --run-id RUN --item ITEM --input extra-tests.json --operation-id extra-tests-1
-build extend-tests --session /absolute/review.sqlite3 --input extra-tests.json --operation-id extra-tests-1
+build extend-tests --root /absolute/control --run-id RUN --item ITEM --input extra-tests.json --operation-id extra-tests-1 --actor-id ACTOR
+build extend-tests --session /absolute/review.sqlite3 --input extra-tests.json --operation-id extra-tests-1 --actor-id ACTOR
 ```
 
 `driver.json` uses the [bounded driver inputs](reference/adversarial-review.md#bounded-live-execution).

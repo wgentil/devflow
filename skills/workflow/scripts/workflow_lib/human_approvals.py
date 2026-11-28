@@ -19,7 +19,7 @@ def approval_key(kind, subject) -> str:
 def _required(kind, subject, detail=''):
     key = approval_key(kind, subject) if isinstance(subject, dict) else ''
     return WorkflowError('HUMAN_APPROVAL_REQUIRED', (MESSAGE + ' ' + detail).strip(),
-                         {'approval_kind': kind, 'subject_hash': key})
+                         {'approval_kind': kind, 'subject_hash': key, **({'subject': deepcopy(subject)} if kind == 'amend-item' and isinstance(subject, dict) else {})})
 
 
 def _invalid(kind, subject, reason, detail):

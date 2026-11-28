@@ -187,6 +187,10 @@ def validate_authority_patch(data: dict, kind: str, payload: dict) -> None:
         'repo.registered': {'repositories'}, 'spec.stored': {'spec', 'spec_pair'},
         'spec.approved': {'approval', 'spec_approval_invalidated'},
         'plan.validated': {'plan', 'plan_validation'}, 'document.approved': {'approval'},
+        # The command entry point checked the user's authority; the dedicated reducer stores the record under human_approvals.
+        'run.approval.recorded': {'approval'},
+        # An amendment replaces the plan only under a human approval recorded at the command entry point.
+        'run.item.amended': {'plan'} if isinstance(payload.get('approval_hash'), str) and payload['approval_hash'] else set(),
     }.get(kind, set())
     if kind=='context.layer.set' and payload.get('resolved_context') is not None:
         raise WorkflowError('ENFORCEMENT_TRANSITION_REQUIRED','Context edits may revoke resolution, never assert resolved authority.')

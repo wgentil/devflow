@@ -743,7 +743,11 @@ DevFlow checks everything an item needs to record RED and GREEN before work begi
 
 ### Assertion reports for verification
 
-For current-policy RED evidence, supply v2 JSON with `failure_phase: test-assertion`, or a JUnit assertion failure matching the shipped markers. Error-only and unclassified failure reports cannot establish RED. Approved governing JSON documents may extend the marker list. See the [build report contract](../skills/build-work/GUIDE.md#assertion-failure-phases-in-json-and-junit).
+For current-policy RED evidence, supply v2 JSON with `failure_phase: test-assertion`, or a JUnit assertion failure matching the shipped markers. Error-only and unclassified failure reports cannot establish RED. Approved governing JSON documents may extend the marker list. Migrate generic outcome-only JSON (`{"tests": [{"id": "t", "outcome": "failed"}]}`) by adding `"schema": "devflow-test-report-v2"` and a `failure_phase` to each failed row. Recommended phase mapping: `test-assertion` for an assertion that ran and failed, `setup-or-runtime` for import, setup, teardown, timeout and crash errors, `unknown` otherwise; a CI script's exit status is never `test-assertion`. See the [report formats](../skills/build-work/GUIDE.md#runner-report-formats) and the [build report contract](../skills/build-work/GUIDE.md#assertion-failure-phases-in-json-and-junit).
+
+### Fixing the plan during a run
+
+A plan fix does not need a new run. `build extend-tests ... --actor-id ACTOR` records who asked for a test-only amendment (the command refuses without `--actor-id`), works with the attempt open and lets an item that declared no test inputs or targets declare its own. Any other change uses `run amend-item`; on an enforced run it needs a recorded human approval first. Without one it refuses with `HUMAN_APPROVAL_REQUIRED`, naming `run approve` for kind `amend-item` and the exact subject, then the amendment to re-run. See the [build guide](../skills/build-work/GUIDE.md#fixing-the-plan-during-a-run).
 
 ## Native review report recovery
 

@@ -207,9 +207,12 @@ def _approval(details, context, required):
         reason = details.get('reason') if isinstance(details.get('reason'), str) else ''
         extra['supply'] = SUPPLY.get(reason, 'an actor_id independent of the run and provenance '
                                              "{kind: 'user-message', ref} naming the user's message") + f' (refused: {reason or "unspecified"})'
+    approval = {'schema': 'human-approval', 'kind': kind or 'limit-override', 'subject_hash': details.get('subject_hash', '')}
+    if isinstance(details.get('subject'), dict):
+        approval['subject'] = details['subject']
+        approval['needs'] = ['actor_id', "provenance {kind: 'user-message', ref}"]
     return [human(decision, ['run', 'approve', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<approval.json>'],
-                  inputs={'--input': {'schema': 'human-approval', 'kind': kind or 'limit-override',
-                                      'subject_hash': details.get('subject_hash', '')}},
+                  inputs={'--input': approval},
                   then=ctx.rerun(), **extra)]
 
 
@@ -408,10 +411,38 @@ def _amend_item(details, context, why):
                     note=why)]
 
 
+def _extend_tests(details, context, why):
+    """The test-only amendment: it records its actor and may declare the item's own missing test files and targets."""
+    ctx = _Ctx(context)
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) else ctx.item_id or '<item-id>'
+    return command(['build', 'extend-tests', '--root', ctx.root, '--run-id', ctx.run_id, '--item', item,
+                    '--input', '<extension.json>', '--operation-id', ctx.op('extend-tests', item), '--actor-id', '<actor-id>'],
+                   {'--input': {'schema': 'test-extension', 'item_id': item,
+                                'needs': ['input_paths', 'target_ids', 'reason']},
+                    '--actor-id': {'needs': 'the id of the person who asked for this amendment'}},
+                   note=why + ' Needs an issued attempt for the item.')
+
+
 def _declaration_missing(details, context):
     missing = details.get('missing') if isinstance(details.get('missing'), list) and details.get('missing') else \
         ['verification_inputs', 'verification_target_ids']
-    return _amend_item(details, context, 'Declare ' + ' and '.join(str(m) for m in missing) + ' (non-empty lists) on the item.')
+    why = 'Declare ' + ' and '.join(str(m) for m in missing) + ' (non-empty lists) on the item.'
+    entries = _amend_item(details, context, why)
+    if _Ctx(context).run_id.startswith('<'):
+        return entries
+    return [_extend_tests(details, context, 'A test-only gap: ' + why)] + entries
+
+
+def _extension_blocked(details, context):
+    if details.get('reason') != 'ACTOR_MISSING':
+        return []
+    ctx = _Ctx(context)
+    argv = [str(a) for a in ctx.argv] if ctx.argv else None
+    if argv and 'extend-tests' in argv:
+        return [command(argv + ['--actor-id', '<actor-id>'],
+                        {'--actor-id': {'needs': 'the id of the person who asked for this amendment'}},
+                        note='Add --actor-id: the amendment journals who asked for it.')]
+    return [_extend_tests(details, context, 'Name the actor who asks for this amendment.')]
 
 
 def _argv_unbound(details, context):
@@ -471,7 +502,7 @@ def _runner_report(details, context):
     ctx = _Ctx(context)
     return [command(['run', 'preflight', '--root', ctx.root, '--run-id', ctx.run_id], {},
                     note='Make the runner emit devflow-test-report-v2 rows with failure_phase, or JUnit failures with a '
-                         'shipped assertion marker (skills/build-work/REFERENCE.md#runner-reports-and-executable-failures), then check again.')]
+                         'shipped assertion marker (skills/build-work/REFERENCE.md#runner-report-formats), then check again.')]
 
 
 RECOVERY = {
@@ -488,6 +519,7 @@ RECOVERY = {
     'GATE_RUNNER_CHANGED': _gate_runner,
     'REVIEW_AUTHORIZATION_BLOCKED': _review_authorization,
     'WORKER_BACKEND_CHANGED': _worker_backend,
+    'TEST_EXTENSION_BLOCKED': _extension_blocked,
     'HUMAN_APPROVAL_REQUIRED': _approval_required,
     'HUMAN_APPROVAL_INVALID': _approval_invalid,
     'SETTINGS_INVALID': _settings_invalid,

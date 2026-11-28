@@ -224,6 +224,30 @@ With `--report-format junit`, a `<failure>` establishes `test-assertion` when it
 
 An approved JSON governing document may add `"junit_assertion_markers": ["ProjectPredicate"]`. Declare that document through the existing governing-document workflow and approve its exact change. Extensions add literal markers to the shipped list; they cannot remove defaults. Changed governing input still requires the existing reassessment/fresh-run process. Marker settings come from the current approved governing receipt, never from the test report.
 
+## Runner report formats
+
+A runner's output must show which target failed and why. Two formats qualify; the failure phase decides whether a failure can be RED.
+
+`devflow-test-report-v2` JSON is `{"schema": "devflow-test-report-v2", "tests": [...]}`. Each row has an exact `id` (the declared target ID), an `outcome` (`passed`, `failed`, `skipped` or `error`) and, on every failed row, a `failure_phase`. Generic outcome-only JSON (rows without `schema` or `failure_phase`) is accepted for GREEN but cannot establish RED. Migrate by adding the schema line and a phase per failed row:
+
+```json
+{"tests": [{"id": "sync.upserts_existing_row", "outcome": "failed"}]}
+```
+
+becomes
+
+```json
+{"schema": "devflow-test-report-v2", "tests": [{"id": "sync.upserts_existing_row", "outcome": "failed", "failure_phase": "test-assertion"}]}
+```
+
+Recommended phase mapping: `test-assertion` only for a test body whose assertion ran and failed; `setup-or-runtime` for import, collection, fixture, setup, teardown, timeout and crash errors; `unknown` when the runner cannot tell. A CI script's exit status, a lint or build step and a runner wrapper exit are never `test-assertion`: report them as `setup-or-runtime` or leave them out of the report. Rows for tests that are not declared targets are kept for audit and never block recording. See the [v2 example](../../docs/examples/target-test-report-v2.json), the [phase example](../../docs/examples/target-test-report-v2-phases.json) and the generic [before example](../../docs/examples/target-test-report.json).
+
+JUnit reports (`--report-format junit`) are classified by the shipped `junit_assertion_markers` (and approved governing extensions): a `<failure>` matching a marker is `test-assertion`, `<error>` is `setup-or-runtime`, anything else `unknown`. The markers and extension rules are in [Assertion failure phases in JSON and JUnit](#assertion-failure-phases-in-json-and-junit); run `run preflight` to dry-check a runner (`RUNNER_REPORT_UNSTRUCTURED`).
+
+## Fixing the plan during a run
+
+A plan fix does not need a new run. For a test-only gap, `build extend-tests --root ROOT --run-id RUN --item ITEM --input extra-tests.json --operation-id ID --actor-id ACTOR` records who asked (`--actor-id` is required; without it the command refuses and names the flag). It adds test files and target IDs, may declare them for an item that declared none, works with the attempt open, and never replaces locked inputs. Any other plan change uses `run amend-item` (no active attempt). On an enforced run it first needs a human approval of that exact amendment: the refusal `HUMAN_APPROVAL_REQUIRED` names `run approve` with kind `amend-item` and the subject `{run_id, item_id, replacement_hash, plan_hash}`; the user records it (user-message provenance, an actor who did not review the run), then re-runs `run amend-item`. The event records `approval_hash`; the run, its history and its evidence are kept, and the amended item and dependent reviews are renewed. Runs without enforcement amend as before.
+
 ## Configured platform gates
 
 Use the [platform contract](../../docs/reference/platform-suite.md) for evidence/fallbacks; never reclassify tests for speed.

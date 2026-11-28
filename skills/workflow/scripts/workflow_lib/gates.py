@@ -268,6 +268,13 @@ def _gate_status(run: dict, live: bool = True, control_root=None, fingerprints: 
             **({'protection_blocker': protection_block} if protection_block else {})}
 
 
+def amend_approval_subject(run: dict, item_id: str, replacement: dict) -> dict:
+    """The subject a human approves for ``run amend-item``: this run, this item, this replacement over this plan."""
+    from .document_units import digest
+    return {"run_id": run.get("id"), "item_id": item_id, "replacement_hash": digest(replacement),
+            "plan_hash": hashlib.sha256(_canonical(run.get("plan", {})).encode()).hexdigest()}
+
+
 def amend_item(run: dict, item_id: str, replacement: dict, ruling: dict) -> dict:
     if run.get("active_attempt"):
         raise ValueError("work-item amendments require no active attempt")
@@ -282,6 +289,10 @@ def amend_item(run: dict, item_id: str, replacement: dict, ruling: dict) -> dict
     old = next((item for item in plan.get("work_items", []) if item.get("id") == item_id), None)
     if not old or not isinstance(replacement, dict) or replacement.get("id") != item_id:
         raise ValueError("replacement must preserve an existing work-item ID")
+    if enforcement_version(run) is not None:
+        # Checked here, at the command entry point; the journal reducer only stores the recorded approval_hash.
+        from .human_approvals import require_human_approval
+        require_human_approval(run, "amend-item", amend_approval_subject(run, item_id, replacement))
     required = {"kind", "requirement_ids", "acceptance_criteria", "dependencies"}
     if not required.issubset(replacement):
         raise ValueError("replacement omits required work-item fields")

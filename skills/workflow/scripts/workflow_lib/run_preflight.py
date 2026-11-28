@@ -19,7 +19,8 @@ PROBLEM_CODES = frozenset({'VERIFICATION_DECLARATION_MISSING', 'VERIFY_ARGV_UNBO
                            'ENV_ALLOW_INVALID', 'GATE_RUNNER_UNRESOLVED', 'GATE_RUNNER_HASH_DIFFERS',
                            'PROTECTED_PATHS_UNCOMMITTED', 'RUNNER_REPORT_UNSTRUCTURED'})
 WARNINGS = frozenset({'RUNNER_REPORT_UNSTRUCTURED'})
-REPORT_DOC = 'skills/build-work/REFERENCE.md#runner-reports-and-executable-failures'
+REPORT_DOC = 'skills/build-work/REFERENCE.md#runner-report-formats'
+RUNNER_DOC = 'skills/build-work/REFERENCE.md#runner-reports-and-executable-failures'
 REPORT_FORMATS = ('json', 'junit')
 VERIFY_TIMEOUT = 'build.verify_timeout_seconds'
 PARTS = ('items', 'gates', 'protected')
@@ -202,7 +203,7 @@ def item_problems(data: dict, run: dict, context: dict) -> list[dict]:
             problems.append(_problem('RUNNER_REPORT_UNSTRUCTURED', ref,
                                      f"A dry run of work item {item['id']}'s verification_command emitted neither "
                                      'devflow-test-report-v2 rows with failure_phase nor JUnit failures matching the '
-                                     f'assertion markers. See {REPORT_DOC}.', context, doc=REPORT_DOC))
+                                     f'assertion markers. See {REPORT_DOC} (runner requirements: {RUNNER_DOC}).', context, doc=REPORT_DOC))
     return problems
 
 
@@ -375,5 +376,5 @@ def declared_report_warnings(project: Path) -> list[dict]:
                                  'severity': 'warn', 'doc': REPORT_DOC,
                                  'detail': f"A dry run of {item.get('id')}'s verification_command emitted neither "
                                            'devflow-test-report-v2 rows with failure_phase nor JUnit failures matching the '
-                                           f'assertion markers. See {REPORT_DOC}.'})
+                                           f'assertion markers. See {REPORT_DOC} (runner requirements: {RUNNER_DOC}).'})
     return warnings

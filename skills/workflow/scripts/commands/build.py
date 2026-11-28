@@ -33,6 +33,7 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
     extend.add_argument('--item')
     extend.add_argument('--input', required=True)
     extend.add_argument('--operation-id', required=True)
+    extend.add_argument('--actor-id')
     validation_plan = subcommands.add_parser('validation-plan')
     validation_plan.add_argument('--root', required=True)
     validation_plan.add_argument('--config', required=True)
@@ -124,7 +125,7 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         else:
             if not parsed.run_id or not parsed.item:raise WorkflowError('TEST_EXTENSION_BLOCKED','Select the actual workflow run and item.')
             selection={'run_id':parsed.run_id,'item_id':parsed.item};location=parsed.root
-        return admit_extension(Path(location).expanduser().resolve(),{**request,**selection},parsed.operation_id)
+        return admit_extension(Path(location).expanduser().resolve(),{**request,**selection},parsed.operation_id,actor_id=parsed.actor_id)
     result = _dispatch(parsed)
     if parsed.build_command == 'verify' and result.get('passed') is True and result.get('id'):
         result = {**result,'proof_id':result['id']}
