@@ -110,8 +110,11 @@ class CrossPlatformPackageIdentityTests(unittest.TestCase):
                                   check=True).stdout.strip()
         self.assertEqual(attribute('tests/test_codex_report_phases.py'), 'tests/test_codex_report_phases.py: eol: lf')
         # The uncached-protection oracle stays byte-exact: the rule must not reach it.
-        self.assertEqual(attribute('tests/fixtures/protected_changes_uncached_baseline.py.txt'),
-                         'tests/fixtures/protected_changes_uncached_baseline.py.txt: eol: unspecified')
+        oracle = 'tests/fixtures/protected_changes_uncached_baseline.py.txt'
+        self.assertEqual(attribute(oracle), oracle + ': eol: unspecified')
+        text = subprocess.run(['git', 'check-attr', 'text', '--', oracle], cwd=ROOT, capture_output=True, text=True,
+                              check=True).stdout.strip()
+        self.assertEqual(text, oracle + ': text: unset')
 
     def test_release_identity_survives_git_checkout_with_autocrlf(self):
         sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))

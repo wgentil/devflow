@@ -150,9 +150,13 @@ def _report(stdout: str, stderr: str = "", report_format: str = "json", red_proo
 
 def bind_argv_inputs(command: list[str], test_paths: list[str], contents: dict[str, bytes]) -> None:
     """Every declared input is an argv token, or is named inside a declared (hashed) input that is itself an argv token."""
+    # Backslash separates path parts only where the platform path module says so (Windows); on POSIX it is a name character.
+    folds = '\\' in (os.path.sep, os.path.altsep)
+
     def normal(value: str) -> str:
-        # Separator style is not part of the path: `tests\\a.py` and `tests/a.py` name the same file on every platform.
-        return posixpath.normpath(value.replace('\\', '/')) if value else value
+        if not value:
+            return value
+        return posixpath.normpath(value.replace('\\', '/') if folds else value)
     tokens = set()
     for token in command[1:]:
         values = [token, token.split('=', 1)[1]] if token.startswith('-') and '=' in token else [token]
@@ -164,10 +168,14 @@ def bind_argv_inputs(command: list[str], test_paths: list[str], contents: dict[s
 
     def mentioned(name: str, data: bytes) -> bool:
         boundary = rb'[\w./\\-]'
-        # A leading ./ on either side refers to the same repository path; either separator spells it.
-        spelled = rb'[/\\]'.join(re.escape(part.encode('utf-8')) for part in normal(name).split('/'))
-        return re.search(rb'(?<!' + boundary + rb')(?:\.' + rb'[/\\])?' + spelled + rb'(?!' + boundary + rb')',
-                         data) is not None
+        # A leading ./ on either side refers to the same repository path; on Windows either separator spells it.
+        if folds:
+            spelled = rb'[/\\]'.join(re.escape(part.encode('utf-8')) for part in normal(name).split('/'))
+            prefix = rb'(?:\.[/\\])?'
+        else:
+            spelled = re.escape(normal(name).encode('utf-8'))
+            prefix = rb'(?:\./)?'
+        return re.search(rb'(?<!' + boundary + rb')' + prefix + spelled + rb'(?!' + boundary + rb')', data) is not None
     unbound = [name for name in test_paths if name not in named
                and not any(mentioned(name, contents[config]) for config in named)]
     if unbound:

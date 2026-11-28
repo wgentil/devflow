@@ -452,10 +452,18 @@ class VerifyArgvTests(unittest.TestCase):
                 with self.subTest(content=content), self.assertRaises(WorkflowError) as caught:
                     evidence.bind_argv_inputs(command, paths, {'dot.cfg': content})
                 self.assertEqual(caught.exception.code, 'VERIFY_ARGV_UNBOUND')
-        # The same on this platform's own os.path.
-        self.assertIsNone(evidence.bind_argv_inputs(command, paths, {'dot.cfg': b'tests\\a.py'}))
-        with self.assertRaises(WorkflowError):
-            evidence.bind_argv_inputs(command, paths, {'dot.cfg': b'xtests/a.py'})
+        # POSIX: `/` is the only separator and a backslash is an ordinary name character.
+        if os.name != 'nt':
+            for content in (b'tests\\a.py', b'.\\tests\\a.py'):
+                with self.subTest(posix_config=content), self.assertRaises(WorkflowError) as caught:
+                    evidence.bind_argv_inputs(command, paths, {'dot.cfg': content})
+                self.assertEqual(caught.exception.code, 'VERIFY_ARGV_UNBOUND')
+            with self.assertRaises(WorkflowError) as caught:
+                evidence.bind_argv_inputs(['runner', 'tests\\a.py'], ['tests/a.py'], {})
+            self.assertEqual(caught.exception.code, 'VERIFY_ARGV_UNBOUND')
+            with self.assertRaises(WorkflowError):
+                evidence.bind_argv_inputs(['runner', 'a/b.py'], ['a\\b.py'], {})
+            self.assertIsNone(evidence.bind_argv_inputs(command, paths, {'dot.cfg': b'./tests/a.py'}))
 
     def test_node_option_value_forms_refused(self):
         for command in (["node", "--eval=1", "test_target.py"], ["node", "--print=1", "test_target.py"]):
