@@ -929,9 +929,11 @@ class Revision6Tests(unittest.TestCase):
 
         from commands import host
 
-        self.assertEqual(
-            inspect.signature(host_brief).parameters["max_bytes"].default, 65536
-        )
+        from workflow_lib.limits import effective_limit
+
+        effective = effective_limit("context.brief_max_bytes")["value"]
+        self.assertIsNone(inspect.signature(host_brief).parameters["max_bytes"].default)
+        self.assertEqual(effective, 65536)
         parser = argparse.ArgumentParser()
         host.register_commands(parser.add_subparsers(dest="command"))
         parsed = parser.parse_args(
@@ -946,7 +948,8 @@ class Revision6Tests(unittest.TestCase):
                 "1",
             ]
         )
-        self.assertEqual(parsed.max_bytes, 65536)
+        self.assertIsNone(parsed.max_bytes)
+        self.assertEqual(effective, 65536)
 
     def test_claude_oversized_findings_refuse_truthfully(self):
         """Representation of Revision6Tests.test_claude_oversized_findings_refuse_truthfully; historical blob 1a4ded142b6e3c15dcdafcdc378b8d6c1c2825f8."""
