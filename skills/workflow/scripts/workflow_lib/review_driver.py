@@ -128,10 +128,18 @@ def _execute(adapter,request,action,operation):
         else:
             from .evidence import capture_evidence
             from .limits import build_verify_timeout
+            from .tool_execution import recorded_timeout
             verification=request.get('verification',{})
             need(verification and subject.get('active_attempt',{}).get('item_id')==item_id,'An actual current attempt and explicit verifier command/targets are required.')
+            # A same-ID retry reuses the timeout its first attempt recorded, so a changed setting cannot change the request.
+            timeout=verification.get('timeout_seconds')
+            recorded=None
+            if timeout is None:
+                try:recorded=recorded_timeout(adapter.location,operation)
+                except WorkflowError:recorded=None
+            timeout=recorded if recorded is not None else build_verify_timeout(timeout,data=state['data'],run=subject)
             proof=capture_evidence(adapter.location,adapter.run_id,subject['active_attempt']['token'],action['phase'],
-                verification['argv'],verification['input_paths'],verification['target_ids'],build_verify_timeout(verification.get('timeout_seconds'),data=state['data'],run=subject),
+                verification['argv'],verification['input_paths'],verification['target_ids'],timeout,
                 verification.get('report_format','json'),operation_id=operation,expected_source_identity=subject['source_identity'])
         need(proof.get('passed') is True and proof.get('id'),'Actual applicable assertion evidence unavailable; do not infer RED/GREEN from exit alone.')
         if action['phase']=='GREEN':

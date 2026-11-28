@@ -52,6 +52,11 @@ LIMITS = {limit.name: limit for limit in (
 )}
 
 
+# The re-verification capture timeout before it followed build.verify_timeout_seconds. Only an execution recorded before the
+# release stored no timeout; its retry replays with this value (the registry default is never used for it).
+LEGACY_REVERIFY_TIMEOUT_SECONDS = 300
+
+
 def _known(name):
     if name not in LIMITS:
         raise WorkflowError('LIMIT_UNKNOWN', f'{name!r} is not a registered limit.', {'limit': name})
@@ -377,9 +382,13 @@ def reverification_timeout(value, *, settings: dict | None = None, run: dict | N
     effective = effective_limit(name, settings=settings, run=run)
     if value is None:
         return effective['value']
-    if type(value) is not int or value < 1:
+    if type(value) not in (int, float) or value < 1 or value != value:
         return value
-    validate_limit_value(name, value)
+    if type(value) is int:
+        validate_limit_value(name, value)
+    elif value > LIMITS[name].hard_max:
+        raise WorkflowError('LIMIT_ABOVE_HARD_BOUND', f'{name} cannot exceed its hard bound of {LIMITS[name].hard_max} {LIMITS[name].unit}.',
+                            {'limit': name, 'value': value, 'hard_max': LIMITS[name].hard_max})
     if value > effective['value']:
         error = limit_error('LIMIT_ABOVE_EFFECTIVE', name, value, effective,
                             f'{name} is {effective["value"]} {LIMITS[name].unit}; {value} needs a project setting or an approved override.')

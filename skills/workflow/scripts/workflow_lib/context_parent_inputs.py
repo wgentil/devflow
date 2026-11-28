@@ -273,8 +273,10 @@ def retain(root, p):
             files = list(base.parent.glob("*/*.json"))
             require(len(files) < MAX_RECORDS, PATH + ("capacity",))
             held = sum(f.lstat().st_size for f in files) + size
-            if held > cap["value"]:
-                over_cap("The retained verification inputs together", held, cap)
+            # The store holds every scope, so its total is bounded by the hard bound; each record by its own run's limit.
+            hard = LIMITS["context.artifact_max_bytes"].hard_max
+            if held > hard:
+                over_cap("The retained verification inputs together", held, {**cap, "value": hard, "source": "hard-bound"})
             _atomic_json(path, wrapper)
         require(read_record(path) == body, PATH + ("digest",))
     return p

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 from . import sqlite_store as sql
+from .limits import LIMITS
 from .storage_objects import (read_object,stream_object,_load_manifest,_reference,
     _manifest_path,_chunk_path,_read_file,MAX_MANIFEST_BYTES,CHUNK_BYTES,MAX_STORED_CHUNK)
 from .storage_format import confined_path,detect_layout
@@ -75,8 +76,10 @@ def _mark(root):
             confined_path(root,file.relative_to(root).as_posix())
             if directory=='maintenance-receipts':value=read_record(file)
             else:
-                with file.open('rb') as stream:raw=stream.read(32*1024*1024+1)
-                if len(raw)>32*1024*1024:raise WorkflowError('GC_GRAPH_INVALID','Retained context exceeds its read budget.')
+                # Retained context may be up to the artifact limit's hard bound (the project's effective limit is below it).
+                hard=LIMITS['context.artifact_max_bytes'].hard_max
+                with file.open('rb') as stream:raw=stream.read(hard+1)
+                if len(raw)>hard:raise WorkflowError('GC_GRAPH_INVALID','Retained context exceeds its read budget.')
                 value=json.loads(raw)
             pending.extend(_possible_refs(value))
     while pending:

@@ -305,7 +305,6 @@ def invoke(root,request,operation_id):
     if not binding:raise WorkflowError('BINDING_REQUIRED','Known native binding required.')
     identifier=request.get('invocation_id');stage=request.get('stage');prompt=request.get('prompt');access=request.get('access','read-only')
     if not isinstance(identifier,str) or not identifier or not isinstance(prompt,str) or not prompt.strip():raise WorkflowError('NATIVE_INPUT_REQUIRED','Invocation ID, stage and bounded nonempty prompt are required.')
-    native_prompt_check(len(prompt.encode()),settings=settings_for(data),run=data['runs'].get(binding['run_id']))
     if access not in {'read-only','workspace-write'} or access=='workspace-write' and (binding['role']!='implementer' or stage!='implementation'):raise WorkflowError('NATIVE_ACCESS_DENIED','Write access is explicit and restricted to implementation work.')
     request_hash=hashlib.sha256(json.dumps(request,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     run=data['runs'][binding['run_id']];prior=run.get('native_invocations',{}).get(identifier)
@@ -320,6 +319,8 @@ def invoke(root,request,operation_id):
         if prior['status']=='running':raise WorkflowError('NATIVE_INVOCATION_ACTIVE','Invocation is already running; inspect native status and reconcile only after it stops.')
         inspect_agent_messages(root, run['model_receipts'][identifier])
         return {**run['model_receipts'][identifier],'replayed':True}
+    # Checked after the replay lookups, so an exact retry of a recorded invocation survives a lowered limit.
+    native_prompt_check(len(prompt.encode()),settings=settings_for(data),run=data['runs'].get(binding['run_id']))
     binding=validate_binding(data,request['binding_id'],request['revision'])
     parity=check_release(binding['release'],release_descriptor(),1)
     if parity['status']!='allow':raise WorkflowError('RELEASE_MISMATCH',parity['message'])

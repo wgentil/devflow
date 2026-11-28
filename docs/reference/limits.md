@@ -101,11 +101,15 @@ the hook's `block` outcome and the reason `HOOK_INPUT_UNAVAILABLE`, and its `det
 Re-verification (the `verify` step of the review driver and `enforcement session-verify`) no longer has a 300 second
 default. An omitted timeout is the effective `build.verify_timeout_seconds` (900 by default), so a suite that passed
 `build verify` cannot time out when it is re-verified; an explicit `timeout_seconds` is checked like `build verify
---timeout` (`LIMIT_ABOVE_EFFECTIVE` above the effective value, `LIMIT_ABOVE_HARD_BOUND` above the bound).
+--timeout` (`LIMIT_ABOVE_EFFECTIVE` above the effective value, `LIMIT_ABOVE_HARD_BOUND` above the bound; a non-integer value is checked the same way). A retry with the same operation
+ID reuses the timeout its first attempt recorded (300 for a session execution recorded before the field existed), so a
+changed setting or an upgrade cannot turn it into another request.
 
 The scoped context transport and the retained parent inputs follow the effective `context.artifact_max_bytes`. A write above
 it refuses with `CONTEXT_PREPARATION_OVERFLOW` or `CONTEXT_PARENT_INPUT_OVERFLOW` and the five fields; the read-back is
-bounded only by the hard bound.
+bounded only by the hard bound (as is garbage collection's read of retained context). Each retained input is checked against
+its own run's limit; the store-wide total over every scope is bounded by the hard bound, so one run's override never
+makes another run refuse.
 
 A stored context artifact may be up to the effective `context.artifact_max_bytes`; every read-back (inspect,
 cache, checkpoints, hook envelopes) is bounded only by the hard bound, since the content address guards integrity.

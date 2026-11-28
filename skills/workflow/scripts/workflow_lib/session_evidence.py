@@ -246,6 +246,15 @@ def verification_timeout(timeout,subject):
     return reverification_timeout(timeout,settings=session_settings(subject),run=subject)
 
 
+def retry_timeout(timeout,prior,subject):
+    from .limits import LEGACY_REVERIFY_TIMEOUT_SECONDS
+    """The timeout of a capture. A same-ID retry reuses the timeout its first attempt recorded (300 for an execution that
+    predates the field), so a changed setting or release cannot turn it into another request."""
+    if prior and (timeout is None or timeout==prior.get('timeout')):
+        return prior['timeout'] if prior.get('timeout') is not None else LEGACY_REVERIFY_TIMEOUT_SECONDS
+    return verification_timeout(timeout,subject)
+
+
 def _capture(path,phase,operation_id,timeout=None,*,expected_source_identity=None):
     from .review_sessions import read_session
     from .enforcement_live import source_observation,assert_protection_current
@@ -253,9 +262,10 @@ def _capture(path,phase,operation_id,timeout=None,*,expected_source_identity=Non
     from .native_models import run_bounded
     from .storage_objects import put_object
     path=Path(path);state=read_session(path);subject=state['subject']
-    verification=session_verification(subject);timeout=verification_timeout(timeout,subject)
-    client_hash=digest({'phase':phase,'timeout':timeout,'contract_hash':subject['review_contract_hash'],**({'expected_source_identity':expected_source_identity} if expected_source_identity is not None else {})})
+    verification=session_verification(subject)
     prior=subject.get('executions',{}).get(operation_id)
+    timeout=retry_timeout(timeout,prior,subject)
+    client_hash=digest({'phase':phase,'timeout':timeout,'contract_hash':subject['review_contract_hash'],**({'expected_source_identity':expected_source_identity} if expected_source_identity is not None else {})})
     if prior:
         need(prior.get('client_request_hash')==client_hash,'Operation belongs to another execution request.')
         if prior.get('status')=='failed':return {'passed':False,'failure':'EXECUTION_FAILED','replayed':True}
@@ -275,7 +285,7 @@ def _capture(path,phase,operation_id,timeout=None,*,expected_source_identity=Non
         'oracle_authority':verification['authority_refs'],'session_contract_hash':subject['review_contract_hash'],
         'clarification_binding':clarification_binding(subject,{}),'protection_context_hash':digest(protection)}
     if extension:contract['test_extension_hash']=extension['extension_hash']
-    _commit(path,state,operation_id+':reserve','execution-claim',{'id':operation_id,'owner_pid':os.getpid(),'client_request_hash':client_hash,
+    _commit(path,state,operation_id+':reserve','execution-claim',{'id':operation_id,'owner_pid':os.getpid(),'client_request_hash':client_hash,'timeout':timeout,
         'contract_hash':subject['review_contract_hash'],'clarification_binding':clarification_binding(subject,{}),'source_observation':observation,'verification_contract':contract,'protection_receipts':protection})
     state=read_session(path);ended=False;proof=None
     try:

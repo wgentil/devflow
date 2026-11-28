@@ -107,7 +107,9 @@ def selection_current(subject):
         request={'mode':scope['mode']}
         if scope['mode']=='committed-range':request.update(base=scope['base_sha'],head=scope['head_sha'])
         return select_source(Path(scope['repository']),request)[0]==scope
-    except (OSError,ValueError,WorkflowError):return False
+    except (OSError,ValueError,WorkflowError) as exc:
+        if isinstance(exc,WorkflowError) and exc.details.get('limit'):raise  # A limit refusal names its setting; it is not a source change.
+        return False
 
 
 def assert_selection_current(subject):

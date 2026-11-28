@@ -59,6 +59,7 @@ SCANNED = {
     LIB + 'session_evidence.py': {300},
     LIB + 'context_transport.py': {33554432},
     LIB + 'context_parent_inputs.py': {33554432},
+    LIB + 'storage_gc.py': {33554432},
 }
 
 NEW_MODULE_LITERALS = {
@@ -71,6 +72,7 @@ NEW_MODULE_LITERALS = {
     LIB + 'session_evidence.py': 300,
     LIB + 'context_transport.py': 33554432,
     LIB + 'context_parent_inputs.py': 33554432,
+    LIB + 'storage_gc.py': 33554432,
 }
 
 # Chunk sizes passed to .read(, os.read( or os.write(, and slice bounds: each is a buffer size, not a limit.
@@ -144,7 +146,7 @@ class LiteralScanTests(unittest.TestCase):
     def test_allow_list_names_only_buffer_sizes(self):
         for (path, line), reason in ALLOWED.items():
             source = (ROOT / path).read_text(encoding='utf-8').splitlines()[line - 1]
-            self.assertTrue(any(mark in source for mark in ('.read(', 'CHUNK', 'os.write(', 'max(262144')), f'{path}:{line} {source}')
+            self.assertTrue(any(mark in source for mark in ('.read(', 'CHUNK', 'os.write(')), f'{path}:{line} {source}')
             self.assertTrue(reason)
 
 
@@ -678,7 +680,7 @@ class NativePromptLimitTests(SiteCase):
             state['runs']['run']['limit_overrides'] = {self.NAME: override}
         return state
 
-    def invoke(self, state, prompt):
+    def invoke(self, state, prompt, root=None):
         from workflow_lib.native_runtime import invoke
         from workflow_lib.store import transact
         backend = unittest.mock.Mock()
@@ -690,8 +692,9 @@ class NativePromptLimitTests(SiteCase):
         backend.invoke.return_value = {'status': 'completed', 'observed': {'provider': 'openai', 'model': 'candidate', 'effort': 'medium'},
                                        'observation_source': 'host-effective-configuration', 'invocation_ref': 'codex://actual', 'output': 'ok'}
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            transact(root, 0, 'seed', {'kind': 'fixture', 'payload': state})
+            if root is None:
+                root = Path(temp)
+                transact(root, 0, 'seed', {'kind': 'fixture', 'payload': state})
             request = {'binding_id': 'b1', 'revision': 1, 'invocation_id': 'work', 'stage': 'implementation', 'prompt': prompt}
             with patch('workflow_lib.native_runtime.CodexBackend', return_value=backend):
                 return invoke(root, request, 'native')
@@ -732,6 +735,26 @@ class NativePromptLimitTests(SiteCase):
         self.assertIsNone(self.prompt_refusal(self.native_state(small, override=70000), 'x' * 69000))
         error = self.prompt_refusal(self.native_state(small, override=70000), 'x' * 70001)
         self.assertEqual((error.details['effective'], error.details['source']), (70000, 'run-override'))
+
+    def test_same_id_replay_survives_a_lowered_prompt_limit(self):
+        from host_isolation import isolate_hosts
+        from workflow_lib.native_runtime import invoke
+        from workflow_lib.store import read_state, transact
+        isolate_hosts(self)
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__('shutil').rmtree(root, ignore_errors=True))
+        transact(root, 0, 'seed', {'kind': 'fixture', 'payload': self.native_state(override=100000)})
+        prompt = 'x' * 500
+        self.assertEqual(self.invoke(None, prompt, root=root)['status'], 'allow')
+        state = read_state(root)
+        runs = copy.deepcopy(state['data']['runs'])
+        runs['run']['limit_overrides'] = {self.NAME: 100}
+        transact(root, state['version'], 'lower', {'kind': 'fixture', 'payload': {'runs': runs}})
+        self.assertTrue(self.invoke(None, prompt, root=root)['replayed'])
+        # A new request under the lowered limit is refused, naming the limit.
+        with self.assertRaises(WorkflowError) as caught:
+            invoke(root, {'binding_id': 'b1', 'revision': 1, 'invocation_id': 'other', 'stage': 'implementation', 'prompt': prompt}, 'other-op')
+        self.assertLimit(caught.exception, 'NATIVE_PROMPT_OVER_LIMIT', self.NAME, 500, 100, 'run-override')
 
     def test_interactive_delegation_prompt_refusal_and_setting(self):
         from test_interactive_routing import InteractiveRoutingTests
@@ -819,7 +842,6 @@ class StandaloneSnapshotLimitTests(SiteCase):
     def test_malformed_committed_settings_refuse_the_command_and_never_a_selection_check(self):
         from workflow_lib.standalone_reviews import selection_current, select_source, start_standalone
         repo = self.project(None, {'a.txt': 10})
-        subject = {'standalone_scope': select_source(repo, {'mode': 'working-tree'})[0]}
         (repo / SETTINGS).parent.mkdir(exist_ok=True)
         (repo / SETTINGS).write_text('{not json', encoding='utf-8')
         git(repo, 'add', SETTINGS)
@@ -827,9 +849,23 @@ class StandaloneSnapshotLimitTests(SiteCase):
         with tempfile.TemporaryDirectory() as out, self.assertRaises(WorkflowError) as caught:
             start_standalone(repo, {'mode': 'working-tree'}, Path(out) / 'session.db')
         self.assertEqual(caught.exception.code, 'SETTINGS_INVALID')
-        # The selection check a hook-reachable path runs never blocks on settings: the defaults apply.
-        select_source(repo, {'mode': 'working-tree'})
-        self.assertIn(selection_current(subject), (True, False))
+        # The selection check a hook-reachable path runs never blocks on settings: the defaults apply and the scope is current.
+        subject = {'standalone_scope': select_source(repo, {'mode': 'working-tree'})[0]}
+        self.assertIs(selection_current(subject), True)
+        (repo / 'a.txt').write_text('changed', encoding='utf-8')
+        self.assertIs(selection_current(subject), False)
+
+    def test_selection_check_over_the_cap_propagates_the_limit_refusal(self):
+        from workflow_lib.standalone_reviews import assert_selection_current, selection_current, select_source
+        repo = self.project(None, {'a.txt': 1500})
+        subject = {'standalone_scope': select_source(repo, {'mode': 'working-tree'})[0]}
+        self.assertIs(selection_current(subject), True)
+        commit_settings(repo, {self.NAME: 1000})
+        for check in (selection_current, assert_selection_current):
+            with self.assertRaises(WorkflowError) as caught:
+                check(subject)
+            self.assertEqual(caught.exception.details['limit'], self.NAME)
+            self.assertEqual((caught.exception.details['effective'], caught.exception.details['source']), (1000, 'project'))
 
 
 class HookWorkerInputLimitTests(SiteCase):
@@ -902,14 +938,14 @@ class HookWorkerInputLimitTests(SiteCase):
 class ReverificationTimeoutTests(SiteCase):
     NAME = 'build.verify_timeout_seconds'
 
-    def fake_adapter(self, session):
+    def fake_adapter(self, session, data=None):
         subject = {'source_identity': 's', 'active_attempt': {'item_id': 'W1', 'token': 'tok'}}
-        state = {'data': {'runs': {'r': subject}}}
+        state = {'data': {**(data or {}), 'runs': {'r': subject}}}
         return SimpleNamespace(session=session, location=Path('.'), run_id='r', read=lambda: (state, subject), live=lambda s: None), subject
 
-    def execute(self, session, request):
+    def execute(self, session, request, data=None, recorded=None, suite_seconds=400):
         from workflow_lib import review_driver
-        adapter, _ = self.fake_adapter(session)
+        adapter, _ = self.fake_adapter(session, data)
         action = {'kind': 'verify', 'phase': 'RED', 'scope': {'item_id': 'W1', 'finding_ids': []}}
         seen = {}
 
@@ -917,7 +953,7 @@ class ReverificationTimeoutTests(SiteCase):
             """A suite that takes 400 s: it times out unless it was given at least 400 s."""
             timeout = args[7] if len(args) > 7 else kwargs.get('timeout')
             seen['timeout'] = timeout
-            if timeout is None or timeout < 400:
+            if timeout is None or timeout < suite_seconds:
                 raise TimeoutError('the suite needs 400 seconds')
             return {'passed': True, 'id': 'proof'}
 
@@ -925,13 +961,61 @@ class ReverificationTimeoutTests(SiteCase):
             seen['timeout'] = timeout
             return {'passed': True, 'id': 'proof'}
 
-        with patch('workflow_lib.evidence.capture_evidence', slow_suite), patch('workflow_lib.session_evidence.capture', session_capture):
+        with patch('workflow_lib.evidence.capture_evidence', slow_suite), patch('workflow_lib.session_evidence.capture', session_capture), \
+                patch('workflow_lib.tool_execution.recorded_timeout', return_value=recorded):
             review_driver._execute(adapter, request, action, 'op')
         return seen['timeout']
 
     def test_run_reverification_defaults_to_the_effective_verify_timeout_not_300(self):
         request = {'verification': {'argv': ['x'], 'input_paths': ['p'], 'target_ids': ['t']}}
         self.assertEqual(self.execute(False, request), 900)
+
+    def test_run_reverification_follows_the_committed_setting(self):
+        repo = self.repo({self.NAME: 1500})
+        data = {'spec_pair': {'repo_id': 'r'}, 'repositories': {'r': {'location': str(repo)}}}
+        request = {'verification': {'argv': ['x'], 'input_paths': ['p'], 'target_ids': ['t']}}
+        self.assertEqual(self.execute(False, request, data=data), 1500)
+        explicit = {'verification': {**request['verification'], 'timeout_seconds': 1400}}
+        self.assertEqual(self.execute(False, explicit, data=data), 1400)
+        over = {'verification': {**request['verification'], 'timeout_seconds': 1600}}
+        with self.assertRaises(WorkflowError) as caught:
+            self.execute(False, over, data=data)
+        self.assertLimit(caught.exception, 'LIMIT_ABOVE_EFFECTIVE', self.NAME, 1600, 1500, 'project')
+
+    def test_run_reverification_retry_reuses_the_recorded_timeout(self):
+        request = {'verification': {'argv': ['x'], 'input_paths': ['p'], 'target_ids': ['t']}}
+        # An operation first recorded with the old 300 s default, and one recorded under an earlier setting of 1500.
+        self.assertEqual(self.execute(False, request, recorded=300, suite_seconds=0), 300)
+        self.assertEqual(self.execute(False, request, recorded=1500, suite_seconds=0), 1500)
+        # An explicit timeout is the request; the record is not consulted.
+        explicit = {'verification': {**request['verification'], 'timeout_seconds': 500}}
+        self.assertEqual(self.execute(False, explicit, recorded=300, suite_seconds=0), 500)
+
+    def test_session_retry_reuses_the_recorded_timeout_whatever_the_setting(self):
+        from workflow_lib.session_evidence import retry_timeout
+        repo = self.repo({self.NAME: 1500})
+        subject = {'repositories': {'repo-1': {'location': str(repo)}}}
+        self.assertEqual(retry_timeout(None, None, subject), 1500)
+        self.assertEqual(retry_timeout(None, {'timeout': 450}, subject), 450)
+        self.assertEqual(retry_timeout(450, {'timeout': 450}, subject), 450)
+        # An execution recorded before the field existed ran with the old default.
+        self.assertEqual(retry_timeout(None, {'status': 'completed'}, subject), 300)
+        # A different explicit value is a new request and is validated.
+        with self.assertRaises(WorkflowError) as caught:
+            retry_timeout(1600, {'timeout': 450}, subject)
+        self.assertEqual(caught.exception.code, 'LIMIT_ABOVE_EFFECTIVE')
+
+    def test_non_integer_timeouts_cannot_bypass_the_effective_limit(self):
+        from workflow_lib.limits import reverification_timeout
+        self.assertEqual(reverification_timeout(500.5), 500.5)
+        with self.assertRaises(WorkflowError) as caught:
+            reverification_timeout(1200.0)
+        self.assertLimit(caught.exception, 'LIMIT_ABOVE_EFFECTIVE', self.NAME, 1200.0, 900, 'default')
+        with self.assertRaises(WorkflowError) as caught:
+            reverification_timeout(4000.0)
+        self.assertEqual(caught.exception.code, 'LIMIT_ABOVE_HARD_BOUND')
+        for value in (0.5, -1, 0, True, 'x'):
+            self.assertEqual(reverification_timeout(value), value)
 
     def test_run_reverification_explicit_timeout_is_validated_like_build_verify(self):
         base = {'argv': ['x'], 'input_paths': ['p'], 'target_ids': ['t']}
@@ -1028,11 +1112,64 @@ class TransportCapTests(SiteCase):
         self.assertIn(self.NAME, error.message)
 
     def test_read_backs_are_bounded_only_by_the_hard_bound(self):
-        import inspect
+        import dataclasses
         from workflow_lib import context_parent_inputs, context_transport
-        for function in (context_transport.load_preparation, context_parent_inputs.read_cap):
-            self.assertIn("LIMITS['context.artifact_max_bytes'].hard_max", inspect.getsource(function).replace('"', "'"))
-        self.assertEqual(context_parent_inputs.read_cap(), LIMITS[self.NAME].hard_max)
+        f = self.project()
+        prepared = self.prepared(f)
+        reference = context_transport.store_preparation(f['root'], prepared)
+        size = (f['root'] / 'context-preparations' / (reference['id'] + '.json')).stat().st_size
+        records = [p for p in (f['root'] / 'context-verification-inputs').rglob('*.json')]
+        self.assertTrue(records)
+        record_size = max(p.stat().st_size for p in records)
+        # The default cap is below both files; the hard bound is above them: they still read back.
+        shrunk = dataclasses.replace(LIMITS[self.NAME], default=min(size, record_size) // 2, hard_max=10 * (size + record_size))
+        with patch.dict(LIMITS, {self.NAME: shrunk}):
+            self.assertEqual(context_transport.load_preparation(f['root'], reference, prepared.binding_hash)['scope']['run_id'], 'current')
+            self.assertTrue(context_parent_inputs.read_record(records[0]))
+        tight = dataclasses.replace(LIMITS[self.NAME], default=10, hard_max=min(size, record_size) // 2)
+        with patch.dict(LIMITS, {self.NAME: tight}):
+            with self.assertRaises(WorkflowError):
+                context_transport.load_preparation(f['root'], reference, prepared.binding_hash)
+            with self.assertRaises(WorkflowError):
+                context_parent_inputs.read_record(records[0])
+        prepared.release()
+
+    def test_store_wide_parent_input_total_does_not_follow_one_runs_override(self):
+        import dataclasses
+        from workflow_lib.store import read_state, transact
+        f = self.project()
+        first = self.prepared(f)
+        record = max(p.stat().st_size for p in (f['root'] / 'context-verification-inputs').rglob('*.json'))
+        state = read_state(f['root'])
+        transact(f['root'], state['version'], 'bump', {'kind': 'fixture', 'payload': {'bump': 1}})
+        # A default-source run's own limit fits one record but not two; the store total is bounded by the hard bound, so
+        # a second default run still retains its input, and a raised override on another run changes nothing here.
+        tight = dataclasses.replace(LIMITS[self.NAME], default=record + record // 2, hard_max=100 * record)
+        with patch.dict(LIMITS, {self.NAME: tight}):
+            second = self.prepared(f)
+        self.assertEqual(len(list((f['root'] / 'context-verification-inputs').rglob('*.json'))), 2)
+        second.release()
+        first.release()
+
+
+class StorageGcReadTests(SiteCase):
+    def test_gc_reads_retained_context_up_to_the_hard_bound(self):
+        import dataclasses
+        from workflow_lib import sqlite_store, storage_gc
+        name = 'context.artifact_max_bytes'
+        with tempfile.TemporaryDirectory() as temp:
+            root = (Path(temp) / 'control').resolve()
+            sqlite_store.initialize_store(root)
+            directory = root / 'context-preparations'
+            directory.mkdir()
+            (directory / 'big.json').write_text(json.dumps({'pad': 'x' * 3000}), encoding='utf-8')
+            above_default = dataclasses.replace(LIMITS[name], default=1000, hard_max=6000)
+            with patch.dict(LIMITS, {name: above_default}):
+                storage_gc.gc_plan(root)
+            above_hard = dataclasses.replace(LIMITS[name], default=1000, hard_max=2000)
+            with patch.dict(LIMITS, {name: above_hard}), self.assertRaises(WorkflowError) as caught:
+                storage_gc.gc_plan(root)
+            self.assertEqual(caught.exception.code, 'GC_GRAPH_INVALID')
 
 
 class CarriedReviewTests(SiteCase):
