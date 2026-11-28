@@ -43,9 +43,11 @@ PREFIX_CHECK = ("import os,sys\nopen(sys.argv[1], 'w').write(sys.prefix)\n"
 VENV_BIN, VENV_PYTHON = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")
 
 
-class _NtOs:
-    """``os`` as Windows sees it (name 'nt'), swapped into subprocess_env only: pathlib keeps the real ``os``."""
-    name = "nt"
+class _NamedOs:
+    """``os`` with another ``name``, swapped into subprocess_env only: pathlib keeps the real ``os``."""
+
+    def __init__(self, name):
+        self.name = name
 
     def __getattr__(self, attribute):
         return getattr(os, attribute)
@@ -56,7 +58,7 @@ def simulated_nt(pathext=".com;.exe"):
     may be case-sensitive). Real Windows CI is the native evidence."""
     from workflow_lib import subprocess_env
     stack = contextlib.ExitStack()
-    stack.enter_context(mock.patch.object(subprocess_env, "os", _NtOs()))
+    stack.enter_context(mock.patch.object(subprocess_env, "os", _NamedOs("nt")))
     stack.enter_context(mock.patch.dict(os.environ, {"PATHEXT": pathext}))
     return stack
 
@@ -399,15 +401,18 @@ class RunnerInputTests(unittest.TestCase):
             # Confinement still applies to the resolved file: a file link or a directory link leaving the repository.
             for command in ("./tools/evil", "./leave/evil", "./tools/missing", "./tools"):
                 self.assertIsNone(resolve_command([command], self.repo, {}), command)
-        # Not Windows: no PATHEXT search.
-        self.assertIsNone(resolve_command(["./tools/check"], self.repo, {}))
+        # Not Windows (simulated on every host): no PATHEXT search.
+        from workflow_lib import subprocess_env
+        with mock.patch.object(subprocess_env, "os", _NamedOs("posix")), \
+                mock.patch.dict(os.environ, {"PATHEXT": ".com;.exe"}):
+            self.assertIsNone(resolve_command(["./tools/check"], self.repo, {}))
 
     def test_extensionless_command_spells_the_on_disk_name(self):
         from workflow_lib.subprocess_env import resolve_command
         (self.repo / "tools").mkdir()
         (self.repo / "tools" / "check.exe").write_bytes(b"x")
         (self.repo / "tools" / "check.exe").chmod(0o755)
-        if (self.repo / "tools" / "CHECK.EXE").exists() is False:
+        if not (self.repo / "tools" / "CHECK.EXE").exists():
             self.skipTest("a case-sensitive file system cannot find the upper-case spelling")
         with simulated_nt(".COM;.EXE"):
             self.assertEqual(resolve_command(["./tools/check"], self.repo, {}),
