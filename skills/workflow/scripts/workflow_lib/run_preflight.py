@@ -1,0 +1,320 @@
+"""AUT-4: every verification prerequisite is checked in one pass, before item work starts.
+
+``preflight`` reports, for all items and gates at once, what RED and GREEN will need: the declared verification inputs
+and targets, an optional declared ``verification_command`` (argv binding, inline-interpreter refusal, ``env_allow``,
+runner report format), each configured gate's runner and the protected paths' commit state. Every problem carries an
+exact recovery. Nothing here launches a gate command; the one dry invocation applies to a declared
+``verification_command`` only, with the minimal environment and the effective ``build.verify_timeout_seconds``.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from .store import WorkflowError, unresolved_gate_runner
+
+PROBLEM_CODES = frozenset({'VERIFICATION_DECLARATION_MISSING', 'VERIFY_ARGV_UNBOUND', 'VERIFY_INTERPRETER_FORBIDDEN',
+                           'ENV_ALLOW_INVALID', 'GATE_RUNNER_UNRESOLVED', 'GATE_RUNNER_HASH_DIFFERS',
+                           'PROTECTED_PATHS_UNCOMMITTED', 'RUNNER_REPORT_UNSTRUCTURED'})
+WARNINGS = frozenset({'RUNNER_REPORT_UNSTRUCTURED'})
+REPORT_DOC = 'skills/build-work/REFERENCE.md#runner-reports-and-executable-failures'
+REPORT_FORMATS = ('json', 'junit')
+VERIFY_TIMEOUT = 'build.verify_timeout_seconds'
+PARTS = ('items', 'gates', 'protected')
+
+
+def missing_declarations(item: dict) -> list[str]:
+    """The verification declarations a code item lacks (an empty list or a non-list counts as missing)."""
+    if not isinstance(item, dict) or item.get('kind') != 'code':
+        return []
+    return [name for name in ('verification_inputs', 'verification_target_ids')
+            if not isinstance(item.get(name), list) or not item[name]
+            or any(not isinstance(value, str) or not value for value in item[name])]
+
+
+def dry_runner_report(argv: list[str], repo: Path, env_allow: list[str] | None, *, run: dict | None = None) -> str:
+    """One dry invocation of the declared command with no targets added: 'v2', 'junit-markers' or 'unstructured'.
+
+    The environment is the minimal one plus ``env_allow``; the timeout is the effective ``build.verify_timeout_seconds``.
+    A command that cannot be resolved, launched or finished in time, or whose output is neither format, is 'unstructured'."""
+    from .limits import limit_at
+    from .subprocess_env import minimal_env, resolve_command
+    repo = Path(repo)
+    try:
+        env = minimal_env(allow=env_allow)
+        resolved = resolve_command(list(argv), repo, env)
+        if resolved is None:
+            return 'unstructured'
+        timeout = limit_at(VERIFY_TIMEOUT, repo, run=run, lenient=True)['value']
+        completed = subprocess.run(resolved, cwd=repo, capture_output=True, env=env, stdin=subprocess.DEVNULL,
+                                   timeout=timeout, check=False)
+        text = completed.stdout.decode('utf-8', 'replace')
+    except (OSError, subprocess.SubprocessError, WorkflowError, ValueError):
+        return 'unstructured'
+    try:
+        value = json.loads(text)
+        if isinstance(value, dict) and value.get('schema') == 'devflow-test-report-v2':
+            return 'v2'
+    except ValueError:
+        pass
+    try:
+        from .junit_reports import failure_phases
+        if 'test-assertion' in failure_phases(text).values():
+            return 'junit-markers'
+    except (ET.ParseError, WorkflowError, ValueError, OSError):
+        pass
+    return 'unstructured'
+
+
+def _problem(code: str, ref: dict, detail: str, context: dict, **extra) -> dict:
+    from .recovery import fill, recovery_for
+    details = {**ref, **extra}
+    entries = fill(recovery_for(code, details, {**context, **ref}), {**context, **ref})
+    return {'code': code, **ref, 'detail': detail, **extra, 'severity': 'warn' if code in WARNINGS else 'block',
+            'recovery': entries}
+
+
+def _location(run: dict, data: dict, repo_id) -> Path | None:
+    for source in (run.get('repositories'), data.get('repositories')):
+        location = ((source or {}).get(repo_id) or {}).get('location')
+        if location:
+            return Path(location)
+    return None
+
+
+def _item_location(run: dict, data: dict, item: dict) -> Path | None:
+    location = _location(run, data, item.get('repo_id'))
+    if location is None:
+        repositories = {**(data.get('repositories') or {}), **(run.get('repositories') or {})}
+        if len(repositories) == 1:
+            location = _location(run, data, next(iter(repositories)))
+    return location
+
+
+def item_problems(data: dict, run: dict, context: dict) -> list[dict]:
+    from .action_policy import enforcement_version
+    from .evidence import bind_argv_inputs, refuse_inline_interpreter
+    from .subprocess_env import validate_env_allow
+    problems = []
+    for item in (run.get('plan') or {}).get('work_items', []):
+        ref = {'item_id': item['id']}
+        missing = missing_declarations(item) if enforcement_version(run) is not None else []  # only under a policy that needs them
+        if missing:
+            problems.append(_problem('VERIFICATION_DECLARATION_MISSING', ref,
+                                     f"Work item {item['id']} must declare {' and '.join(missing)}.", context, missing=missing))
+        declared = item.get('verification_command')
+        if declared is None:
+            continue
+        argv = declared.get('argv') if isinstance(declared, dict) else None
+        if not isinstance(argv, list) or not argv or any(not isinstance(a, str) for a in argv):
+            problems.append(_problem('VERIFY_ARGV_UNBOUND', ref,
+                                     f"Work item {item['id']} verification_command needs an argv list of strings.", context,
+                                     unbound_test_paths=list(item.get('verification_inputs') or [])))
+            continue
+        env_allow = declared.get('env_allow', [])
+        faults = 0
+        try:
+            validate_env_allow(env_allow)
+        except WorkflowError as exc:
+            faults += 1
+            problems.append(_problem('ENV_ALLOW_INVALID', ref, f"Work item {item['id']}: {exc.message}.", context,
+                                     env_allow=env_allow if isinstance(env_allow, (list, str, int, type(None))) else str(env_allow)))
+            env_allow = []
+        if declared.get('report_format', 'json') not in REPORT_FORMATS:
+            faults += 1
+            problems.append(_problem('ENV_ALLOW_INVALID', ref,
+                                     f"Work item {item['id']}: report_format must be one of {list(REPORT_FORMATS)}.", context,
+                                     field='report_format'))
+        location = _item_location(run, data, item)
+        try:
+            refuse_inline_interpreter(argv, run.get('verify_interpreter_allow'))
+        except WorkflowError as exc:
+            faults += 1
+            problems.append(_problem('VERIFY_INTERPRETER_FORBIDDEN', ref, f"Work item {item['id']}: {exc.message}", context,
+                                     interpreter=exc.details.get('interpreter')))
+        inputs = [name for name in item.get('verification_inputs') or [] if isinstance(name, str)]
+        contents = {}
+        for name in inputs:  # a test file is written at RED, so a missing one binds as empty
+            try:
+                contents[name] = (location / name).read_bytes() if location else b''
+            except OSError:
+                contents[name] = b''
+        try:
+            bind_argv_inputs(argv, inputs, contents)
+        except WorkflowError as exc:
+            faults += 1
+            problems.append(_problem('VERIFY_ARGV_UNBOUND', ref, f"Work item {item['id']}: {exc.message}", context,
+                                     unbound_test_paths=exc.details.get('unbound_test_paths', [])))
+        if faults or location is None:
+            continue
+        if dry_runner_report(argv, location, env_allow, run=run) == 'unstructured':
+            problems.append(_problem('RUNNER_REPORT_UNSTRUCTURED', ref,
+                                     f"A dry run of work item {item['id']}'s verification_command emitted neither "
+                                     'devflow-test-report-v2 rows with failure_phase nor JUnit failures matching the '
+                                     f'assertion markers. See {REPORT_DOC}.', context, doc=REPORT_DOC))
+    return problems
+
+
+def gate_problems(gates: dict, context: dict) -> list[dict]:
+    """Resolve each gate's runner (never launching it) and compare it with the expected identity.
+
+    ``gates`` maps a gate ID to {'command', 'env_allow', 'location', 'runner'}; ``runner`` is the expected
+    {'which', 'sha256'} (a configuration recorded without one is never compared)."""
+    from .hardening import check_gate_runner
+    from .subprocess_env import minimal_env, resolve_command, validate_env_allow
+    problems = []
+    for gate_id, config in sorted(gates.items()):
+        ref = {'gate_id': gate_id}
+        command = config.get('command')
+        location = config.get('location')
+        if not (isinstance(command, list) and command and all(isinstance(a, str) for a in command)):
+            continue
+        argv = None
+        if config.get('env_allow') is not None:
+            try:
+                validate_env_allow(config['env_allow'])
+            except WorkflowError:
+                continue  # the configuration's own validation refuses an invalid env_allow
+        if location is not None:
+            try:
+                argv = resolve_command(command, Path(location), minimal_env(allow=config.get('env_allow')))
+            except WorkflowError:
+                argv = None
+        if argv is None:
+            problems.append(_problem('GATE_RUNNER_UNRESOLVED', ref, unresolved_gate_runner(gate_id, command).message,
+                                     context, command=command))
+            continue
+        try:
+            identity = check_gate_runner(argv, config.get('runner'))
+        except WorkflowError as exc:
+            problems.append(_problem('GATE_RUNNER_HASH_DIFFERS', ref, f'Gate {gate_id}: {exc.message}', context,
+                                     configured=exc.details.get('configured'), current=exc.details.get('current')))
+            continue
+        if identity is None:
+            problems.append(_problem('GATE_RUNNER_UNRESOLVED', ref,
+                                     unresolved_gate_runner(gate_id, command, f'resolves to {argv[0]!r}, which cannot be read').message,
+                                     context, command=command))
+    return problems
+
+
+def run_gate_problems(data: dict, run: dict, context: dict) -> list[dict]:
+    gates = {}
+    for gate_id, config in (run.get('hardening_config') or {}).items():
+        location = _location(run, data, config.get('repo_id'))
+        gates[gate_id] = {'command': config.get('command'), 'env_allow': config.get('env_allow'),
+                          'location': location, 'runner': config.get('runner')}
+    return gate_problems(gates, context)
+
+
+def uncommitted_paths(repo: Path, paths: list[str]) -> list[str]:
+    """The listed repository paths with staged, unstaged or untracked changes, in sorted order."""
+    from .subprocess_env import minimal_env
+    if not paths:
+        return []
+    try:
+        result = subprocess.run(['git', '--literal-pathspecs', '-c', 'core.fsmonitor=false', 'status', '--porcelain', '-z',
+                                 '--untracked-files=all', '--', *paths], cwd=repo, capture_output=True, check=False,
+                                env=minimal_env())
+    except OSError:
+        return []
+    if result.returncode:
+        return []
+    tokens = [t.decode('utf-8', 'replace') for t in result.stdout.split(b'\0') if t]
+    changed, index = set(), 0
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        if len(token) > 3:
+            changed.add(token[3:])
+            if token[0] in 'RC' or token[1] in 'RC':
+                index += 1  # the original path of a rename or copy
+    wanted = {Path(p).as_posix() for p in paths}
+    return sorted(name for name in changed if name in wanted or any(name.startswith(p.rstrip('/') + '/') for p in wanted))
+
+
+def protected_problem(repo_id, repo: Path, paths: list[str], context: dict) -> dict | None:
+    dirty = uncommitted_paths(repo, paths)
+    if not dirty:
+        return None
+    return _problem('PROTECTED_PATHS_UNCOMMITTED', {'repo_id': repo_id},
+                    f'Commit these protected paths before item work: {", ".join(dirty)}.', context, paths=dirty)
+
+
+def protected_problems(data: dict, run: dict, context: dict) -> list[dict]:
+    problems = []
+    for repo_id, protection in sorted((run.get('protected_inventories') or {}).items()):
+        location = _location(run, data, repo_id)
+        paths = ((protection or {}).get('inventory') or {}).get('paths')
+        if location is None or not isinstance(paths, list):
+            continue
+        problem = protected_problem(repo_id, location, [p for p in paths if isinstance(p, str)], context)
+        if problem:
+            problems.append(problem)
+    return problems
+
+
+def report(problems: list[dict]) -> dict:
+    blocking = any(p['severity'] == 'block' for p in problems)
+    return {'status': 'block' if blocking else 'warn' if problems else 'ok', 'problems': problems}
+
+
+def preflight(root: Path, data: dict, run: dict, *, parts: tuple[str, ...] = PARTS) -> dict:
+    """Every item, gate and protected path of ``run`` in one pass. ``parts`` selects 'items', 'gates' and 'protected'."""
+    context = {'root': str(root), 'run_id': run.get('id')}
+    problems = []
+    if 'items' in parts:
+        problems += item_problems(data, run, context)
+    if 'gates' in parts:
+        problems += run_gate_problems(data, run, context)
+    if 'protected' in parts:
+        problems += protected_problems(data, run, context)
+    return report(problems)
+
+
+def refuse_if_blocked(result: dict) -> None:
+    """Raise the refusal for a blocking report: the first problem's code, every problem and recovery in the details."""
+    blocking = [p for p in result['problems'] if p['severity'] == 'block']
+    if not blocking:
+        return
+    from .recovery import cap
+    recovery = cap([entry for problem in blocking for entry in problem['recovery']], {'run_id': blocking[0].get('run_id')})
+    first = blocking[0]
+    raise WorkflowError(first['code'], first['detail'],
+                        {'status': 'block', 'problems': result['problems'], 'recovery': recovery,
+                         **{k: first[k] for k in ('item_id', 'gate_id', 'repo_id', 'paths') if k in first}})
+
+
+def declared_report_warnings(project: Path) -> list[dict]:
+    """RUNNER_REPORT_UNSTRUCTURED warnings for the ``verification_command``s declared in the project's ``docs/plans/*.json``.
+
+    ``setup ground-check`` adds these to its report. A plan file that cannot be read or has no declared command is skipped;
+    a command that fails the declared-command checks is left to plan validation and run start."""
+    from .evidence import refuse_inline_interpreter
+    from .subprocess_env import validate_env_allow
+    project = Path(project)
+    warnings = []
+    for path in sorted((project / 'docs' / 'plans').glob('*.json')):
+        try:
+            plan = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, UnicodeError, ValueError):
+            continue
+        for item in (plan.get('work_items') if isinstance(plan, dict) else None) or []:
+            declared = item.get('verification_command') if isinstance(item, dict) else None
+            argv = declared.get('argv') if isinstance(declared, dict) else None
+            if not (isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv)):
+                continue
+            try:
+                allow = validate_env_allow(declared.get('env_allow', []))
+                refuse_inline_interpreter(argv, None)
+            except WorkflowError:
+                continue
+            if dry_runner_report(argv, project, allow) == 'unstructured':
+                relative = path.relative_to(project).as_posix()
+                warnings.append({'code': 'RUNNER_REPORT_UNSTRUCTURED', 'item_id': item.get('id'), 'plan': relative,
+                                 'severity': 'warn', 'doc': REPORT_DOC,
+                                 'detail': f"A dry run of {item.get('id')}'s verification_command emitted neither "
+                                           'devflow-test-report-v2 rows with failure_phase nor JUnit failures matching the '
+                                           f'assertion markers. See {REPORT_DOC}.'})
+    return warnings

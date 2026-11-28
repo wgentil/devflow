@@ -275,6 +275,9 @@ def build_parser() -> argparse.ArgumentParser:
     result_command.add_argument("--attempt-id", required=True)
     result_command.add_argument("--result", required=True)
     result_command.add_argument("--operation-id")
+    preflight_command = run_commands.add_parser("preflight")
+    preflight_command.add_argument("--root", required=True)
+    preflight_command.add_argument("--run-id", required=True)
     gate_command = run_commands.add_parser("gate-status")
     gate_command.add_argument("--root", required=True)
     gate_command.add_argument("--run-id", required=True)
@@ -624,9 +627,13 @@ def main(argv: list[str] | None = None) -> int:
                 run_state = start_run(data, parsed.run_id, data.get("plan", {}))
                 if parsed.actor_id:
                     run_state["actors"] = {"implementer": parsed.actor_id}
+                from workflow_lib.run_preflight import preflight
+                preflight_report = preflight(root, data, run_state)  # AUT-4: every prerequisite, all items at once
+                from workflow_lib.run_preflight import refuse_if_blocked
+                refuse_if_blocked({"problems": [p for p in preflight_report["problems"] if p["code"] == "PROTECTED_PATHS_UNCOMMITTED"]})
                 receipt = _commit(root, state["version"], _operation_id(parsed, f"run-start:{parsed.run_id}"),
                                   {"kind": "run.started", "payload": {"run": run_state}})
-                result = {**receipt, **run_summary(run_state,control_root=Path(parsed.root))}
+                result = {**receipt, **run_summary(run_state,control_root=Path(parsed.root)), "preflight": preflight_report}
         elif parsed.command == "run" and parsed.run_command in {"next", "retry"}:
             root = Path(parsed.root).expanduser().resolve()
             from workflow_lib.context_preparation import read_context_state,prepare_context,commit_prepared_attempt
@@ -674,6 +681,10 @@ def main(argv: list[str] | None = None) -> int:
                             raise WorkflowError("NO_ELIGIBLE_WORK", "no work items are currently eligible")
                         item_id = candidates[0]["id"]
                 if not run.get("active_attempt"):
+                    if not any(entry.get("attempts") for entry in run["items"].values()):
+                        # AUT-4: gates and protected paths are checked once more before the first attempt.
+                        from workflow_lib.run_preflight import preflight, refuse_if_blocked
+                        refuse_if_blocked(preflight(root, data, run, parts=("gates", "protected")))
                     updated = issue_attempt(run, item_id)
                     token = updated["active_attempt"]["token"]
                     stage=updated['plan'].get('stage',{'name':'implementation','required_slices':[]})
@@ -797,6 +808,13 @@ def main(argv: list[str] | None = None) -> int:
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
             result = gate_status(run,control_root=Path(parsed.root))
+        elif parsed.command == "run" and parsed.run_command == "preflight":
+            state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
+            run = state["data"].get("runs", {}).get(parsed.run_id)
+            if run is None:
+                raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
+            from workflow_lib.run_preflight import preflight
+            result = {"run_id": parsed.run_id, **preflight(Path(parsed.root), state["data"], run)}
         elif parsed.command == "run" and parsed.run_command == "amend-item":
             state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
             run = state["data"].get("runs", {}).get(parsed.run_id)
@@ -913,6 +931,11 @@ def main(argv: list[str] | None = None) -> int:
             elif parsed.setup_command == 'ground-check':
                 from workflow_lib.ground_interview import inspect_ground_interview
                 result = inspect_ground_interview(Path(parsed.project_dir))
+                from workflow_lib.bootstrap import discover_project
+                from workflow_lib.run_preflight import declared_report_warnings
+                warnings = declared_report_warnings(discover_project(Path(parsed.project_dir)))
+                if warnings:
+                    result = {**result, "warnings": warnings}
             else:
                 result = initialize_project_documents(Path(parsed.project_dir), _json_file(parsed.choice), parsed.operation_id,
                                                       Path(parsed.root) if parsed.root else None)

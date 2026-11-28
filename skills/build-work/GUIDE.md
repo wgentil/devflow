@@ -212,6 +212,10 @@ flowchart LR
     Fix -->|Uncertain| Recover[Observed recovery without replacement]
 ```
 
+## Prerequisites checked before work starts
+
+`run start` reports every code item without `verification_inputs` or `verification_target_ids` (`VERIFICATION_DECLARATION_MISSING`) where the run policy requires them, all at once, and (and `run preflight`) dry-checks each item's optional `verification_command`: `VERIFY_ARGV_UNBOUND`, `VERIFY_INTERPRETER_FORBIDDEN`, `ENV_ALLOW_INVALID`, and the warning `RUNNER_REPORT_UNSTRUCTURED` ([formats](REFERENCE.md#runner-reports-and-executable-failures)). `harden configure` and the first `run next` check gate runners (`GATE_RUNNER_UNRESOLVED`, `GATE_RUNNER_HASH_DIFFERS`) and protected paths (`PROTECTED_PATHS_UNCOMMITTED`; also at `enforcement protect-inventory`). Each problem names its item or gate with the exact recovery; no gate command is launched. See [setup and usage](../../docs/setup-and-usage.md#prerequisites-reported-before-work-starts).
+
 ## Assertion failure phases in JSON and JUnit
 
 Current-policy RED must substantiate a target assertion failure. Use `devflow-test-report-v2` JSON with each failing target declaring `failure_phase: test-assertion`; generic outcome-only JSON does not establish that phase. Setup/import/discovery/teardown errors do not qualify. See the [v2 example](../../docs/examples/target-test-report-v2.json).

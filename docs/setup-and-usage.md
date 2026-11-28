@@ -737,6 +737,10 @@ If host delegation receives a JSON array or another non-object value, it returns
 
 When work is blocked, DevFlow reports the specific blocker IDs and recovery instructions. A missing implementation contract is named `contract:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE`; ask the agent to record the item’s approved behavior contract against current source, then retry. Host completion remains blocked until the required evidence exists.
 
+### Prerequisites reported before work starts
+
+DevFlow checks everything an item needs to record RED and GREEN before work begins, and reports every problem at once with its exact fix. `run start` returns a `preflight` report (`run preflight` repeats it): every code item that lacks `verification_inputs` or `verification_target_ids` where the run policy requires them (`VERIFICATION_DECLARATION_MISSING`), and, for items that declare an optional `verification_command`, an unbound argv, an inline interpreter, an invalid `env_allow` or a runner whose dry-run report is neither `devflow-test-report-v2` nor JUnit with assertion markers (a warning). `harden configure` and the first `run next` check each gate's runner without launching it (`GATE_RUNNER_UNRESOLVED`, `GATE_RUNNER_HASH_DIFFERS`), and `enforcement protect-inventory` and the first `run next` refuse protected paths with uncommitted changes (`PROTECTED_PATHS_UNCOMMITTED`), naming them; `run start` refuses the same for inventories already present. See the [build guide](../skills/build-work/GUIDE.md#prerequisites-checked-before-work-starts).
+
 ### Assertion reports for verification
 
 For current-policy RED evidence, supply v2 JSON with `failure_phase: test-assertion`, or a JUnit assertion failure matching the shipped markers. Error-only and unclassified failure reports cannot establish RED. Approved governing JSON documents may extend the marker list. See the [build report contract](../skills/build-work/GUIDE.md#assertion-failure-phases-in-json-and-junit).

@@ -75,6 +75,22 @@ def _gate_timeouts(parsed, request):
     return recorded
 
 
+def _gate_dry_check(parsed, request, repositories):
+    """AUT-4: every gate's runner is resolved (never launched) before any journal write, and all problems come at once.
+
+    A gate that gives a ``runner`` {which, sha256} pins it: a different current runner is GATE_RUNNER_HASH_DIFFERS.
+    Without a pin the current runner is simply recorded, which is how a changed runner is accepted."""
+    from workflow_lib.run_preflight import gate_problems, refuse_if_blocked, report
+    gates = {}
+    for identifier, config in request['gates'].items():
+        location = repositories.get(config.get('repo_id'), {}).get('location')
+        pin = config.get('runner') if isinstance(config.get('runner'), dict) else None
+        gates[identifier] = {'command': config.get('command'), 'env_allow': config.get('env_allow'),
+                             'location': location, 'runner': pin}
+    problems = gate_problems(gates, {'root': parsed.root, 'run_id': request.get('run_id')})
+    refuse_if_blocked(report(problems))
+
+
 def _configure_runners(parsed, request, recorded=None):
     """Refuse no-op gates and record which command[0] resolves to and its sha256 (GATE-3).
 
@@ -105,6 +121,8 @@ def _configure_runners(parsed, request, recorded=None):
         if bare == request:
             return stored
     repositories = state['data'].get('repositories', {})
+    if previous is None:
+        _gate_dry_check(parsed, request, repositories)
     gates = {}
     for identifier, config in request['gates'].items():
         runner = {'which': None, 'sha256': None}

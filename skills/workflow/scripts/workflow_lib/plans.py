@@ -12,7 +12,7 @@ KIND_CRITERIA = {
 }
 
 
-def validate_plan(spec: dict, plan: dict) -> dict:
+def validate_plan(spec: dict, plan: dict, *, require_verification: bool = False) -> dict:
     if not isinstance(plan, dict):
         raise WorkflowError("INVALID_PLAN", "plan must be an object")
     if "stage" in plan:
@@ -67,6 +67,10 @@ def validate_plan(spec: dict, plan: dict) -> dict:
         kinds = {c["kind"] for c in criteria}
         if not kinds.issubset(allowed) or not allowed.issubset(kinds):
             raise WorkflowError("KIND_CRITERIA_MISMATCH", f"work item {item['id']} requires criteria kinds {sorted(allowed)} only")
+        declared = item.get("verification_command")
+        if declared is not None and (not isinstance(declared, dict) or not isinstance(declared.get("argv"), list)
+                or not declared["argv"] or any(not isinstance(token, str) for token in declared["argv"])):
+            raise WorkflowError("INVALID_WORK_ITEM", f"work item {item['id']} verification_command needs an argv list of strings")
         dependencies = item.get("dependencies", [])
         if not isinstance(dependencies, list) or any(not isinstance(dep, str) for dep in dependencies):
             raise WorkflowError("INVALID_DEPENDENCIES", f"work item {item['id']} dependencies must be IDs")
@@ -95,6 +99,14 @@ def validate_plan(spec: dict, plan: dict) -> dict:
 
     for item_id in sorted(identifiers):
         visit(item_id)
+    if require_verification:
+        from .run_preflight import missing_declarations
+        missing = [{"item_id": item["id"], "missing": names} for item in items if (names := missing_declarations(item))]
+        if missing:
+            raise WorkflowError("VERIFICATION_DECLARATION_MISSING",
+                                "work items missing verification declarations: " + "; ".join(
+                                    f"{entry['item_id']} needs {' and '.join(entry['missing'])}" for entry in missing),
+                                {"items": missing, "item_id": missing[0]["item_id"], "missing": missing[0]["missing"]})
     return {"valid": True, "work_item_count": len(items), "spec_hash": validation["content_hash"],
             "covered_requirements": sorted(covered)}
 

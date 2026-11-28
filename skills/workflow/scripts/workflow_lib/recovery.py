@@ -390,6 +390,74 @@ def _governing_docs(details, context):
     return []
 
 
+# -- AUT-4 preflight ----------------------------------------------------------------------------------------------
+
+def _amend_item(details, context, why):
+    """Amend the item's plan entry (a run in progress) or fix the plan file and validate it again (before a run)."""
+    ctx = _Ctx(context)
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) else ctx.item_id or '<item-id>'
+    if ctx.run_id.startswith('<'):
+        return [command(['plan', 'validate', '--root', ctx.root, '--file', '<plan.json>'],
+                        {'--file': {'schema': 'plan', 'item_id': item, 'needs': why}}, note=why)]
+    return [command(['run', 'amend-item', '--root', ctx.root, '--run-id', ctx.run_id, '--item-id', item,
+                     '--replacement-json', '<replacement.json>', '--ruling-json', '<ruling.json>',
+                     '--operation-id', ctx.op('preflight-amend', details.get('code') or item)],
+                    {'--replacement-json': {'schema': 'work-item', 'item_id': item, 'needs': why},
+                     '--ruling-json': {'schema': 'amend-ruling', 'needs': ['the current plan_hash and spec_hash',
+                                                                           'actor_id, decision approve, why, cost_if_wrong']}},
+                    note=why)]
+
+
+def _declaration_missing(details, context):
+    missing = details.get('missing') if isinstance(details.get('missing'), list) and details.get('missing') else \
+        ['verification_inputs', 'verification_target_ids']
+    return _amend_item(details, context, 'Declare ' + ' and '.join(str(m) for m in missing) + ' (non-empty lists) on the item.')
+
+
+def _argv_unbound(details, context):
+    unbound = details.get('unbound_test_paths') if isinstance(details.get('unbound_test_paths'), list) else []
+    return _amend_item({**details, 'code': 'argv'}, context,
+                       'Name each declared test path as an argv token of verification_command.argv'
+                       + (f' (unbound: {", ".join(str(p) for p in unbound)})' if unbound else '') + '.')
+
+
+def _interpreter_forbidden(details, context):
+    return _amend_item({**details, 'code': 'interpreter'}, context,
+                       'Run a script or module instead of an inline interpreter in verification_command.argv, or list '
+                       f'{details.get("interpreter") or "the interpreter"} in the hardening configuration interpreter_allow.')
+
+
+def _env_allow_invalid(details, context):
+    return _amend_item({**details, 'code': 'env'}, context,
+                       'Make verification_command.env_allow a list of distinct environment variable names and '
+                       'report_format json or junit.')
+
+
+def _gate_configure(note):
+    def build(details, context):
+        ctx = _Ctx(context)
+        gate = details.get('gate_id') if isinstance(details.get('gate_id'), str) else '<gate-id>'
+        return [command(['harden', 'configure', '--root', ctx.root, '--input', '<harden-configure.json>',
+                         '--operation-id', ctx.op('harden', gate)],
+                        {'--input': {'schema': 'harden-configure', 'run_id': ctx.run_id, 'gate_id': gate}},
+                        then=['run', 'preflight', '--root', ctx.root, '--run-id', ctx.run_id], note=note)]
+    return build
+
+
+def _protected_uncommitted(details, context):
+    ctx = _Ctx(context)
+    paths = details.get('paths') if isinstance(details.get('paths'), list) else []
+    return [command(['run', 'preflight', '--root', ctx.root, '--run-id', ctx.run_id], {},
+                    note='Commit these protected paths with git (' + ', '.join(str(p) for p in paths) + '), then run this check again.')]
+
+
+def _runner_report(details, context):
+    ctx = _Ctx(context)
+    return [command(['run', 'preflight', '--root', ctx.root, '--run-id', ctx.run_id], {},
+                    note='Make the runner emit devflow-test-report-v2 rows with failure_phase, or JUnit failures with a '
+                         'shipped assertion marker (skills/build-work/REFERENCE.md#runner-reports-and-executable-failures), then check again.')]
+
+
 RECOVERY = {
     'SPEC_NOT_APPROVED': _spec_approval,
     'SPEC_APPROVAL_STALE': _spec_approval,
@@ -416,6 +484,11 @@ RECOVERY = {
     'CONTEXT_SOURCE_OVER_LIMIT': _limit_setting('repository.read_max_bytes'),
     'INVALID_GOVERNING_DOCS': _governing_docs,
     'NATIVE_CONTEXT_OVERFLOW': _limit_setting('review.reviewer_prompt_max_bytes'),
+    'VERIFICATION_DECLARATION_MISSING': _declaration_missing, 'VERIFY_ARGV_UNBOUND': _argv_unbound,
+    'VERIFY_INTERPRETER_FORBIDDEN': _interpreter_forbidden, 'ENV_ALLOW_INVALID': _env_allow_invalid,
+    'GATE_RUNNER_UNRESOLVED': _gate_configure('Make the gate command resolvable (install it, fix the repository path, PATH or env_allow), then record it.'),
+    'GATE_RUNNER_HASH_DIFFERS': _gate_configure('Re-run harden configure to record the current runner, or restore the configured one.'),
+    'PROTECTED_PATHS_UNCOMMITTED': _protected_uncommitted, 'RUNNER_REPORT_UNSTRUCTURED': _runner_report,
     # Host hook decisions that repair the attachment or name the run state to read.
     'CONTROL_ROOT_UNAVAILABLE': _reattach, 'NOT_ATTACHED': _reattach, 'ATTACHMENT_NOT_DISCOVERED': _reattach,
     'LOCATOR_MISSING': _reattach, 'LOCATOR_ROOT_MISMATCH': _reattach, 'LOCATOR_BINDING_MISMATCH': _reattach,

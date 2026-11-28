@@ -158,6 +158,10 @@ def dispatch(parsed):
         subject = state['data']['runs'][request['run_id']]
         record = request['record']
         repo = subject['repositories'][record['repo_id']]
+        from workflow_lib.run_preflight import protected_problem, refuse_if_blocked, report
+        dirty = protected_problem(record['repo_id'], Path(repo['location']), [p for p in (record.get('inventory') or {}).get('paths', []) if isinstance(p, str)],
+                                  {'root': parsed.root, 'run_id': request['run_id']})
+        refuse_if_blocked(report([dirty] if dirty else []))  # AUT-4: committed before it is protected, before any journal write
         request = {**request, 'record': {**record, 'baseline': snapshot_protected(Path(repo['location']), record['inventory'])}}
         parsed.expected_version = state['version']
     if parsed.enforcement_command == 'propose-protected-change':
