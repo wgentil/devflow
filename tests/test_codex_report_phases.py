@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
 from workflow_lib import native_models, native_runtime, hosts, store
 from workflow_lib.adversarial_reviews import seal_actual_report, semantic_report_hash
 import test_hosts as host_fixtures
+from host_isolation import isolate_hosts
 import test_hook_body_refs as report_fixtures
 
 REPORT = {'verdict': 'pass', 'findings': [], 'reviewed_files': ['owned.py']}
@@ -65,6 +66,9 @@ def configured(items):
 
 
 class CodexReportPhaseTests(unittest.TestCase):
+    def setUp(self):
+        isolate_hosts(self)
+
     def invoke(self, items):
         backend, rpc = configured(items)
         result = backend.invoke({'provider': 'openai', 'model': 'candidate', 'effort': 'medium'},

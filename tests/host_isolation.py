@@ -1,0 +1,111 @@
+"""Keep tests off the machine's real `codex` and `claude`: a fake host on PATH, and a guard that fails loudly on a real one.
+
+`native_models.CodexBackend(...).executable_identity()` resolves the host on PATH and runs `<host> --version`, so a test
+that builds a real backend would otherwise depend on what is installed (and start it). `isolate_hosts(self)` puts fake
+hosts first on PATH, in a temporary directory outside the repository and every project or control root, and fails the
+test if any process named codex or claude that is not one of those fakes starts while it runs.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import threading
+from unittest import mock
+
+FAKE_VERSION = '0.0.0-test'
+HOSTS = ('codex', 'claude')
+_SCRIPT = '#!%s\nimport sys\nif sys.argv[1:2] == ["--version"]:\n    print("%s-cli %s"); sys.exit(0)\nsys.stderr.write("fake test host\\n"); sys.exit(2)\n'
+_lock = threading.Lock()
+_active = {}      # fake directory -> violations recorded while it was active
+_installed = False
+
+
+def _stem(name):
+    return os.path.splitext(os.path.basename(os.fsdecode(name)))[0].lower()
+
+
+def _resolved(candidate, env):
+    text = os.fsdecode(candidate)
+    if os.sep in text or (os.altsep and os.altsep in text):
+        return text
+    search = os.fsdecode(env['PATH']) if env and 'PATH' in env else os.environ.get('PATH')
+    return shutil.which(text, path=search)
+
+
+def _under(path, directory):
+    try:
+        return os.path.commonpath([os.path.realpath(path), os.path.realpath(directory)]) == os.path.realpath(directory)
+    except ValueError:
+        return False
+
+
+def _audit(event, args):
+    if not _active or event not in ('subprocess.Popen', 'os.exec', 'os.posix_spawn', 'os.spawn'):
+        return
+    try:
+        executable, argv = args[0], args[1]
+        env = args[3] if event == 'subprocess.Popen' and len(args) > 3 else None
+        env = env if isinstance(env, dict) else None
+        names = [executable] if executable else []
+        if argv:
+            names.append(argv[0])
+        for name in names:
+            if _stem(name) not in HOSTS:
+                continue
+            path = _resolved(name, env)
+            with _lock:
+                directories = list(_active)
+            if path and any(_under(path, directory) for directory in directories):
+                continue
+            message = 'a test started the real %s host (%s); use host_isolation.isolate_hosts' % (_stem(name), path or name)
+            with _lock:
+                for violations in _active.values():
+                    violations.append(message)
+            raise AssertionError(message)
+    except (IndexError, TypeError, ValueError):
+        return
+
+
+def _install():
+    global _installed
+    with _lock:
+        if not _installed:
+            sys.addaudithook(_audit)   # cannot be removed; inert while no test has an active fake host directory
+            _installed = True
+
+
+def _write_fakes(directory):
+    directory = Path(directory)
+    for host in HOSTS:
+        if os.name == 'nt':
+            # A native executable is what the launch resolver accepts on Windows; any version text carries digits.
+            base = Path(getattr(sys, '_base_executable', sys.executable)).resolve()
+            shutil.copyfile(base, directory / (host + '.exe'))
+            for dll in base.parent.glob('*.dll'):
+                shutil.copyfile(dll, directory / dll.name)
+        else:
+            path = directory / host
+            path.write_text(_SCRIPT % (os.path.realpath(sys.executable), host, FAKE_VERSION), encoding='utf-8')
+            path.chmod(0o755)
+
+
+def isolate_hosts(testcase):
+    """Install fake hosts and the real-host guard for one test; undone by the test's cleanups. Returns the fake directory."""
+    _install()
+    directory = os.path.realpath(testcase.enterContext(tempfile.TemporaryDirectory(prefix='devflow-fake-hosts-')))
+    _write_fakes(directory)
+    testcase.enterContext(mock.patch.dict(os.environ, {'PATH': directory + os.pathsep + os.environ.get('PATH', '')}))
+    violations = []
+    with _lock:
+        _active[directory] = violations
+
+    def finish():
+        with _lock:
+            _active.pop(directory, None)
+        if violations:
+            testcase.fail('; '.join(dict.fromkeys(violations)))
+    testcase.addCleanup(finish)
+    return directory
