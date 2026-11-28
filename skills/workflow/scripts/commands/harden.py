@@ -109,10 +109,7 @@ def _configure_runners(parsed, request, recorded=None):
         return {**config, 'timeout_seconds': recorded[identifier]} if identifier in recorded else config
     if not parsed.root or not getattr(parsed, 'operation_id_explicit', False):
         if parsed.root:  # without an operation ID there is no replay to compare: the full dry check still reports every problem
-            try:
-                repositories = read_command(Path(parsed.root), parsed, family='harden', request=request)['data'].get('repositories', {})
-            except WorkflowError:
-                repositories = {}
+            repositories = read_command(Path(parsed.root), parsed, family='harden', request=request)['data'].get('repositories', {})
             _gate_dry_check(parsed, request, repositories)
         return {**request, 'gates': {identifier: accepted(identifier, config) for identifier, config in request['gates'].items()}}
     state = read_command(Path(parsed.root), parsed, family='harden', request=request)

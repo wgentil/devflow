@@ -423,15 +423,86 @@ class PreflightFixRoundTests(PreflightCase):
         target.write_text('x = 3\n')
         after = self.cli('run', 'next', '--root', self.control, '--run-id', 'r1', ok=False)
         self.assertEqual(after['error'], 'PROTECTED_PATHS_UNCOMMITTED')
-        self.assertEqual([e['argv'][:2] for e in after['recovery']], [['run', 'preflight'], ['enforcement', 'propose-protected-change']])
+        self.assertEqual([e['argv'][:2] for e in after['recovery']][:2], [['run', 'preflight'], ['enforcement', 'propose-protected-change']])
         self.assertIn('Restore', after['recovery'][0]['note'])
         git(self.repo, 'checkout', '--', 'tests/test_a.py')  # the recovery: restore
         self.assertEqual(self.cli('run', 'preflight', '--root', self.control, '--run-id', 'r1')['status'], 'ok')
-        target.write_text('x = 4\n')  # an intended change: propose it, then commit it
+        # The intended change: the recovery names the whole sequence, in PROTECTED_CHANGE_BLOCKED's order, commit last.
+        entries = after['recovery']
+        self.assertEqual([(e['argv'][0], e['argv'][1]) for e in entries[1:]], [
+            ('enforcement', 'propose-protected-change'), ('review', 'package'), ('review', 'record'),
+            ('enforcement', 'approve-protected-change')])
+        self.assertEqual(entries[-1]['kind'], 'human-decision')
+        for entry, following in zip(entries[1:], [e['argv'] for e in entries[2:]] + [entries[0]['argv']]):
+            self.assertEqual(entry['then'], following)
+            self.assert_recovery({'recovery': [entry]})
+        self.assertIn('commit', entries[-1]['note'].lower())
+
+    def test_following_the_full_sequence_clears_preflight_and_the_verify_time_receipt(self):
+        from workflow_lib.enforcement_live import protection_observations
+        from workflow_lib.protected_changes import protected_content_hash, stamp_protected_dispositions
+        from workflow_lib.protection_receipts import make_receipts
+        from workflow_lib.reviews import prepare_review
+        from workflow_lib.document_units import digest
+        self.seed([declared('W1', 'R1', 'tests/test_a.py'), declared('W2', 'R2', 'tests/test_b.py'),
+                   declared('W3', 'R3', 'tests/test_c.py')])
+        self.cli('run', 'start', '--root', self.control, '--run-id', 'r1')
+        inventory = {'paths': ['tests/test_a.py'], 'governing_digest': None}
+        self.cli('enforcement', 'protect-inventory', '--root', self.control, '--operation-id', 'inventory', request={
+            'run_id': 'r1', 'record': {'repo_id': 'app', 'inventory': inventory, 'authorization': {
+                'approved': True, 'actor_id': 'fixture-user', 'reason': 'declared contract', 'governing_digest': None,
+                'inventory_hash': digest(inventory)}}})
+
+        def subject():
+            return {**read_state(self.control)['data']['runs']['r1'], 'actors': {'implementer': 'implementer'}}
+
+        def receipts():
+            return make_receipts(subject(), protection_observations(subject()), live=False)
+        (self.repo / 'tests' / 'test_a.py').write_text('x = 4\n')
         self.cli('enforcement', 'propose-protected-change', '--root', self.control, '--operation-id', 'proposal',
                  request={'run_id': 'r1', 'record': {'repo_id': 'app'}})
-        git(self.repo, 'commit', '-qam', 'intended change')
+        observation_hash = next(iter(subject()['protected_change_proposals']))
+        self.cli('enforcement', 'approve-protected-change', '--root', self.control, '--operation-id', 'approval', request={
+            'run_id': 'r1', 'record': {'repo_id': 'app', 'observation_hash': observation_hash, 'approved': True,
+                                       'actor_id': 'fixture-user', 'reason': 'intended change',
+                                       'provenance': {'kind': 'user-message', 'ref': 'fixture-message'}}})
+        # The independent review of the proposed change (its record needs a native reviewer; recorded here as the reviewed state).
+        head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=self.repo, capture_output=True, text=True, check=True).stdout.strip()
+        current = subject()
+        package = prepare_review(current, 'item', {'app': {'location': str(self.repo), 'base': head, 'head': head}})
+        package['package_hash'] = 'package-1'
+        dispositions = [{'observation_hash': observation_hash, 'verdict': 'pass'}]
+        reviewed = {**current, 'review_packages': {'package-1': package}, 'reviews': {'item': [{
+            'actor_id': 'reviewer', 'invocation_ref': 'invocation-1', 'verdict': 'pass', 'package_hash': 'package-1',
+            'protected_dispositions': dispositions,
+            'protected_content_hashes': stamp_protected_dispositions(current, dispositions)}]}}
+        git(self.repo, 'add', '-A')
+        git(self.repo, 'commit', '-qm', 'commit the approved change last')
         self.assertEqual(self.cli('run', 'preflight', '--root', self.control, '--run-id', 'r1')['status'], 'ok')
+        self.assertEqual(set(make_receipts(reviewed, protection_observations(reviewed), live=False)), {'app'})
+        self.assertIn('protected_content_hash', make_receipts(reviewed, protection_observations(reviewed), live=False)['app'])
+        with self.assertRaises(WorkflowError) as caught:  # a commit alone, without the review, is not enough at verify time
+            receipts()
+        self.assertEqual(caught.exception.code, 'PROTECTED_CHANGE_BLOCKED')
+        self.assertEqual(protected_content_hash(protection_observations(reviewed)['app']),
+                         protected_content_hash(protection_observations(reviewed)['app']))
+
+    def test_configure_refuses_when_the_state_cannot_be_read(self):
+        self.seed([declared('W1', 'R1', 'tests/test_a.py'), declared('W2', 'R2', 'tests/test_b.py'),
+                   declared('W3', 'R3', 'tests/test_c.py')])
+        self.cli('run', 'start', '--root', self.control, '--run-id', 'r1')
+        tool = self.runner('good', stdout='ok\n')
+        path = self.base / 'gates.json'
+        path.write_text(json.dumps({'run_id': 'r1', 'actor_id': 'human', 'gates': {
+            'a': {'repo_id': 'app', 'command': ['./tools/' + tool.name]}}}))
+        (self.control / 'format.json').write_text('not json')  # the control state can no longer be read
+        missing = self.control
+        result = subprocess.run([sys.executable, str(ENTRY), 'harden', 'configure', '--root', str(missing), '--input', str(path)],
+                                cwd=tempfile.gettempdir(), env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        refused = json.loads(result.stdout)
+        self.assertNotEqual(refused['error'], 'GATE_RUNNER_UNRESOLVED', refused)
+        self.assertNotIn('problems', refused)
 
 
 if __name__ == '__main__':

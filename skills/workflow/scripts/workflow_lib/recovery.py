@@ -456,12 +456,15 @@ def _protected_uncommitted(details, context):
                          '--operation-id', ctx.op('protect-inventory')],
                         {'--input': {'schema': 'protect-inventory', 'run_id': ctx.run_id}},
                         note=f'Commit these paths with git ({named}), then run this command again.')]
-    return [command(['run', 'preflight', '--root', ctx.root, '--run-id', ctx.run_id], {},
-                    note=f'Restore the protected paths to their committed content with git ({named}), then run this check again.'),
-            command(['enforcement', 'propose-protected-change', '--root', ctx.root, '--input', '<proposal.json>',
-                     '--operation-id', ctx.op('protected-propose')],
-                    {'--input': {'schema': 'protected-change-proposal', 'run_id': ctx.run_id}},
-                    note='Only if the change is intended: propose it for review and approval instead, then commit it.')]
+    steps = _protected_change(details, context)  # the approval flow PROTECTED_CHANGE_BLOCKED uses, in its order
+    again = ['run', 'preflight', '--root', ctx.root, '--run-id', ctx.run_id]
+    for step, following in zip(steps, [s['argv'] for s in steps[1:]] + [again]):
+        step['then'] = following
+    steps[0]['note'] = ('Only if the change is intended, and only with this whole sequence: propose it, have it independently '
+                        'reviewed, approve it, and only then commit it with git. A commit alone leaves it unapproved.')
+    steps[-1]['note'] = 'Commit the approved change with git last, then run the preflight check again.'
+    return [command(again, {}, note=f'Restore the protected paths to their committed content with git ({named}), '
+                                    'then run this check again. This is the alternative to the sequence below.'), *steps]
 
 
 def _runner_report(details, context):
