@@ -12,7 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/workflow/scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workflow_lib.store import WorkflowError
-from platform_runners import bare, make_runner
+from platform_runners import abs_path, bare, make_runner
 
 REAL_RUN = subprocess.run
 PINNED_LEGACY_HASH = "e051d1b3004d6b8dc508aac9b47c122c325180d39c6caf3473b95a4f2ce7c42d"
@@ -124,8 +124,9 @@ class MinimalEnvTests(unittest.TestCase):
 
     def test_worker_environment_shares_the_definition(self):
         from workflow_lib.native_models import worker_environment
-        self.assertEqual(worker_environment({"PATH": "/p", "HOME": "/h", "GITHUB_TOKEN": "x", "LANG": "C"}),
-                         {"PATH": "/p", "HOME": "/h", "LANG": "C"})
+        path = abs_path("/p")  # a bare "/p" has no drive on Windows, so minimal_env would drop it
+        self.assertEqual(worker_environment({"PATH": path, "HOME": "/h", "GITHUB_TOKEN": "x", "LANG": "C"}),
+                         {"PATH": path, "HOME": "/h", "LANG": "C"})
 
 
 class RunnerEnvTests(unittest.TestCase):

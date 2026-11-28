@@ -31,6 +31,12 @@ class PlatformRunnerTests(unittest.TestCase):
         result = subprocess.run([str(path)], capture_output=True, text=True)
         self.assertEqual((result.returncode, result.stdout.replace('\r\n', '\n')), (3, 'hello\n'))
 
+    def test_abs_path_is_absolute(self):
+        self.assertTrue(os.path.isabs(platform_runners.abs_path('/p')))
+        self.assertTrue(os.path.isabs(platform_runners.abs_path('/fixture/codex')))
+        if os.name != 'nt':
+            self.assertEqual(platform_runners.abs_path('/fixture/codex'), '/fixture/codex')
+
     def test_bare_returns_the_name(self):
         self.assertEqual(platform_runners.bare('devflow-check'), 'devflow-check')
 

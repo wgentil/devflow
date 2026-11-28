@@ -11,13 +11,14 @@ sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
 from test_hosts import host_state, attachment
 from workflow_lib.hosts import apply_host_event
 from workflow_lib.store import WorkflowError
+from platform_runners import abs_path, make_runner
 
 RESOLVED = {'provider': 'anthropic', 'model': 'claude-fixture', 'effort': 'medium'}
 OK = json.dumps({'session_id': 's', 'result': 'done', 'modelUsage': {'claude-fixture': {}}})
 IDENTITY = {'path': '/opt/claude', 'sha256': 'a' * 64, 'version': '1.2.3'}
 # The resolved host for tests that double the CLI at the run_bounded boundary.
 FIXTURE_LAUNCH = patch('workflow_lib.native_models.resolve_backend',
-                       lambda host, project, environment=None: {'argv': ['/fixture/' + host], 'identity': {'path': '/fixture/' + host, 'sha256': '0' * 64}})
+                       lambda host, project, environment=None: {'argv': [abs_path('/fixture/' + host)], 'identity': {'path': abs_path('/fixture/' + host), 'sha256': '0' * 64}})
 HOSTILE = {'PATH': '/bin', 'HOME': '/home/x', 'LANG': 'C', 'GITHUB_TOKEN': 'secret', 'AWS_SECRET_ACCESS_KEY': 'x',
            'CLAUDE_CODE_EFFORT_LEVEL': 'low', 'CLAUDE_CODE_SUBAGENT_MODEL': 'm', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE': '1'}
 
@@ -95,19 +96,24 @@ class WorkerIsolationTests(unittest.TestCase):
         from workflow_lib import native_models
         from workflow_lib.native_models import ClaudeBackend
         with tempfile.TemporaryDirectory() as temp:
-            exe = Path(temp) / 'claude'
-            # A native interpreter, not a shell: a shell-wrapper host is refused (ruling R42).
             native = os.path.realpath(sys.executable)
-            exe.write_bytes(b'#!' + native.encode() + b'\nprint("1.2.3")\n'); exe.chmod(0o755)
+            if os.name == 'nt':
+                # Windows runs a native executable, never a `#!` script: the host is the console launcher `.exe`.
+                exe = make_runner(Path(temp) / 'bin', 'claude')
+            else:
+                exe = Path(temp) / 'claude'
+                # A native interpreter, not a shell: a shell-wrapper host is refused (ruling R42).
+                exe.write_bytes(b'#!' + native.encode() + b'\nprint("1.2.3")\n'); exe.chmod(0o755)
             with patch('workflow_lib.native_models.find_executable', return_value=str(exe)), \
                     patch('workflow_lib.native_models._cli_version', return_value='1.2.3'):
                 native_models._BACKEND_CACHE.clear()
                 # The project is a sibling: a host inside the project is refused (ruling R40).
                 identity = ClaudeBackend(str(Path(temp) / 'project')).executable_identity()
             expected = {'path': str(exe.resolve()), 'sha256': hashlib.sha256(exe.read_bytes()).hexdigest(), 'version': '1.2.3'}
-            # The `#!` interpreter and the script are the launched files (ruling R41).
-            with open(native, 'rb') as handle: native_sha = hashlib.sha256(handle.read()).hexdigest()
-            expected['launch'] = [{'path': native, 'sha256': native_sha}, {'path': expected['path'], 'sha256': expected['sha256']}]
+            if os.name != 'nt':
+                # The `#!` interpreter and the script are the launched files (ruling R41); a native `.exe` is its own launch.
+                with open(native, 'rb') as handle: native_sha = hashlib.sha256(handle.read()).hexdigest()
+                expected['launch'] = [{'path': native, 'sha256': native_sha}, {'path': expected['path'], 'sha256': expected['sha256']}]
         self.assertEqual(identity, expected)
         state = host_state(); apply_host_event(state, 'attach', attachment())
         apply_host_event(state, 'native-start', {'binding_id': 'b1', 'revision': 1, 'invocation_id': 'n', 'stage': 'implementation', 'decision': {'status': 'allow', 'mode': 'advisory', 'resolved': {'model': 'candidate', 'effort': 'medium'}}, 'request_hash': 'r', 'policy_revision': 0})
@@ -163,7 +169,7 @@ class WorkerIsolationTests(unittest.TestCase):
         with patch.dict(os.environ, HOSTILE, clear=True), \
                 patch('workflow_lib.native_models.run_bounded', return_value=ok) as runner, FIXTURE_LAUNCH:
             backend = ClaudeBackend('.')
-            backend.identity(); backend.discover(); _cli_version(['/fixture/claude'], '.')
+            backend.identity(); backend.discover(); _cli_version([abs_path('/fixture/claude')], '.')
         self.assertGreaterEqual(runner.call_count, 4)
         for call in runner.call_args_list:
             self.assertNotIn('GITHUB_TOKEN', call.kwargs.get('env', HOSTILE))
@@ -209,7 +215,7 @@ class WorkerIsolationTests(unittest.TestCase):
             identity = CodexBackend('.').executable_identity()
             expected = codex_environment()
         self.assertEqual(identity['version'], '1.2.3')
-        self.assertEqual(runner.call_args.args[0], ['/fixture/codex', '--version'])
+        self.assertEqual(runner.call_args.args[0], [abs_path('/fixture/codex'), '--version'])
         env = runner.call_args.kwargs['env']
         self.assertEqual(env, expected)
         self.assertNotIn('USER', env)

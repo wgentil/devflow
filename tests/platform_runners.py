@@ -20,6 +20,13 @@ def bare(name: str) -> str:
     return name
 
 
+def abs_path(posix: str) -> str:
+    """An absolute path for a fixture spelled POSIX-style; Windows needs a drive, so it is placed on SystemDrive."""
+    if os.name != 'nt':
+        return posix
+    return os.path.join(os.environ.get('SystemDrive', 'C:') + os.sep, *posix.strip('/').split('/'))
+
+
 def launcher_name() -> str:
     bits = '64' if struct.calcsize('P') == 8 else '32'
     arm = '-arm' if sysconfig.get_platform() == 'win-arm64' else ''
