@@ -65,6 +65,7 @@ class GuardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as elsewhere:
             _stub(directory)
             case = _inner(os.path.realpath(directory), False)
+            host_isolation._install()   # the hook is otherwise installed by an earlier test; make each test stand alone
             with mock.patch.object(host_isolation, '_suite_wide', True), \
                     mock.patch.object(host_isolation, '_temp_roots', lambda: [os.path.realpath(elsewhere)]):
                 result = _run(case, 'test_spawn')
@@ -75,6 +76,7 @@ class GuardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             _stub(directory)
             case = _inner(os.path.realpath(directory), False)
+            host_isolation._install()   # the hook is otherwise installed by an earlier test; make each test stand alone
             with mock.patch.object(host_isolation, '_suite_wide', True):
                 result = _run(case, 'test_spawn')
         self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
