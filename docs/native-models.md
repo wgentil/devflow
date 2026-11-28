@@ -5,7 +5,7 @@ turn input; configuration contains stable actor/stage instructions. Claude uses
 the same full view once. Required preparation failure prevents worker creation.
 Known configuration/turn text is measured together against `context_max_bytes`
 (default: the shared `context.brief_max_bytes`, 65,536); protocol envelopes and hidden host content remain outside that
-measurement. Explicit overrides do not change workflow approval or spending gates.
+measurement. The prompt itself is also capped by `native.invoke_prompt_max_bytes` (65,536 bytes by default); a longer one refuses with `NATIVE_PROMPT_OVER_LIMIT`. Explicit overrides do not change workflow approval or spending gates.
 
 Invoke DevFlow from an initialized project with the plugin enabled. The agent uses
 bundled helpers and the host's existing CLI login. Users do not configure shell

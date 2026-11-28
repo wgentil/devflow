@@ -61,7 +61,7 @@ def dispatch(parsed):
             if name=='session-prepare':return prepare(path,parsed.operation_id)
             if name=='session-complete':return complete(path,parsed.operation_id)
             request=cli_json_file(parsed.input)
-            if name=='session-verify':return capture(path,request['phase'],parsed.operation_id,request.get('timeout_seconds',300))
+            if name=='session-verify':return capture(path,request['phase'],parsed.operation_id,request.get('timeout_seconds'))
             if name=='session-review':return record_review(path,request,parsed.operation_id)
             if name=='session-reconcile':
                 from workflow_lib.enforcement_recovery import reconcile_session

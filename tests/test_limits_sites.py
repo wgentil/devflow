@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -34,7 +35,7 @@ SCANNED = {
     LIB + 'review_policy.py': {262144},
     LIB + 'context_artifacts.py': {33554432},
     LIB + 'session_models.py': {20000, 300, 3600},
-    LIB + 'native_runtime.py': {262144, 300, 3600},
+    LIB + 'native_runtime.py': {262144, 300, 3600, 65536},
     LIB + 'native_models.py': {300},
     LIB + 'hardening.py': {900},
     LIB + 'journal_domains.py': {1200},
@@ -49,13 +50,33 @@ SCANNED = {
     LIB + 'host_hook.py': BRIEF_LITERALS,
     LIB + 'runs.py': BRIEF_LITERALS,
     'skills/workflow/scripts/run.py': BRIEF_LITERALS,
+    # Task 12b: the limits the first list missed.
+    LIB + 'interactive_routing.py': {65536},
+    LIB + 'standalone_reviews.py': {33554432},
+    'skills/workflow/scripts/context_hooks.py': {262144},
+    LIB + 'review_driver.py': {300},
+    'skills/workflow/scripts/commands/enforcement.py': {300},
+    LIB + 'session_evidence.py': {300},
+    LIB + 'context_transport.py': {33554432},
+    LIB + 'context_parent_inputs.py': {33554432},
+}
+
+NEW_MODULE_LITERALS = {
+    LIB + 'native_runtime.py': 65536,
+    LIB + 'interactive_routing.py': 65536,
+    LIB + 'standalone_reviews.py': 33554432,
+    'skills/workflow/scripts/context_hooks.py': 262144,
+    LIB + 'review_driver.py': 300,
+    'skills/workflow/scripts/commands/enforcement.py': 300,
+    LIB + 'session_evidence.py': 300,
+    LIB + 'context_transport.py': 33554432,
+    LIB + 'context_parent_inputs.py': 33554432,
 }
 
 # Chunk sizes passed to .read(, os.read( or os.write(, and slice bounds: each is a buffer size, not a limit.
 ALLOWED = {
     (LIB + 'bounded_io.py', 11): 'CHUNK_BYTES, the streaming digest chunk size passed to handle.read(CHUNK_BYTES)',
     (LIB + 'context_preparation.py', 26): 'stream.read(65536), the hashing chunk size',
-    (LIB + 'lifecycle_hooks.py', 74): 'max(262144, ...): the lifecycle worker output buffer, a different cap than any registered limit',
 }
 
 
@@ -108,6 +129,17 @@ class LiteralScanTests(unittest.TestCase):
         self.assertEqual([(lines[line - 1].strip(), value) for line, value in hits],
                          [('RELAPSE = 20000', 20000), ('x = max(1, 8192)', 8192)])
         self.assertTrue(all((path, line) not in ALLOWED for line, _ in hits))
+
+    def test_scan_catches_a_reintroduced_literal_in_each_new_module(self):
+        for path, literal in NEW_MODULE_LITERALS.items():
+            with self.subTest(path=path):
+                source = (ROOT / path).read_text(encoding='utf-8')
+                self.assertEqual(source_hits(source, {literal}), [], f'{path} already holds {literal}')
+                regressed = source + f'\nRELAPSE = {literal}\n'
+                hits = source_hits(regressed, {literal})
+                self.assertEqual([value for _, value in hits], [literal])
+                self.assertIn(path, SCANNED)
+                self.assertIn(literal, SCANNED[path])
 
     def test_allow_list_names_only_buffer_sizes(self):
         for (path, line), reason in ALLOWED.items():
@@ -628,6 +660,451 @@ class ReportCapPairTests(SiteCase):
                        inspect.getsource(finding_index._recorded_review)):
             self.assertNotIn('semantic_report_hash(sealed)', source)
             self.assertNotIn('semantic_report_hash(review)', source)
+
+
+class NativePromptLimitTests(SiteCase):
+    NAME = 'native.invoke_prompt_max_bytes'
+
+    def native_state(self, repo=None, override=None):
+        from test_hosts import attachment, host_state
+        from workflow_lib.hosts import apply_host_event
+        state = host_state()
+        apply_host_event(state, 'attach', attachment())
+        apply_host_event(state, 'model-override', {'binding_id': 'b1', 'revision': 1, 'pin': 'candidate', 'allow_unvalidated': True})
+        if repo is not None:
+            state['spec_pair'] = {'repo_id': 'repo'}
+            state['repositories'] = {'repo': {'location': str(repo)}}
+        if override is not None:
+            state['runs']['run']['limit_overrides'] = {self.NAME: override}
+        return state
+
+    def invoke(self, state, prompt):
+        from workflow_lib.native_runtime import invoke
+        from workflow_lib.store import transact
+        backend = unittest.mock.Mock()
+        backend.identity.return_value = {'account_key': 'account', 'cacheable': True}
+        backend.discover.return_value = {'capabilities': {'configure': True, 'observe': True, 'models': ['candidate'], 'efforts': ['medium'],
+                                                           'model_efforts': {'candidate': ['medium']}}, 'discovery': {'models': {'candidate': 'available'}}}
+        backend.configure.return_value = {'observed': {'provider': 'openai', 'model': 'candidate', 'effort': 'medium'},
+                                          'observation_source': 'host-effective-configuration', 'invocation_ref': 'codex://actual'}
+        backend.invoke.return_value = {'status': 'completed', 'observed': {'provider': 'openai', 'model': 'candidate', 'effort': 'medium'},
+                                       'observation_source': 'host-effective-configuration', 'invocation_ref': 'codex://actual', 'output': 'ok'}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            transact(root, 0, 'seed', {'kind': 'fixture', 'payload': state})
+            request = {'binding_id': 'b1', 'revision': 1, 'invocation_id': 'work', 'stage': 'implementation', 'prompt': prompt}
+            with patch('workflow_lib.native_runtime.CodexBackend', return_value=backend):
+                return invoke(root, request, 'native')
+
+    def prompt_refusal(self, state, prompt):
+        """The prompt-limit refusal of an invocation, or None when the prompt passed that check (a later check may still refuse)."""
+        try:
+            self.invoke(state, prompt)
+        except WorkflowError as error:
+            if error.code == 'NATIVE_PROMPT_OVER_LIMIT':
+                return error
+        except KeyError:
+            pass
+        return None
+
+    def test_native_invoke_prompt_refusal_carries_the_five_fields(self):
+        from host_isolation import isolate_hosts
+        isolate_hosts(self)
+        self.assertIsNone(self.prompt_refusal(self.native_state(), 'x' * 65536))
+        error = self.prompt_refusal(self.native_state(), 'x' * 65537)
+        self.assertLimit(error, 'NATIVE_PROMPT_OVER_LIMIT', self.NAME, 65537, 65536, 'default')
+        self.assertIn(self.NAME, error.message)
+        for blank in ('', '   '):
+            with self.assertRaises(WorkflowError) as caught:
+                self.invoke(self.native_state(), blank)
+            self.assertEqual(caught.exception.code, 'NATIVE_INPUT_REQUIRED')
+
+    def test_native_invoke_prompt_cap_follows_the_committed_setting_and_the_run_override(self):
+        from host_isolation import isolate_hosts
+        isolate_hosts(self)
+        repo = self.repo({self.NAME: 100000})
+        self.assertIsNone(self.prompt_refusal(self.native_state(repo), 'x' * 90000))
+        error = self.prompt_refusal(self.native_state(repo), 'x' * 100001)
+        self.assertLimit(error, 'NATIVE_PROMPT_OVER_LIMIT', self.NAME, 100001, 100000, 'project')
+        small = self.repo({self.NAME: 1000})
+        error = self.prompt_refusal(self.native_state(small), 'x' * 1001)
+        self.assertEqual((error.details['effective'], error.details['source']), (1000, 'project'))
+        self.assertIsNone(self.prompt_refusal(self.native_state(small, override=70000), 'x' * 69000))
+        error = self.prompt_refusal(self.native_state(small, override=70000), 'x' * 70001)
+        self.assertEqual((error.details['effective'], error.details['source']), (70000, 'run-override'))
+
+    def test_interactive_delegation_prompt_refusal_and_setting(self):
+        from test_interactive_routing import InteractiveRoutingTests
+        from workflow_lib.interactive_routing import prepare_delegation
+        from workflow_lib.store import read_state, transact
+        case = InteractiveRoutingTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        with self.assertRaises(WorkflowError) as caught:
+            prepare_delegation(case.root, {**case.request, 'prompt': 'x' * 65537})
+        self.assertLimit(caught.exception, 'NATIVE_PROMPT_OVER_LIMIT', self.NAME, 65537, 65536, 'default')
+        self.assertIn(self.NAME, caught.exception.message)
+        with self.assertRaises(WorkflowError) as caught:
+            prepare_delegation(case.root, {**case.request, 'prompt': ' '})
+        self.assertEqual(caught.exception.code, 'NATIVE_INPUT_REQUIRED')
+        repo = self.repo({self.NAME: 2000})
+        state = read_state(case.root)
+        data = state['data']
+        data['spec_pair'] = {'repo_id': 'prompt-repo'}
+        data.setdefault('repositories', {})['prompt-repo'] = {'location': str(repo)}
+        transact(case.root, state['version'], 'prompt-setting', {'kind': 'fixture', 'payload': data})
+        with self.assertRaises(WorkflowError) as caught:
+            prepare_delegation(case.root, {**case.request, 'prompt': 'x' * 2001})
+        self.assertLimit(caught.exception, 'NATIVE_PROMPT_OVER_LIMIT', self.NAME, 2001, 2000, 'project')
+
+
+class StandaloneSnapshotLimitTests(SiteCase):
+    NAME = 'review.standalone_snapshot_max_bytes'
+
+    def project(self, settings=None, files=None):
+        repo = self.repo(settings)
+        for name, size in (files or {}).items():
+            (repo / name).write_text('y' * size, encoding='utf-8')
+        return repo
+
+    def refusal(self, repo, request=None):
+        from workflow_lib.standalone_reviews import select_source
+        with self.assertRaises(WorkflowError) as caught:
+            select_source(repo, request or {'mode': 'working-tree'})
+        return caught.exception
+
+    def test_total_snapshot_over_the_cap_carries_the_five_fields(self):
+        repo = self.project({self.NAME: 1000}, {'a.txt': 600, 'b.txt': 600})
+        error = self.refusal(repo)
+        self.assertEqual(error.code, 'STANDALONE_REVIEW_BLOCKED')
+        self.assertGreater(error.details['measured'], 1000)
+        self.assertLimit(error, 'STANDALONE_REVIEW_BLOCKED', self.NAME, error.details['measured'], 1000, 'project')
+        self.assertIn(self.NAME, error.message)
+
+    def test_one_file_over_the_cap_carries_the_five_fields(self):
+        repo = self.project({self.NAME: 1000}, {'big.txt': 1500})
+        error = self.refusal(repo)
+        self.assertLimit(error, 'STANDALONE_REVIEW_BLOCKED', self.NAME, 1500, 1000, 'project')
+        self.assertIn(self.NAME, error.message)
+
+    def test_git_material_over_the_cap_carries_the_five_fields(self):
+        repo = self.project({self.NAME: 1000})
+        base = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+        (repo / 'big.txt').write_text('z' * 5000, encoding='utf-8')
+        git(repo, 'add', 'big.txt')
+        git(repo, 'commit', '-q', '-m', 'big')
+        error = self.refusal(repo, {'mode': 'committed-range', 'base': base, 'head': 'HEAD'})
+        self.assertEqual(error.code, 'STANDALONE_REVIEW_BLOCKED')
+        self.assertEqual((error.details['limit'], error.details['effective'], error.details['source'], error.details['setting']),
+                         (self.NAME, 1000, 'project', self.NAME))
+        self.assertGreater(error.details['measured'], 1000)
+
+    def test_a_committed_setting_changes_the_outcome_and_the_default_applies_otherwise(self):
+        from workflow_lib.standalone_reviews import select_source
+        repo = self.project(None, {'a.txt': 600, 'b.txt': 600})
+        self.assertIn('a.txt', select_source(repo, {'mode': 'working-tree'})[0]['files'])
+        repo = self.project({self.NAME: 1000}, {'a.txt': 600, 'b.txt': 600})
+        self.refusal(repo)
+        repo = self.project({self.NAME: 5000}, {'a.txt': 600, 'b.txt': 600})
+        self.assertIn('b.txt', select_source(repo, {'mode': 'working-tree'})[0]['files'])
+
+    def test_default_cap_refusal_names_the_default(self):
+        import dataclasses
+        shrunk = dataclasses.replace(LIMITS[self.NAME], default=1000)
+        repo = self.project(None, {'a.txt': 600, 'b.txt': 600})
+        with patch.dict(LIMITS, {self.NAME: shrunk}):
+            error = self.refusal(repo)
+        self.assertEqual((error.details['effective'], error.details['source']), (1000, 'default'))
+
+    def test_malformed_committed_settings_refuse_the_command_and_never_a_selection_check(self):
+        from workflow_lib.standalone_reviews import selection_current, select_source, start_standalone
+        repo = self.project(None, {'a.txt': 10})
+        subject = {'standalone_scope': select_source(repo, {'mode': 'working-tree'})[0]}
+        (repo / SETTINGS).parent.mkdir(exist_ok=True)
+        (repo / SETTINGS).write_text('{not json', encoding='utf-8')
+        git(repo, 'add', SETTINGS)
+        git(repo, 'commit', '-q', '-m', 'bad settings')
+        with tempfile.TemporaryDirectory() as out, self.assertRaises(WorkflowError) as caught:
+            start_standalone(repo, {'mode': 'working-tree'}, Path(out) / 'session.db')
+        self.assertEqual(caught.exception.code, 'SETTINGS_INVALID')
+        # The selection check a hook-reachable path runs never blocks on settings: the defaults apply.
+        select_source(repo, {'mode': 'working-tree'})
+        self.assertIn(selection_current(subject), (True, False))
+
+
+class HookWorkerInputLimitTests(SiteCase):
+    NAME = 'hook.worker_input_max_bytes'
+
+    def worker(self, message):
+        import context_hooks
+        raw = (json.dumps(message) + '\n').encode()
+        stdout = io.BytesIO()
+        fake_in = SimpleNamespace(buffer=io.BytesIO(raw))
+        fake_out = SimpleNamespace(buffer=stdout)
+        with patch.object(sys, 'stdin', fake_in), patch.object(sys, 'stdout', fake_out):
+            context_hooks.main()
+        return json.loads(stdout.getvalue()), len(raw)
+
+    def test_worker_refusal_keeps_the_block_outcome_and_carries_the_five_fields(self):
+        result, size = self.worker({'name': 'nope', 'request': {'root': '/x', 'pad': 'p' * 300000}, 'max_bytes': 8192, 'deadline_seconds': 5})
+        self.assertEqual((result['status'], result['reason_code']), ('block', 'HOOK_INPUT_UNAVAILABLE'))
+        details = result['details']
+        self.assertEqual([details[field] for field in FIELDS], [self.NAME, size, 262144, 'default', self.NAME], details)
+
+    def test_worker_honours_the_cap_the_parent_resolved(self):
+        message = {'name': 'nope', 'request': {'root': '/x', 'pad': 'p' * 300000}, 'max_bytes': 8192, 'deadline_seconds': 5,
+                   'input_max_bytes': 400000, 'input_source': 'project'}
+        result, _ = self.worker(message)
+        self.assertNotIn('limit', result.get('details', {}))
+        message['input_max_bytes'] = 100000
+        result, size = self.worker(message)
+        details = result['details']
+        self.assertEqual([details[field] for field in FIELDS], [self.NAME, size, 100000, 'project', self.NAME], details)
+        # A value above the hard bound is never honoured.
+        message['input_max_bytes'] = 5000000
+        result, _ = self.worker({**message, 'request': {'root': '/x', 'pad': 'p' * 1100000}})
+        self.assertEqual(result['details']['limit'], self.NAME)
+
+    def test_parent_follows_the_committed_setting_and_the_default(self):
+        from test_limits_brief_paths import LargeProject
+        from workflow_lib.lifecycle_hooks import _hook_limits, run_lifecycle_hook
+        project = LargeProject()
+        project.addCleanup = self.addCleanup
+        f = project.large_project(1000)
+        request = {'root': str(f['root']), 'run_id': 'current', 'observed_sources': {}, 'policy_hash': 'x', 'pad': 'p' * 300000}
+        self.assertEqual((_hook_limits(request)['input'], _hook_limits(request)['input_source']), (262144, 'default'))
+        result = run_lifecycle_hook('invalidate-context', request, required=True)
+        self.assertEqual(result['reason_code'], 'HOOK_INPUT_UNAVAILABLE')
+        self.assertEqual(result['status'], 'block')
+        self.assertEqual([result['details'][field] for field in ('limit', 'effective', 'source', 'setting')],
+                         [self.NAME, 262144, 'default', self.NAME])
+        self.assertGreater(result['details']['measured'], 262144)
+        commit_settings(f['repo'], {self.NAME: 400000})
+        limits = _hook_limits(request)
+        self.assertEqual((limits['input'], limits['input_source']), (400000, 'project'))
+        worker = Path(f['root']).parent / 'ok.py'
+        output = json.dumps({'status': 'block', 'reason_code': 'WORKER_REFUSED', 'details': {}})
+        worker.write_text('import sys\nsys.stdin.readline()\nprint(' + repr(output) + ')\n')
+        with patch('workflow_lib.lifecycle_hooks.WORKER_PATH', worker):
+            result = run_lifecycle_hook('invalidate-context', request, required=True)
+        self.assertEqual(result['reason_code'], 'WORKER_REFUSED')
+
+    def test_malformed_settings_leave_the_default_input_cap(self):
+        from test_limits_brief_paths import LargeProject, malformed_settings
+        from workflow_lib.lifecycle_hooks import _hook_limits
+        project = LargeProject()
+        project.addCleanup = self.addCleanup
+        f = project.large_project(1000)
+        malformed_settings(f['repo'])
+        self.assertEqual(_hook_limits({'root': str(f['root']), 'run_id': 'current'})['input'], 262144)
+
+
+class ReverificationTimeoutTests(SiteCase):
+    NAME = 'build.verify_timeout_seconds'
+
+    def fake_adapter(self, session):
+        subject = {'source_identity': 's', 'active_attempt': {'item_id': 'W1', 'token': 'tok'}}
+        state = {'data': {'runs': {'r': subject}}}
+        return SimpleNamespace(session=session, location=Path('.'), run_id='r', read=lambda: (state, subject), live=lambda s: None), subject
+
+    def execute(self, session, request):
+        from workflow_lib import review_driver
+        adapter, _ = self.fake_adapter(session)
+        action = {'kind': 'verify', 'phase': 'RED', 'scope': {'item_id': 'W1', 'finding_ids': []}}
+        seen = {}
+
+        def slow_suite(*args, **kwargs):
+            """A suite that takes 400 s: it times out unless it was given at least 400 s."""
+            timeout = args[7] if len(args) > 7 else kwargs.get('timeout')
+            seen['timeout'] = timeout
+            if timeout is None or timeout < 400:
+                raise TimeoutError('the suite needs 400 seconds')
+            return {'passed': True, 'id': 'proof'}
+
+        def session_capture(path, phase, operation, timeout=None, **kwargs):
+            seen['timeout'] = timeout
+            return {'passed': True, 'id': 'proof'}
+
+        with patch('workflow_lib.evidence.capture_evidence', slow_suite), patch('workflow_lib.session_evidence.capture', session_capture):
+            review_driver._execute(adapter, request, action, 'op')
+        return seen['timeout']
+
+    def test_run_reverification_defaults_to_the_effective_verify_timeout_not_300(self):
+        request = {'verification': {'argv': ['x'], 'input_paths': ['p'], 'target_ids': ['t']}}
+        self.assertEqual(self.execute(False, request), 900)
+
+    def test_run_reverification_explicit_timeout_is_validated_like_build_verify(self):
+        base = {'argv': ['x'], 'input_paths': ['p'], 'target_ids': ['t']}
+        self.assertEqual(self.execute(False, {'verification': {**base, 'timeout_seconds': 500}}), 500)
+        with self.assertRaises(WorkflowError) as caught:
+            self.execute(False, {'verification': {**base, 'timeout_seconds': 1000}})
+        self.assertLimit(caught.exception, 'LIMIT_ABOVE_EFFECTIVE', self.NAME, 1000, 900, 'default')
+        with self.assertRaises(WorkflowError) as caught:
+            self.execute(False, {'verification': {**base, 'timeout_seconds': 3601}})
+        self.assertEqual(caught.exception.code, 'LIMIT_ABOVE_HARD_BOUND')
+
+    def test_session_reverification_passes_no_hidden_300(self):
+        self.assertIsNone(self.execute(True, {}))
+        self.assertEqual(self.execute(True, {'verification_timeout': 450}), 450)
+
+    def test_session_capture_resolves_the_effective_timeout(self):
+        from workflow_lib.session_evidence import verification_timeout
+        repo = self.repo({self.NAME: 1500})
+        subject = {'repositories': {'repo-1': {'location': str(repo)}}}
+        self.assertEqual(verification_timeout(None, subject), 1500)
+        self.assertEqual(verification_timeout(1500, subject), 1500)
+        self.assertEqual(verification_timeout(10, subject), 10)
+        self.assertEqual(verification_timeout(None, {}), 900)
+        with self.assertRaises(WorkflowError) as caught:
+            verification_timeout(1501, subject)
+        self.assertLimit(caught.exception, 'LIMIT_ABOVE_EFFECTIVE', self.NAME, 1501, 1500, 'project')
+        subject['limit_overrides'] = {self.NAME: 2000}
+        self.assertEqual(verification_timeout(None, subject), 2000)
+        self.assertEqual(verification_timeout(0, subject), 0)
+
+    def test_the_session_command_passes_no_default_to_capture(self):
+        import inspect
+        from commands import enforcement
+        self.assertNotIn('300', inspect.getsource(enforcement.dispatch))
+
+
+class TransportCapTests(SiteCase):
+    NAME = 'context.artifact_max_bytes'
+
+    def project(self):
+        from large_context_fixtures import make_context_project
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        return make_context_project(Path(temp.name) / 'project')
+
+    def prepared(self, f, override=None):
+        from workflow_lib.context_preparation import prepare_context
+        from workflow_lib.store import read_state, transact
+        if override is not None:
+            state = read_state(f['root'])
+            runs = copy.deepcopy(state['data']['runs'])
+            runs['current']['limit_overrides'] = {self.NAME: override}
+            transact(f['root'], state['version'], 'artifact-override', {'kind': 'fixture', 'payload': {'runs': runs}})
+        run = read_state(f['root'])['data']['runs']['current']
+        return prepare_context(f['root'], run, {'run_id': 'current'}, ['W1'], stage='implementation')
+
+    def with_override(self, prepared, value):
+        """The prepared input as the parent holds it when the run carries an override of the artifact limit."""
+        prepared._state['data']['runs']['current']['limit_overrides'] = {self.NAME: value}
+        return prepared
+
+    def test_preparation_cap_follows_the_effective_artifact_limit(self):
+        from workflow_lib import context_transport
+        f = self.project()
+        prepared = self.prepared(f)
+        reference = context_transport.store_preparation(f['root'], prepared)
+        self.assertEqual(context_transport.load_preparation(f['root'], reference, prepared.binding_hash)['scope']['run_id'], 'current')
+        context_transport.remove_preparation(f['root'], reference)
+        with patch.object(context_transport, 'MAX_PREPARATION_BYTES', 512):
+            with self.assertRaises(WorkflowError):
+                context_transport.store_preparation(f['root'], prepared)
+            # A raised limit is not met by the default wall.
+            self.with_override(prepared, 40000000)
+            reference = context_transport.store_preparation(f['root'], prepared)
+        self.assertEqual(context_transport.load_preparation(f['root'], reference, prepared.binding_hash)['scope']['run_id'], 'current')
+        context_transport.remove_preparation(f['root'], reference)
+        self.with_override(prepared, 2000)
+        with self.assertRaises(WorkflowError) as caught:
+            context_transport.store_preparation(f['root'], prepared)
+        self.assertLimit(caught.exception, 'CONTEXT_PREPARATION_OVERFLOW', self.NAME, caught.exception.details['measured'], 2000, 'run-override')
+        self.assertGreater(caught.exception.details['measured'], 2000)
+        self.assertIn(self.NAME, caught.exception.message)
+        prepared.release()
+
+    def test_parent_input_cap_follows_the_effective_artifact_limit(self):
+        f = self.project()
+        ordinary = self.prepared(f)
+        ordinary.release()
+        with self.assertRaises(WorkflowError) as caught:
+            self.prepared(f, override=2000)
+        error = caught.exception
+        self.assertLimit(error, 'CONTEXT_PARENT_INPUT_OVERFLOW', self.NAME, error.details['measured'], 2000, 'run-override')
+        self.assertGreater(error.details['measured'], 2000)
+        self.assertIn(self.NAME, error.message)
+
+    def test_read_backs_are_bounded_only_by_the_hard_bound(self):
+        import inspect
+        from workflow_lib import context_parent_inputs, context_transport
+        for function in (context_transport.load_preparation, context_parent_inputs.read_cap):
+            self.assertIn("LIMITS['context.artifact_max_bytes'].hard_max", inspect.getsource(function).replace('"', "'"))
+        self.assertEqual(context_parent_inputs.read_cap(), LIMITS[self.NAME].hard_max)
+
+
+class CarriedReviewTests(SiteCase):
+    def pad(self, report, size=300000):
+        report['reviewed_files'] = ['f' * size]
+        return report
+
+    def test_a_padded_report_validates_with_the_run_override_and_refuses_without_it(self):
+        from test_adversarial_reviews import AdversarialReviewTests
+        from workflow_lib import adversarial_reviews as api
+        case = AdversarialReviewTests()
+        subject, package, reports = case.fixture('pr')
+        report = next(row for row in reports if row['perspective'] == 'code')
+        self.pad(report)
+        subject['reviews'] = {'pr': reports}
+        receipt = subject['model_receipts'][report['model_invocation_id']]
+        with self.assertRaises(WorkflowError) as caught:
+            api.semantic_report_hash(report, run=subject)
+        self.assertEqual(caught.exception.code, 'REVIEW_RECORD_LIMIT')
+        subject['limit_overrides'] = {'review.record_max_bytes': 524288}
+        receipt['review_report_hash'] = api.semantic_report_hash(report, run=subject)
+        self.assertEqual(api.validate_adversarial_review(subject, package, report)['status'], 'allow')
+        del subject['limit_overrides']
+        with self.assertRaises(WorkflowError) as caught:
+            api.validate_adversarial_review(subject, package, report)
+        self.assertEqual(caught.exception.code, 'REVIEW_RECORD_LIMIT')
+
+    def test_findings_group_through_the_finding_index_with_the_override(self):
+        from test_adversarial_reviews import AdversarialReviewTests
+        from test_finding_index import FindingIndexTests
+        from workflow_lib import adversarial_reviews as api, finding_index
+        from workflow_lib.finding_closure import finding_hash
+        subject, _, reports = AdversarialReviewTests().fixture('branch')
+        fixture = FindingIndexTests().subject()
+        findings = [dict(row, item_id='W1') for row in fixture['unresolved_findings']]
+        subject['unresolved_findings'] = findings
+        equivalence = copy.deepcopy(fixture['reviews']['branch'][0]['finding_equivalences'][0])
+        equivalence.update(source_identity=subject['source_identity'], finding_hashes={row['id']: finding_hash(row) for row in findings})
+        report = next(row for row in reports if row['perspective'] == 'code')
+        report.update(finding_equivalences=[equivalence], verdict='request-changes', reviewed_files=['f' * 300000])
+        subject['reviews'] = {'branch': reports}
+        request = {'review_id': report['review_id'], 'equivalence_id': 'same-default', 'member_ids': ['f1', 'f2']}
+        subject['limit_overrides'] = {'review.record_max_bytes': 524288}
+        subject['model_receipts'][report['model_invocation_id']]['review_report_hash'] = api.semantic_report_hash(report, run=subject)
+        grouped = finding_index.consolidate_findings(finding_index.index_findings(copy.deepcopy(subject), []), request)
+        aliases = grouped['finding_index']['aliases']
+        self.assertEqual(aliases['f1']['canonical_id'], aliases['f2']['canonical_id'])
+        del subject['limit_overrides']
+        with self.assertRaises(WorkflowError) as caught:
+            finding_index.consolidate_findings(finding_index.index_findings(copy.deepcopy(subject), []), request)
+        self.assertEqual(caught.exception.code, 'REVIEW_RECORD_LIMIT')
+
+
+class StatusAppliesTests(SiteCase):
+    def test_record_cap_status_reports_the_value_effective_at_replay(self):
+        from workflow_lib.limits import effective_limits
+        settings = {'limits': {'review.record_max_bytes': 400000}}
+        entry = effective_limits(settings, {})['review.record_max_bytes']
+        self.assertEqual((entry['value'], entry['source']), (262144, 'default'))
+        self.assertEqual((entry['project_value'], entry['project_value_applies']), (400000, 'execute_challenge and session dispatch'))
+        overridden = effective_limits(settings, {'limit_overrides': {'review.record_max_bytes': 300000}})['review.record_max_bytes']
+        self.assertEqual((overridden['value'], overridden['source']), (300000, 'run-override'))
+        self.assertEqual(overridden['project_value'], 400000)
+        plain = effective_limits({}, {})['review.record_max_bytes']
+        self.assertNotIn('project_value', plain)
+
+    def test_every_applies_string_the_code_emits_is_documented(self):
+        from workflow_lib.limits import effective_limits
+        documented = (ROOT / 'docs/reference/limits.md').read_text(encoding='utf-8')
+        for name, entry in effective_limits({}, {}).items():
+            with self.subTest(name=name):
+                self.assertTrue(f"`{entry['applies']}`" in documented, f"{name}: the applies text {entry['applies']!r} is not documented")
 
 
 if __name__ == '__main__':

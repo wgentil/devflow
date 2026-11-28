@@ -35,6 +35,9 @@ EXPECTED = {
     'build.verify_timeout_seconds': (900, 3600),
     'gate.timeout_seconds': (900, 1200),
     'sqlite.busy_timeout_ms': (1000, 60000),
+    'native.invoke_prompt_max_bytes': (65536, 524288),
+    'review.standalone_snapshot_max_bytes': (33554432, 268435456),
+    'hook.worker_input_max_bytes': (262144, 1048576),
 }
 
 
@@ -201,8 +204,11 @@ class LimitsTests(unittest.TestCase):
         busy = limits['sqlite.busy_timeout_ms']
         self.assertEqual((busy['value'], busy['source'], busy['applies'], busy['project_value_ignored']), (1000, 'default', 'default-only', 5000))
         record = limits['review.record_max_bytes']
-        self.assertEqual((record['value'], record['source']), (400000, 'project'))
-        self.assertIn('run overrides only at replay', record['applies'])
+        # The value in effect at replay is the default plus the run's overrides; the committed value is shown apart.
+        self.assertEqual((record['value'], record['source']), (262144, 'default'))
+        self.assertEqual(record['applies'], 'run overrides only at replay (journal reducers never read settings)')
+        self.assertEqual(record['project_value'], 400000)
+        self.assertEqual(record['project_value_applies'], 'execute_challenge and session dispatch')
         brief = limits['context.brief_max_bytes']
         self.assertEqual((brief['value'], brief['source'], brief['applies']), (100000, 'project', 'everywhere'))
 

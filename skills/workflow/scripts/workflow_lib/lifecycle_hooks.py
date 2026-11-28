@@ -21,6 +21,7 @@ WORKER_PATH = Path(__file__).resolve().parents[1] / 'context_hooks.py'
 WIRE_MAX_BYTES = LIMITS['hook.wire_max_bytes'].default
 WIRE_RESERVE_BYTES = LIMITS['hook.wire_reserve_bytes'].default
 WORKER_DEADLINE_SECONDS = LIMITS['hook.worker_deadline_seconds'].default
+WORKER_INPUT_BYTES = LIMITS['hook.worker_input_max_bytes'].default
 
 
 def _wire_overflow(measured, max_bytes, source=None, **extra):
@@ -57,7 +58,8 @@ def _finish(body, name, request, started, deadline_seconds, max_bytes, required)
 
 def _dispatch_worker(name: str, request: dict, *, deadline_seconds: float = WORKER_DEADLINE_SECONDS,
                        max_bytes: int = WIRE_MAX_BYTES, required: bool = False, reserve_bytes: int = WIRE_RESERVE_BYTES,
-                       limit_source: str | None = None) -> dict:
+                       limit_source: str | None = None, input_max_bytes: int = WORKER_INPUT_BYTES,
+                       input_source: str = 'default') -> dict:
     started = time.monotonic()
     body = {'status': 'block', 'reason_code': 'HOOK_INPUT_INVALID'}
     valid = (name in OPERATIONS and isinstance(request, dict)
@@ -69,11 +71,18 @@ def _dispatch_worker(name: str, request: dict, *, deadline_seconds: float = WORK
             if name=='check-context-regressions':
                 from .hook_regressions import read_policy
                 regression_policy=read_policy(request)
+            message = {'name': name, 'request': request, 'max_bytes': max_bytes, 'reserve_bytes': reserve_bytes,
+                       'deadline_seconds': deadline_seconds, 'input_max_bytes': input_max_bytes, 'input_source': input_source}
+            sent = len((json.dumps(message, separators=(',', ':')) + '\n').encode())
+            if sent > input_max_bytes:
+                # Refused here, so the worker never starts for a request it would refuse.
+                effective = {'value': input_max_bytes, 'source': input_source, 'setting': LIMITS['hook.worker_input_max_bytes'].setting}
+                raise limit_error('HOOK_INPUT_UNAVAILABLE', 'hook.worker_input_max_bytes', sent, effective,
+                                  f'The hook request is {sent} bytes; hook.worker_input_max_bytes is {input_max_bytes} bytes.')
             # The transport is bounded independently of the smaller inline result budget.
             with JsonLineProcess([sys.executable, '-B', str(WORKER_PATH)], WORKER_PATH.parent,
-                                 max(262144, max_bytes + 64), env=minimal_env()) as worker:
-                worker.send({'name': name, 'request': request, 'max_bytes': max_bytes, 'reserve_bytes': reserve_bytes,
-                             'deadline_seconds': deadline_seconds}, max(0.001, deadline_seconds - (time.monotonic() - started)))
+                                 max(input_max_bytes, max_bytes + 64), env=minimal_env()) as worker:
+                worker.send(message, max(0.001, deadline_seconds - (time.monotonic() - started)))
                 body = worker.next(max(0.001, deadline_seconds - (time.monotonic() - started)))
             if not isinstance(body, dict) or body.get('status') not in {'allow', 'block', 'advisory-error'} or not isinstance(body.get('reason_code'), str):
                 raise ValueError('invalid hook response')
@@ -160,7 +169,7 @@ def execute_hook(name: str, request: dict, *, max_bytes: int, deadline_seconds: 
     return body
 
 
-def _prepared_response(root,prepared,*,deadline_seconds=WORKER_DEADLINE_SECONDS,max_bytes=WIRE_MAX_BYTES,required=True,reserve_bytes=WIRE_RESERVE_BYTES,limit_source=None):
+def _prepared_response(root,prepared,*,deadline_seconds=WORKER_DEADLINE_SECONDS,max_bytes=WIRE_MAX_BYTES,required=True,reserve_bytes=WIRE_RESERVE_BYTES,limit_source=None,input_max_bytes=WORKER_INPUT_BYTES,input_source='default'):
     from .context_transport import store_preparation,remove_preparation
     from .context_preparation import assert_preparation_current,finish_prepared
     assert_preparation_current(root,prepared,prepared._state,phase='preflight')
@@ -169,7 +178,7 @@ def _prepared_response(root,prepared,*,deadline_seconds=WORKER_DEADLINE_SECONDS,
     reference=store_preparation(root,prepared)
     try:
         response=_dispatch_worker('prepare-context',{'root':str(Path(root).resolve()),'run_id':prepared.scope['run_id'],
-            'preparation_ref':reference,'binding_hash':prepared.binding_hash},deadline_seconds=deadline_seconds,max_bytes=max_bytes,required=required,reserve_bytes=reserve_bytes,limit_source=limit_source)
+            'preparation_ref':reference,'binding_hash':prepared.binding_hash},deadline_seconds=deadline_seconds,max_bytes=max_bytes,required=required,reserve_bytes=reserve_bytes,limit_source=limit_source,input_max_bytes=input_max_bytes,input_source=input_source)
         if response['status']=='allow':
             result=load_control(root,response['result'],expected=prepared.payload['envelope'],prepared=prepared)
             from .prepared_authority import validate_prepared_result, exact
@@ -216,16 +225,16 @@ def _hook_limits(request):
 def _effective_hook_limits(data,run):
     from .limits import effective_limit, hook_settings
     settings,_=hook_settings(data)
-    found={key:effective_limit(name,settings=settings,run=run) for key,name in (('deadline','hook.worker_deadline_seconds'),('wire','hook.wire_max_bytes'),('reserve','hook.wire_reserve_bytes'))}
-    return {**{key:value['value'] for key,value in found.items()},'wire_source':found['wire']['source']}
+    found={key:effective_limit(name,settings=settings,run=run) for key,name in (('deadline','hook.worker_deadline_seconds'),('wire','hook.wire_max_bytes'),('reserve','hook.wire_reserve_bytes'),('input','hook.worker_input_max_bytes'))}
+    return {**{key:value['value'] for key,value in found.items()},'wire_source':found['wire']['source'],'input_source':found['input']['source']}
 
 
 def run_lifecycle_hook(name: str, request: dict, *, deadline_seconds: float|None=None,max_bytes: int|None=None,required: bool=False)->dict:
-    limits=_hook_limits(request) if isinstance(request,dict) and isinstance(request.get('root'),str) else {'deadline':WORKER_DEADLINE_SECONDS,'wire':WIRE_MAX_BYTES,'reserve':WIRE_RESERVE_BYTES,'wire_source':'default'}
+    limits=_hook_limits(request) if isinstance(request,dict) and isinstance(request.get('root'),str) else {'deadline':WORKER_DEADLINE_SECONDS,'wire':WIRE_MAX_BYTES,'reserve':WIRE_RESERVE_BYTES,'wire_source':'default','input':WORKER_INPUT_BYTES,'input_source':'default'}
     deadline_seconds=limits['deadline'] if deadline_seconds is None else deadline_seconds
     max_bytes=limits['wire'] if max_bytes is None else max_bytes
     if name!='prepare-context' or not isinstance(request,dict):
-        return _dispatch_worker(name,request,deadline_seconds=deadline_seconds,max_bytes=max_bytes,required=required,reserve_bytes=limits['reserve'],limit_source=limits['wire_source'])
+        return _dispatch_worker(name,request,deadline_seconds=deadline_seconds,max_bytes=max_bytes,required=required,reserve_bytes=limits['reserve'],limit_source=limits['wire_source'],input_max_bytes=limits['input'],input_source=limits['input_source'])
     started=time.monotonic()
     try:
         from .storage_access import read_current
@@ -234,7 +243,7 @@ def run_lifecycle_hook(name: str, request: dict, *, deadline_seconds: float|None
         if not run:raise WorkflowError('RUN_NOT_FOUND','Context preparation needs a current run.')
         prepared=prepare_context(root,run,request.get('envelope',{}),request.get('item_ids',[]),stage=request.get('stage','implementation'),
             state=state,max_bytes=request_brief_budget(request.get('context_max_bytes'),data=state['data'],run=run),representation=request.get('representation','markdown'),output_mode=request.get('output_mode','full'))
-        try:return _prepared_response(root,prepared,deadline_seconds=deadline_seconds,max_bytes=max_bytes,required=required,reserve_bytes=limits['reserve'],limit_source=limits['wire_source'])
+        try:return _prepared_response(root,prepared,deadline_seconds=deadline_seconds,max_bytes=max_bytes,required=required,reserve_bytes=limits['reserve'],limit_source=limits['wire_source'],input_max_bytes=limits['input'],input_source=limits['input_source'])
         finally:prepared.release()
     except (WorkflowError,KeyError,OSError,TypeError,ValueError) as exc:
         return _finish({'status':'block','reason_code':getattr(exc,'code','HOOK_INPUT_INVALID'),'details':getattr(exc,'details',{})},name,request,started,deadline_seconds,max_bytes,required)
@@ -271,7 +280,7 @@ def prepared_context(root: Path, run: dict, envelope: dict, item_ids: list[str],
                 raise CompositionUnchanged()
         hook_limits=_effective_hook_limits(prepared._state['data'],prepared._state['data'].get('runs',{}).get(run['id']))
         response=_prepared_response(root,prepared,deadline_seconds=hook_limits['deadline'],max_bytes=hook_limits['wire'],
-            reserve_bytes=hook_limits['reserve'],limit_source=hook_limits['wire_source'])
+            reserve_bytes=hook_limits['reserve'],limit_source=hook_limits['wire_source'],input_max_bytes=hook_limits['input'],input_source=hook_limits['input_source'])
         if response['status']!='allow':raise WorkflowError(response['reason_code'],'Required context preparation failed.',add_limit_fields({'phase':'composition','hook':response,**response.get('details',{})},response['reason_code'],prepared))
         authority={**prepared.payload['envelope'],'preparation':{**prepared.payload['envelope']['preparation'],
             'journal_version':prepared.journal_version,'binding_hash':prepared.binding_hash}}

@@ -104,7 +104,7 @@ def _contract(adapter,request,action,operation):
 
 
 def _execute(adapter,request,action,operation):
-    _,subject=adapter.read();adapter.live(subject)
+    state,subject=adapter.read();adapter.live(subject)
     kind=action['kind'];scope=action['scope'];item_id=scope.get('item_id')
     if kind=='contract':return _contract(adapter,request,action,operation),False
     if kind=='rationale':
@@ -124,13 +124,14 @@ def _execute(adapter,request,action,operation):
     if kind=='verify':
         if adapter.session:
             from .session_evidence import capture
-            proof=capture(adapter.location,action['phase'],operation,request.get('verification_timeout',300),expected_source_identity=subject['source_identity'])
+            proof=capture(adapter.location,action['phase'],operation,request.get('verification_timeout'),expected_source_identity=subject['source_identity'])
         else:
             from .evidence import capture_evidence
+            from .limits import build_verify_timeout
             verification=request.get('verification',{})
             need(verification and subject.get('active_attempt',{}).get('item_id')==item_id,'An actual current attempt and explicit verifier command/targets are required.')
             proof=capture_evidence(adapter.location,adapter.run_id,subject['active_attempt']['token'],action['phase'],
-                verification['argv'],verification['input_paths'],verification['target_ids'],verification.get('timeout_seconds',300),
+                verification['argv'],verification['input_paths'],verification['target_ids'],build_verify_timeout(verification.get('timeout_seconds'),data=state['data'],run=subject),
                 verification.get('report_format','json'),operation_id=operation,expected_source_identity=subject['source_identity'])
         need(proof.get('passed') is True and proof.get('id'),'Actual applicable assertion evidence unavailable; do not infer RED/GREEN from exit alone.')
         if action['phase']=='GREEN':

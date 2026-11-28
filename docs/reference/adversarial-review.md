@@ -147,7 +147,7 @@ raw execution and configured-check facts. Reviewers receive a mandatory immutabl
 artifact with full repository snapshots/diffs, selected current proof and contract
 records, raw evidence references and a versioned `report_contract`. Prompts carry
 its exact reference rather than silently truncating the package. Raw report refs
-are relative to `review_input.evidence_root`. The context artifact limit is 32 MiB;
+are relative to `review_input.evidence_root`. The context artifact limit is the effective `context.artifact_max_bytes` (32 MiB by default);
 unavailable/oversized required inputs block review. Review remains scoped to the
 explicit package; a standalone assessment cannot satisfy workflow acceptance.
 
@@ -293,7 +293,7 @@ files. The external owned snapshot contains exact selected bytes and executable
 modes, plus range and staged diffs. Snapshot creation uses Git plumbing without
 project filters/hooks; source hashing performs no project command execution.
 Symlinks/submodules are explicitly unsupported and block rather than disappearing.
-A selected snapshot is bounded to 32 MiB; the existing session manifest limit is
+A selected snapshot is bounded by `review.standalone_snapshot_max_bytes` (32 MiB by default; the refusal names the setting); the existing session manifest limit is
 4 MiB, including protection preimages. Oversized manifests block before creating
 the session database. A failed initial snapshot may remain externally; preserve
 it and choose a fresh output rather than overwriting uncertain artifacts.

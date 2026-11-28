@@ -232,20 +232,28 @@ def _live(subject, *, diagnostic=False):
     return protection
 
 
-def capture(path,phase,operation_id,timeout=300,*,expected_source_identity=None):
+def capture(path,phase,operation_id,timeout=None,*,expected_source_identity=None):
     marker=SESSION_EXECUTION.set({'path':str(Path(path).resolve()),'id':operation_id,'mode':'execution'})
     try:return _capture(path,phase,operation_id,timeout,expected_source_identity=expected_source_identity)
     finally:SESSION_EXECUTION.reset(marker)
 
 
-def _capture(path,phase,operation_id,timeout=300,*,expected_source_identity=None):
+def verification_timeout(timeout,subject):
+    """The re-verification capture timeout: absent means the effective ``build.verify_timeout_seconds`` (the same limit
+    that let the suite pass ``build verify``); an explicit value is validated like ``build verify --timeout``."""
+    from .limits import reverification_timeout
+    from .session_models import session_settings
+    return reverification_timeout(timeout,settings=session_settings(subject),run=subject)
+
+
+def _capture(path,phase,operation_id,timeout=None,*,expected_source_identity=None):
     from .review_sessions import read_session
     from .enforcement_live import source_observation,assert_protection_current
     from .test_inputs import capture_input_bindings
     from .native_models import run_bounded
     from .storage_objects import put_object
     path=Path(path);state=read_session(path);subject=state['subject']
-    verification=session_verification(subject)
+    verification=session_verification(subject);timeout=verification_timeout(timeout,subject)
     client_hash=digest({'phase':phase,'timeout':timeout,'contract_hash':subject['review_contract_hash'],**({'expected_source_identity':expected_source_identity} if expected_source_identity is not None else {})})
     prior=subject.get('executions',{}).get(operation_id)
     if prior:

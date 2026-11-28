@@ -231,7 +231,7 @@ Plugin onboarding remains conversational; these are optional developer interface
 `session-protect-inventory`, `session-verify`, `session-prepare`, `session-review`,
 `session-complete` and `session-reconcile` take `--session` and `--operation-id`.
 Verify, review, inventory and reconcile also take `--input`. Verification input
-names `phase` and optional positive `timeout_seconds`; the command, targets and
+names `phase` and optional positive `timeout_seconds` (default: the effective `build.verify_timeout_seconds`, 900; a larger explicit value needs a raised limit); the command, targets and
 inputs come from the approved session contract. Preparation and completion take
 no input file. `session-event` records exact `authorize-session-repair` approval
 before repair work; recording a candidate alone does not authorize repair.

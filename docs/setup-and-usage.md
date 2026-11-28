@@ -761,6 +761,8 @@ committed is ignored and run status reports `limits_settings_uncommitted`. If th
 malformed file refuses with `SETTINGS_INVALID` naming the field, and a value
 above a limit's hard bound refuses with `LIMIT_ABOVE_HARD_BOUND`.
 
+The limits that can stop a run also include `native.invoke_prompt_max_bytes` (a host prompt, `NATIVE_PROMPT_OVER_LIMIT`), `review.standalone_snapshot_max_bytes` (a standalone review snapshot) and `hook.worker_input_max_bytes` (a lifecycle hook request); re-verification uses `build.verify_timeout_seconds`. Each refusal names the setting to change ([registry](reference/limits.md)).
+
 `run status` (and only it) lists every effective limit with its source (`default`, `project`
 or `run-override`) and the setting that changes it. To exceed the project value
 for one run, a human records an approval, then sets the limit. The approval

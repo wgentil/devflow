@@ -46,6 +46,9 @@ LIMITS = {limit.name: limit for limit in (
     _limit('build.verify_timeout_seconds', 900, 3600, 'seconds'),
     _limit('gate.timeout_seconds', 900, 1200, 'seconds'),
     _limit('sqlite.busy_timeout_ms', 1000, 60000, 'milliseconds'),
+    _limit('native.invoke_prompt_max_bytes', 65536, 524288, 'bytes'),
+    _limit('review.standalone_snapshot_max_bytes', 33554432, 268435456, 'bytes'),
+    _limit('hook.worker_input_max_bytes', 262144, 1048576, 'bytes'),
 )}
 
 
@@ -196,6 +199,12 @@ APPLIES = {
     'context.artifact_max_bytes': 'host hook artifacts only; other stores use the default',
 }
 
+# A limit whose status ``value`` is the one in effect at replay (default plus run overrides). A committed project value
+# is shown apart as ``project_value``, with these sites as ``project_value_applies``.
+REPLAY_ONLY = {
+    'review.record_max_bytes': 'execute_challenge and session dispatch',
+}
+
 
 def effective_limits(settings: dict | None, run: dict | None) -> dict:
     """Every limit's effective entry for status, with ``applies`` saying where the value really takes effect.
@@ -217,6 +226,12 @@ def effective_limits(settings: dict | None, run: dict | None) -> dict:
                 project = ((settings or {}).get('limits') or {}).get(name)
                 if project is not None:
                     entry['project_value_ignored'] = project
+        if name in REPLAY_ONLY:
+            project = ((settings or {}).get('limits') or {}).get(name)
+            entry = {**effective_limit(name, run=run), 'applies': applies}
+            if project is not None:
+                entry['project_value'] = project
+                entry['project_value_applies'] = REPLAY_ONLY[name]
         result[name] = entry
     return result
 
@@ -352,14 +367,14 @@ def invoke_timeout(request: dict, *, data: dict | None = None, run: dict | None 
     return value
 
 
-def build_verify_timeout(value: int | None, *, data: dict | None = None, run: dict | None = None) -> int | None:
-    """Command entry point: the ``--timeout`` of a build verification.
+def reverification_timeout(value, *, settings: dict | None = None, run: dict | None = None):
+    """The timeout of a build verification or a re-verification capture.
 
     Absent means the effective ``build.verify_timeout_seconds``. An explicit value must be within the hard bound and
     no larger than the effective limit; a larger one needs a project setting or an approved run override. A value
     that is not a positive integer is left for the verifier's own refusal."""
     name = 'build.verify_timeout_seconds'
-    effective = effective_limit(name, settings=settings_for(data) if isinstance(data, dict) else {}, run=run)
+    effective = effective_limit(name, settings=settings, run=run)
     if value is None:
         return effective['value']
     if type(value) is not int or value < 1:
@@ -371,6 +386,21 @@ def build_verify_timeout(value: int | None, *, data: dict | None = None, run: di
         error.details['recovery'] = f'run set-limit --limit {name} --value {value}'
         raise error
     return value
+
+
+def build_verify_timeout(value: int | None, *, data: dict | None = None, run: dict | None = None) -> int | None:
+    """Command entry point: the ``--timeout`` of a build verification (see ``reverification_timeout``)."""
+    return reverification_timeout(value, settings=settings_for(data) if isinstance(data, dict) else {}, run=run)
+
+
+def native_prompt_check(measured: int, *, settings: dict | None = None, run: dict | None = None) -> None:
+    """Refuse a delegation prompt larger than the effective ``native.invoke_prompt_max_bytes``."""
+    name = 'native.invoke_prompt_max_bytes'
+    effective = effective_limit(name, settings=settings, run=run)
+    if measured > effective['value']:
+        raise limit_error('NATIVE_PROMPT_OVER_LIMIT', name, measured, effective,
+                          f'The prompt is {measured} bytes; {name} is {effective["value"]} bytes. '
+                          f'Shorten it or raise {effective["setting"]} in {SETTINGS_PATH}.')
 
 
 def specialist_prompt_check(measured: int, *, settings: dict | None = None, run: dict | None = None,

@@ -10,11 +10,32 @@ from copy import deepcopy
 from pathlib import Path
 
 from .document_units import canonical, digest
+from .limits import LIMITS, effective_value, limit_error
 from .store import WorkflowError, _atomic_json, _exclusive
 
 PATH = ("preparation", "retained_inputs")
-MAX_BYTES = 32 * 1024 * 1024
 MAX_RECORDS = 64
+
+
+def read_cap():
+    """A read-back is bounded only by the artifact limit's hard bound; the content hash guards integrity."""
+    return LIMITS["context.artifact_max_bytes"].hard_max
+
+
+def write_cap(p):
+    """The effective ``context.artifact_max_bytes`` for a retained input: the parent holds the run, and a hook path never
+    blocks on settings."""
+    data = p._state.get("data") if isinstance(getattr(p, "_state", None), dict) else None
+    run = (data or {}).get("runs", {}).get(p.scope.get("run_id")) if isinstance(data, dict) else None
+    return effective_value("context.artifact_max_bytes", data=data, run=run, lenient=True)
+
+
+def over_cap(what, measured, cap):
+    name = "context.artifact_max_bytes"
+    raise limit_error(
+        "CONTEXT_PARENT_INPUT_OVERFLOW", name, measured, cap,
+        f"{what} is {measured} bytes; {name} is {cap['value']} bytes. Raise {cap['setting']} in docs/devflow-settings.json.",
+    )
 
 
 def require(ok, path):
@@ -53,8 +74,8 @@ def read_record(path):
     try:
         require(not path.is_symlink() and path.is_file(), PATH + ("content",))
         with path.open("rb") as stream:
-            raw = stream.read(MAX_BYTES + 1)
-        require(len(raw) <= MAX_BYTES, PATH + ("size",))
+            raw = stream.read(read_cap() + 1)
+        require(len(raw) <= read_cap(), PATH + ("size",))
         wrapper = json.loads(raw)
         require(
             isinstance(wrapper, dict)
@@ -243,16 +264,17 @@ def retain(root, p):
         body = record_for(p)
         wrapper = {"schema_version": 1, "content_hash": digest(body), "value": body}
         size = len(canonical(wrapper))
-        require(size <= MAX_BYTES, PATH + ("size",))
+        cap = write_cap(p)
+        if size > cap["value"]:
+            over_cap("The retained verification input", size, cap)
         if path.exists() or path.is_symlink():
             require(read_record(path) == body, PATH + ("digest",))
         else:
             files = list(base.parent.glob("*/*.json"))
-            require(
-                len(files) < MAX_RECORDS
-                and sum(f.lstat().st_size for f in files) + size <= MAX_BYTES,
-                PATH + ("capacity",),
-            )
+            require(len(files) < MAX_RECORDS, PATH + ("capacity",))
+            held = sum(f.lstat().st_size for f in files) + size
+            if held > cap["value"]:
+                over_cap("The retained verification inputs together", held, cap)
             _atomic_json(path, wrapper)
         require(read_record(path) == body, PATH + ("digest",))
     return p

@@ -71,6 +71,9 @@ repository it already holds, or of the run's specification-pair repository.
 | `build.verify_timeout_seconds` | `build verify`, `verify-iac-plan`, `verify-iac-apply`, `verify-eval-set` `--timeout` |
 | `gate.timeout_seconds` | `harden configure`, `harden gate` |
 | `sqlite.busy_timeout_ms` | the control database connection |
+| `native.invoke_prompt_max_bytes` | the prompt of `host native` and `host delegation-prepare` requests (`NATIVE_PROMPT_OVER_LIMIT`; a missing or blank prompt is still `NATIVE_INPUT_REQUIRED`) |
+| `review.standalone_snapshot_max_bytes` | the Git material, each selected file and the whole snapshot of a standalone review (`STANDALONE_REVIEW_BLOCKED`) |
+| `hook.worker_input_max_bytes` | the one-line request a lifecycle hook sends its worker (`HOOK_INPUT_UNAVAILABLE`) |
 
 Each refusal carries `limit`, `measured`, `effective`, `source` and `setting`. A hard-bound refusal
 (`NATIVE_TIMEOUT_INVALID`, `INVALID_GATE_TIMEOUT`) also carries `hard_max`; the effective value is
@@ -90,6 +93,20 @@ committed file leaves the defaults. Command paths refuse it with `SETTINGS_INVAL
 `harden gate` (which resolves its timeout before it journals `domain.harden.started`, so a refusal strands
 nothing).
 
+The lifecycle hook worker reads no settings. Its parent resolves `hook.worker_input_max_bytes` with the other hook limits
+(committed value and run overrides; any settings failure leaves the default), refuses an over-long request before starting
+the worker, and sends the cap with the request; the worker enforces it and never above the hard bound. The refusal keeps
+the hook's `block` outcome and the reason `HOOK_INPUT_UNAVAILABLE`, and its `details` carry the five fields.
+
+Re-verification (the `verify` step of the review driver and `enforcement session-verify`) no longer has a 300 second
+default. An omitted timeout is the effective `build.verify_timeout_seconds` (900 by default), so a suite that passed
+`build verify` cannot time out when it is re-verified; an explicit `timeout_seconds` is checked like `build verify
+--timeout` (`LIMIT_ABOVE_EFFECTIVE` above the effective value, `LIMIT_ABOVE_HARD_BOUND` above the bound).
+
+The scoped context transport and the retained parent inputs follow the effective `context.artifact_max_bytes`. A write above
+it refuses with `CONTEXT_PREPARATION_OVERFLOW` or `CONTEXT_PARENT_INPUT_OVERFLOW` and the five fields; the read-back is
+bounded only by the hard bound.
+
 A stored context artifact may be up to the effective `context.artifact_max_bytes`; every read-back (inspect,
 cache, checkpoints, hook envelopes) is bounded only by the hard bound, since the content address guards integrity.
 
@@ -107,12 +124,19 @@ without `--timeout` reuses it after the project changes the setting.
 
 ## Status and where a value applies
 
-`run status` lists every limit with `value`, `source` and `setting`, plus `applies`: `everywhere`,
-`default-only`, or the scopes where a project value is not applied. `sqlite.busy_timeout_ms` is
-`default-only`: status reports the default in effect and shows a committed or overridden value
-separately as `project_value_ignored` (or `run_override_ignored`). `review.record_max_bytes` is
-`run overrides only at replay`, because journal reducers never read settings; `context.artifact_max_bytes`
-applies a project value to host hook artifacts only.
+`run status` lists every limit with `value`, `source` and `setting`, plus `applies`, one of these strings:
+
+| `applies` | Meaning |
+| --- | --- |
+| `everywhere` | the project value and run overrides apply at every site |
+| `default-only` | the registry default is the only value in effect (`sqlite.busy_timeout_ms`) |
+| `run overrides only at replay (journal reducers never read settings)` | `review.record_max_bytes` |
+| `host hook artifacts only; other stores use the default` | `context.artifact_max_bytes` |
+
+A `default-only` limit reports the default in effect and shows a committed or overridden value separately as
+`project_value_ignored` (or `run_override_ignored`). For `review.record_max_bytes`, `value` and `source` are the value in
+effect at replay (the default plus the run's overrides); a committed project value is shown apart as `project_value`, with
+`project_value_applies` (`execute_challenge and session dispatch`) naming where it takes effect.
 
 One report is checked by several functions (the record check, `semantic_report_hash`,
 `seal_actual_report`, the acceptance seal, finding grouping); all take the run's overrides, so a raised

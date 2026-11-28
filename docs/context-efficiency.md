@@ -102,7 +102,7 @@ ambiguous inputs refuse with `HOOK_REFERENCE_INVALID` and a field path. An
 existing record is never repaired during preparation. Control-root write access
 remains the trust boundary, as for journal and artifact storage.
 
-The store allows at most 64 retained records and 32 MiB in total, including
+The store allows at most 64 retained records and, in total, the effective `context.artifact_max_bytes` (32 MiB by default; an over-limit write names the setting), including
 concurrent preparations with distinct limits. Existing preparation pins protect
 in-flight inputs. When no other pin prevents collection, expired journal epochs
 and their paired outer result artifacts are collected together; document/task and

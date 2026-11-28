@@ -19,7 +19,7 @@ from .model_policy import effective_preferences, resolve_profile
 from .native_models import NativeCache, CodexBackend, ClaudeBackend, NativeError
 from .host_completion import host_brief
 from .evidence import _blob
-from .limits import brief_limit_fields, effective_value, invoke_timeout, limit_error, settings_for
+from .limits import brief_limit_fields, effective_value, invoke_timeout, limit_error, native_prompt_check, settings_for
 
 def _message_blob(root, reference, expected_hash=None):
     """Read only the exact confined content-addressed native evidence object."""
@@ -304,7 +304,8 @@ def invoke(root,request,operation_id):
     root=Path(root);state=read_host(root,request=request,operation_id=operation_id);data=state['data'];binding=data.get('host_bindings',{}).get(request.get('binding_id'))
     if not binding:raise WorkflowError('BINDING_REQUIRED','Known native binding required.')
     identifier=request.get('invocation_id');stage=request.get('stage');prompt=request.get('prompt');access=request.get('access','read-only')
-    if not isinstance(identifier,str) or not identifier or not isinstance(prompt,str) or not prompt.strip() or len(prompt.encode())>65536:raise WorkflowError('NATIVE_INPUT_REQUIRED','Invocation ID, stage and bounded nonempty prompt are required.')
+    if not isinstance(identifier,str) or not identifier or not isinstance(prompt,str) or not prompt.strip():raise WorkflowError('NATIVE_INPUT_REQUIRED','Invocation ID, stage and bounded nonempty prompt are required.')
+    native_prompt_check(len(prompt.encode()),settings=settings_for(data),run=data['runs'].get(binding['run_id']))
     if access not in {'read-only','workspace-write'} or access=='workspace-write' and (binding['role']!='implementer' or stage!='implementation'):raise WorkflowError('NATIVE_ACCESS_DENIED','Write access is explicit and restricted to implementation work.')
     request_hash=hashlib.sha256(json.dumps(request,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     run=data['runs'][binding['run_id']];prior=run.get('native_invocations',{}).get(identifier)

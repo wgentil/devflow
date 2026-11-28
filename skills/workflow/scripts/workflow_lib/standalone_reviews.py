@@ -1,21 +1,34 @@
 """Explicit Git selections and external, resumable standalone review sessions."""
 from pathlib import Path
-import difflib,hashlib,json,os,stat,subprocess
+import difflib,functools,hashlib,json,os,stat,subprocess
 from .document_units import digest
+from .limits import limit_at,limit_error
 from .store import WorkflowError
 from .subprocess_env import minimal_env
 
-MAX_SOURCE_BYTES=32*1024*1024
+SNAPSHOT_LIMIT='review.standalone_snapshot_max_bytes'
 
 
 def need(ok,message):
     if not ok:raise WorkflowError('STANDALONE_REVIEW_BLOCKED',message)
 
 
-def git(repo,*args,input=None):
+def snapshot_cap(repository,*,lenient=True):
+    """The effective snapshot cap of the repository: its committed setting, else the registry default.
+
+    A command path (``lenient=False``) refuses a malformed committed file; a selection check a hook can reach never does."""
+    return limit_at(SNAPSHOT_LIMIT,Path(repository),lenient=lenient)
+
+
+def over_cap(what,measured,cap):
+    raise limit_error('STANDALONE_REVIEW_BLOCKED',SNAPSHOT_LIMIT,measured,cap,
+        f'{what} is {measured} bytes; {SNAPSHOT_LIMIT} is {cap["value"]} bytes. Select a smaller scope or raise {cap["setting"]} in docs/devflow-settings.json.')
+
+
+def git(repo,*args,input=None,cap=None):
     result=subprocess.run(['git','--no-optional-locks','-c','core.fsmonitor=false',*args],cwd=repo,capture_output=True,input=input, env=minimal_env())
     need(result.returncode==0,'Git selection is unavailable; supply explicit existing commits or working-tree mode.')
-    need(len(result.stdout)<=MAX_SOURCE_BYTES,'Selected Git material exceeds the supported bound; narrow the scope.')
+    if cap is not None and len(result.stdout)>cap['value']:over_cap('Selected Git material',len(result.stdout),cap)
     return result.stdout
 
 
@@ -25,39 +38,41 @@ def _path(value):
     return path
 
 
-def select_source(repository,request):
+def select_source(repository,request,*,lenient=True):
     repository=Path(repository).resolve();need(repository.is_dir(),'Existing Git repository required.')
-    need(Path(git(repository,'rev-parse','--show-toplevel').decode().strip()).resolve()==repository,'Select the Git repository root explicitly.')
+    cap=snapshot_cap(repository,lenient=lenient);capped=functools.partial(git,cap=cap)
+    need(Path(capped(repository,'rev-parse','--show-toplevel').decode().strip()).resolve()==repository,'Select the Git repository root explicitly.')
     mode=request.get('mode');need(mode in {'working-tree','committed-range'},'Choose working-tree or committed-range explicitly; no comparison branch is inferred.')
     if mode=='committed-range':
         need(request.get('base') and request.get('head'),'Committed range requires explicit base and head.')
-        base=git(repository,'rev-parse','--verify',str(request['base'])+'^{commit}').decode().strip()
-        head=git(repository,'rev-parse','--verify',str(request['head'])+'^{commit}').decode().strip()
+        base=capped(repository,'rev-parse','--verify',str(request['base'])+'^{commit}').decode().strip()
+        head=capped(repository,'rev-parse','--verify',str(request['head'])+'^{commit}').decode().strip()
     else:
         need(not request.get('base') and not request.get('head'),'Working-tree mode binds the actual current HEAD.')
-        base=None;head=git(repository,'rev-parse','--verify','HEAD^{commit}').decode().strip()
+        base=None;head=capped(repository,'rev-parse','--verify','HEAD^{commit}').decode().strip()
     files={};content={};total=0
-    entries=git(repository,'ls-tree','-rz','--full-tree',head).split(b'\0')
+    entries=capped(repository,'ls-tree','-rz','--full-tree',head).split(b'\0')
     for entry in filter(None,entries):
         header,name=entry.split(b'\t',1);permissions,kind,oid=header.decode().split();name=name.decode('utf-8');_path(name)
         need(kind=='blob' and permissions in {'100644','100755'},'Symlinks and submodules require an explicit supported scope; they are never silently omitted.')
-        content[name]=(git(repository,'cat-file','blob',oid),permissions)
+        content[name]=(capped(repository,'cat-file','blob',oid),permissions)
     index_hash=None;index_diff='';status=''
     if mode=='working-tree':
-        baseline=dict(content);content={};names=git(repository,'ls-files','--cached','--others','--exclude-standard','-z').split(b'\0')
-        index_entries=git(repository,'ls-files','--stage','-z');index_hash=hashlib.sha256(index_entries).hexdigest()
+        baseline=dict(content);content={};names=capped(repository,'ls-files','--cached','--others','--exclude-standard','-z').split(b'\0')
+        index_entries=capped(repository,'ls-files','--stage','-z');index_hash=hashlib.sha256(index_entries).hexdigest()
         indexed={}
         for entry in filter(None,index_entries.split(b'\0')):
             header,rawname=entry.split(b'\t',1);permissions,oid,stage=header.decode().split()
             need(stage=='0','Unmerged index entries require resolution before selected review.')
-            indexed[rawname.decode('utf-8')]=(git(repository,'cat-file','blob',oid),permissions)
-        track_modes=git(repository,'config','--bool','--default=true','--get','core.filemode').strip()==b'true'
+            indexed[rawname.decode('utf-8')]=(capped(repository,'cat-file','blob',oid),permissions)
+        track_modes=capped(repository,'config','--bool','--default=true','--get','core.filemode').strip()==b'true'
         for raw in filter(None,names):
             name=raw.decode('utf-8');relative=_path(name);target=repository/relative
             need(not target.is_symlink() and all(not p.is_symlink() for p in target.parents if p!=repository.parent),'Review inputs cannot escape through symlinks.')
             if not target.exists():continue
             need(target.is_file() and target.resolve().is_relative_to(repository),'Regular selected input required.')
-            need(target.stat().st_size<=MAX_SOURCE_BYTES,'Selected file exceeds the supported bound.')
+            size=target.stat().st_size
+            if size>cap['value']:over_cap('Selected file '+name,size,cap)
             file_mode=('100755' if target.stat().st_mode & stat.S_IXUSR else '100644') if track_modes else indexed.get(name,(b'','100644'))[1]
             content[name]=(target.read_bytes(),file_mode)
         changed={name for name in set(baseline)|set(content) if baseline.get(name)!=content.get(name)}
@@ -73,10 +88,11 @@ def select_source(repository,request):
         status=json.dumps({'staged':sorted(n for n in set(baseline)|set(indexed) if baseline.get(n)!=indexed.get(n)),
             'working':sorted(n for n in set(indexed)|set(content) if indexed.get(n)!=content.get(n))},sort_keys=True)
     else:
-        changed=set(filter(None,git(repository,'diff','--no-ext-diff','--no-textconv','--name-only','-z',base,head).decode().split('\0')))
-        diff=git(repository,'diff','--no-ext-diff','--no-textconv','--binary',base,head).decode('utf-8','replace')
+        changed=set(filter(None,capped(repository,'diff','--no-ext-diff','--no-textconv','--name-only','-z',base,head).decode().split('\0')))
+        diff=capped(repository,'diff','--no-ext-diff','--no-textconv','--binary',base,head).decode('utf-8','replace')
     for name,(raw,permissions) in content.items():
-        total+=len(raw);need(total<=MAX_SOURCE_BYTES,'Selected snapshot exceeds 32 MiB; select a smaller repository.')
+        total+=len(raw)
+        if total>cap['value']:over_cap('Selected snapshot',total,cap)
         files[name]={'sha256':hashlib.sha256(raw).hexdigest(),'bytes':len(raw),'mode':permissions}
     selection={'schema_version':1,'repository':str(repository),'mode':mode,'base_sha':base,'head_sha':head,
         'files':files,'changed_paths':sorted(changed),'index_hash':index_hash,'index_diff':index_diff,'diff':diff,'status':status}
@@ -104,7 +120,7 @@ def start_standalone(repository:Path,request:dict,output:Path)->dict:
     repository=Path(repository).resolve();output=Path(output).absolute()
     need(not output.resolve().is_relative_to(repository),'Keep all session artifacts outside the reviewed repository.')
     need(isinstance(request,dict) and not set(request)-{'mode','base','head','intent','authority_refs','governing_paths','verification','id'},'Start selects review scope/intent only; repair and execution need separate authorization.')
-    selection,content=select_source(repository,request);client_hash=digest({'repository':str(repository),'request':request})
+    selection,content=select_source(repository,request,lenient=False);client_hash=digest({'repository':str(repository),'request':request})
     if output.exists():
         state=read_session(output);subject=state['subject']
         need(subject.get('standalone_request_hash')==client_hash and subject.get('standalone_scope')==selection,'Session identity belongs to different request/source; preserve it and choose a new output.')
@@ -128,7 +144,7 @@ def start_standalone(repository:Path,request:dict,output:Path)->dict:
     commit=git(snapshot,'-c','commit.gpgsign=false','-c','user.email=snapshot@devflow.invalid','-c','user.name=DevFlow snapshot',
         'commit-tree',tree,'-m','Selected review snapshot').decode().strip()
     git(snapshot,'update-ref','HEAD',commit)
-    need(select_source(repository,request)[0]==selection,'Original selected source changed during snapshot creation; preserve artifacts and start with a fresh output.')
+    need(select_source(repository,request,lenient=False)[0]==selection,'Original selected source changed during snapshot creation; preserve artifacts and start with a fresh output.')
     governing={}
     for name in sorted(set(request.get('governing_paths',[]))|{n for n in content if Path(n).name=='AGENTS.md'}):
         _path(name);need(name in selection['files'],'Governing evidence must exist in selected source.')

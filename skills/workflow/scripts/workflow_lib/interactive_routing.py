@@ -2,7 +2,7 @@
 
 The CLI has no bridge. JSON input cannot create one or supply trusted host facts.
 """
-from .limits import request_brief_budget
+from .limits import native_prompt_check, request_brief_budget, settings_for
 from copy import deepcopy
 from contextlib import ExitStack
 import hashlib
@@ -37,8 +37,9 @@ def prepare_delegation(root: Path, request: dict, host_context: dict | None = No
     stage = request.get('stage')
     if stage not in policy()['stages']: raise WorkflowError('PROFILE_UNAVAILABLE', 'Known stage required.')
     identifier, prompt = request.get('invocation_id'), request.get('prompt')
-    if not isinstance(identifier, str) or not identifier or not isinstance(prompt, str) or not prompt.strip() or len(prompt.encode()) > 65536:
+    if not isinstance(identifier, str) or not identifier or not isinstance(prompt, str) or not prompt.strip():
         raise WorkflowError('NATIVE_INPUT_REQUIRED', 'Invocation identity and bounded prompt required.')
+    native_prompt_check(len(prompt.encode()), settings=settings_for(data), run=data['runs'].get(binding['run_id']))
     access = request.get('access', 'read-only')
     if access not in {'read-only', 'workspace-write'} or access == 'workspace-write' and (binding['role'] != 'implementer' or stage != 'implementation'):
         raise WorkflowError('NATIVE_ACCESS_DENIED', 'Write access is restricted to authorized implementation work.')
