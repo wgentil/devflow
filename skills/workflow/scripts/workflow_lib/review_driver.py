@@ -282,10 +282,13 @@ def _advance(location,request,operation_id,request_hash):
             stamp=None
             if not cycle and (action['scope']['finding_ids'] or action['scope'].get('gate_ids')):
                 stamp=now();action=orchestration_next(subject,stamp)
-                adapter.event('orchestration-begin-cycle',{'cycle_id':operation_id+':cycle','now_ms':stamp,'input_hash':action['input_hash']},operation_id+':begin')
-                _,subject=adapter.read();cycle=subject['review_orchestration']['cycles'][-1]
+                if action['kind'] not in {'blocked','ask-user','reconcile'}:
+                    adapter.event('orchestration-begin-cycle',{'cycle_id':operation_id+':cycle','now_ms':stamp,'input_hash':action['input_hash']},operation_id+':begin')
+                    _,subject=adapter.read();cycle=subject['review_orchestration']['cycles'][-1]
             stamp=now() if stamp is None else stamp;action=orchestration_next(subject,stamp);cycle_id=cycle['cycle_id'] if cycle else 'final'
-            if action['kind']=='finish-cycle':
+            if action['kind'] in {'blocked','ask-user','reconcile'}:
+                result={'advanced':False,'executed':False,'action':action,'reason_code':action['reason_code']}
+            elif action['kind']=='finish-cycle':
                 adapter.event('orchestration-finish-cycle',{'cycle_id':cycle_id,'now_ms':stamp,'input_hash':action['input_hash']},operation_id+':finish-cycle')
                 result={'advanced':True,'executed':False,'action':action,'recorded':True}
             else:

@@ -345,7 +345,7 @@ print(json.dumps(review_driver.advance_orchestration(Path(SESSION),json.loads(Pa
         run=read_current(root,run_id='run')['data']['runs']['run'];proof=run['verification_proofs'][result['result_ref']]
         self.assertEqual(proof['phase'],'RED');self.assertEqual(proof['target_outcomes']['retention'],'failed')
         self.assertEqual(len(run['review_orchestration']['cycles']),1)
-    def budget_expiring_after_pick(self,steps_before,pick_number):
+    def budget_expiring_after_pick(self,steps_before,pick_number,blocks_step=False):
         """Run one step whose clock is open until its Nth pick returns and expired from then on; the step must block, not raise."""
         from unittest.mock import patch
         from workflow_lib.storage_access import read_current
@@ -368,7 +368,20 @@ print(json.dumps(review_driver.advance_orchestration(Path(SESSION),json.loads(Pa
         self.assertGreaterEqual(len(picks),pick_number)
         blocked=result['next_action']
         self.assertEqual((blocked['kind'],blocked['reason_code']),('blocked','TIME_LIMIT'),result)
+        if blocks_step:
+            # The second pick already saw the expired budget: the step is blocked, not claimed, and replays cleanly.
+            self.assertIs(result['advanced'],False,result);self.assertEqual(result['reason_code'],'TIME_LIMIT',result)
+            self.assertEqual(read_current(root,run_id='run')['data']['runs']['run']['review_orchestration']['blocker']['reason_code'],'TIME_LIMIT')
+            with patch('workflow_lib.native_runtime.policy',return_value=policy),patch('workflow_lib.native_runtime.CodexBackend',backend):
+                replay=driver.advance_orchestration(root,request,'budget-race')
+            self.assertIs(replay.get('replayed'),True,replay);self.assertNotEqual(replay.get('reason_code'),'DRIVER_OPERATION_UNCERTAIN',replay)
         return result
+    def test_budget_expiring_before_second_pick_blocks_claim_step(self):
+        self.budget_expiring_after_pick(1,1,True)  # step 1: no begin; the claim pick sees the expired budget
+    def test_budget_expiring_before_second_pick_blocks_begin_step(self):
+        self.budget_expiring_after_pick(0,1,True)  # step 0: the begin pick sees the expired budget
+    def test_budget_expiring_before_second_pick_blocks_finish_step(self):
+        self.budget_expiring_after_pick(12,1,True)  # step 12: the pick that would finish the cycle sees the expired budget
     def test_budget_expiring_between_pick_and_claim_returns_time_limit(self):
         result=self.budget_expiring_after_pick(1,2)  # step 1: the claim follows the second pick
         self.assertEqual(result['action']['kind'],'rationale',result)
