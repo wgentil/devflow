@@ -15,6 +15,12 @@ import zipfile
 from pathlib import Path
 
 
+# Elapsed budget (ms) for review-orchestration fixtures. POSIX keeps 120000. Windows value: the Windows-to-POSIX duration
+# ratio of the affected modules (8.7, from the `Ran N tests` lines of the CI logs) times 3, times 120000, rounded up to a
+# whole minute (53 minutes).
+ORCHESTRATION_ELAPSED_MS = 120000 if os.name != 'nt' else 3180000
+
+
 def bare(name: str) -> str:
     """The command a bare-command test passes; Windows finds `<name>.exe` through PATHEXT."""
     return name

@@ -3,6 +3,7 @@ import copy,importlib.util,sys,unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'skills/workflow/scripts'))
 from workflow_lib.store import WorkflowError
+from platform_runners import ORCHESTRATION_ELAPSED_MS
 
 class ReviewDispatchTests(unittest.TestCase):
     def api(self):
@@ -130,7 +131,7 @@ class ReviewDispatchTests(unittest.TestCase):
         data=host_state(str(repo));run=data['runs']['run'];run['active_attempt']=None
         run['plan']['work_items'][0]['dependencies']=[]
         run.update(review_policy=new_review_policy(),enforcement={'protocol':'devflow.python-enforcement/v1','policy_version':1},
-            effect_policy={'max_attempts':8,'max_estimated_cost':8,'max_elapsed_ms':120000},governing_digest='owned-fixture-governing')
+            effect_policy={'max_attempts':8,'max_estimated_cost':8,'max_elapsed_ms':ORCHESTRATION_ELAPSED_MS},governing_digest='owned-fixture-governing')
         run['source_identity']=source_observation(run)['source_identity']
         inv={'paths':[],'governing_digest':run['governing_digest']}
         run['protected_inventories']={'repo':{'inventory':inv,'baseline':snapshot_protected(repo,inv)}}

@@ -3,6 +3,7 @@ import copy,importlib.util,sys,unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'skills/workflow/scripts'))
 from workflow_lib.store import WorkflowError
+from platform_runners import ORCHESTRATION_ELAPSED_MS
 from workflow_lib.document_units import digest
 
 class ReviewDriverTests(unittest.TestCase):
@@ -12,6 +13,20 @@ class ReviewDriverTests(unittest.TestCase):
         return review_driver
     def test_driver_has_explicit_one_step_and_bounded_run(self):
         self.assertTrue(callable(self.api().advance_orchestration));self.assertTrue(callable(self.api().run_orchestration))
+    def test_fixture_elapsed_budget_is_shared(self):
+        import re
+        tests=Path(__file__).resolve().parent
+        # Assertion-bearing literals, as (file, line). None of these modules asserts on its own elapsed limit.
+        allowed=set()
+        found=set()
+        for name in ('test_review_driver','test_declared_effort_reviewers','test_review_final_regressions','test_adversarial_integration','test_review_dispatch'):
+            for number,line in enumerate((tests/(name+'.py')).read_text(encoding='utf-8').splitlines(),1):
+                if re.search(r"'max_elapsed_ms'\s*:\s*\d",line):found.add((name+'.py',number))
+        self.assertEqual(found-allowed,set(),'use platform_runners.ORCHESTRATION_ELAPSED_MS')
+        import platform_runners
+        self.assertGreaterEqual(platform_runners.ORCHESTRATION_ELAPSED_MS,120000)
+        if __import__('os').name!='nt':self.assertEqual(platform_runners.ORCHESTRATION_ELAPSED_MS,120000)
+
     def test_additional_targets_do_not_invent_a_business_question(self):
         from test_review_contracts import ContractTests
         from workflow_lib.implementation_contracts import record_implementation_contract
@@ -104,7 +119,7 @@ raise SystemExit(0 if ok else 1)
                 'report_format':'json','authority_refs':['fixture:user-rule:30']}},path)
         def event(op,action,record):
             state=read_session(path);return transact_session(path,state['version'],op,{'action':action,'record':record})
-        event('budget','configure-effects',{'max_attempts':20,'max_estimated_cost':20,'max_elapsed_ms':120000,
+        event('budget','configure-effects',{'max_attempts':20,'max_estimated_cost':20,'max_elapsed_ms':ORCHESTRATION_ELAPSED_MS,
             'authorization':{'approved':True,'actor_id':'fixture-user'}})
         package=prepare(path,'initial-package')
         # Declared user-observed defect, explicitly diagnostic/unvalidated; never approval.
@@ -124,7 +139,7 @@ raise SystemExit(0 if ok else 1)
                 'evidence_refs':['repo-1:app.py']}}
         event('contract','implementation-contract',contract)
         subject=read_session(path)['subject'];policy={'protocol':'devflow.review-orchestration/v1','schema_version':1,'enabled':True,
-            'max_attempts':3,'max_elapsed_ms':120000,'max_estimated_cost':spending_limit,'no_progress_window':2,'effect_policy_hash':digest(subject['effect_policy'])}
+            'max_attempts':3,'max_elapsed_ms':ORCHESTRATION_ELAPSED_MS,'max_estimated_cost':spending_limit,'no_progress_window':2,'effect_policy_hash':digest(subject['effect_policy'])}
         event('orchestration','orchestration-configure',{'policy':policy,'now_ms':int(time.time()*1000),'authorization':{
             'approved':True,'actor_id':'fixture-user','policy_hash':digest(policy),'provenance':{'kind':'user-message','ref':'fixture:finite-loop'}}})
         request={'session':True,'implementer':{'host':'codex','actor_id':'writer','estimated_cost':1},
@@ -282,7 +297,7 @@ print(json.dumps(review_driver.advance_orchestration(Path(SESSION),json.loads(Pa
         run=data['runs']['run'];run.update(state_version=1,review_policy=new_review_policy(),
             enforcement={'protocol':'devflow.python-enforcement/v1','policy_version':1},actors={'implementer':'writer'},
             active_attempt={'item_id':'W1','token':'t','status':'active','result':None,'state_version':1},
-            effect_policy={'max_attempts':20,'max_estimated_cost':20,'max_elapsed_ms':120000},effects={},repair_cycles=[],
+            effect_policy={'max_attempts':20,'max_estimated_cost':20,'max_elapsed_ms':ORCHESTRATION_ELAPSED_MS},effects={},repair_cycles=[],
             governing_digest='fixture-governing',review_ids=[],adjudication_ids=[],reviews={},review_packages={},acceptances=[],
             available_gates=['context','specification','planning','build','review','acceptance'],unavailable_gates=[],artifacts={},
             unresolved_findings=[{'id':'retention-bug','item_id':'W1','severity':'important',
@@ -308,7 +323,7 @@ print(json.dumps(review_driver.advance_orchestration(Path(SESSION),json.loads(Pa
             run.update(required_hardening_gates=['lint'],hardening_config={'lint':gate},hardening_config_hash=digest({'lint':gate}),hardening_proofs={})
         run=record_implementation_contract(run,contract)
         policy={'protocol':'devflow.review-orchestration/v1','schema_version':1,'enabled':True,'max_attempts':3,
-            'max_elapsed_ms':120000,'max_estimated_cost':20,'no_progress_window':2,'effect_policy_hash':digest(run['effect_policy'])}
+            'max_elapsed_ms':ORCHESTRATION_ELAPSED_MS,'max_estimated_cost':20,'no_progress_window':2,'effect_policy_hash':digest(run['effect_policy'])}
         run=apply_orchestration(run,'configure',{'policy':policy,'now_ms':int(time.time()*1000),'authorization':{'approved':True,
             'actor_id':'fixture-user','policy_hash':digest(policy),'provenance':{'kind':'user-message','ref':'fixture:finite-loop'}}})
         data['runs']['run']=run;apply_host_event(data,'attach',attachment(project=str(repo.resolve()),binding_id='writer',actor_id='writer'))
