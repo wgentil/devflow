@@ -7,6 +7,8 @@ unavailable for the Claude-only walkthrough.
 """
 import copy
 import json
+import ntpath
+import os
 import subprocess
 import sys
 import unittest
@@ -14,6 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/workflow/scripts'))
+import platform_runners
 from workflow_lib import review_authorizations as auth
 from workflow_lib.store import WorkflowError
 
@@ -39,7 +42,7 @@ def claude_cli(controlled_factory, calls):
     """Synthetic Claude CLI: answers auth/help/version and runs -p turns through the fixture actor."""
     def run(argv, cwd, timeout=30, *, raw=False, env=None, input=None):
         argv = list(argv)
-        if argv and argv[0] == '/fixture/bin/claude':
+        if argv and argv[0] == fixture_host('claude'):
             argv[0] = 'claude'  # the pinned fixture host, matched by name below
         if argv[:3] == ['claude', 'auth', 'status']:
             out = json.dumps({'loggedIn': True, 'email': 'fixture@example.invalid', 'apiProvider': 'firstParty'})
@@ -66,9 +69,14 @@ def claude_cli(controlled_factory, calls):
     return run
 
 
+def fixture_host(host):
+    # Drive-qualified on Windows: Python 3.13+ does not treat a root without a drive as absolute there.
+    return os.path.join(platform_runners.abs_path('/fixture/bin'), host)
+
+
 def fixture_launch(host, project, environment=None):
     # The resolved host; its version comes from the synthetic CLI's --version answer (2.1.300).
-    return {'argv': ['/fixture/bin/' + host], 'identity': {'path': '/fixture/bin/' + host, 'sha256': '0' * 64}}
+    return {'argv': [fixture_host(host)], 'identity': {'path': fixture_host(host), 'sha256': '0' * 64}}
 
 
 _WALKTHROUGH = {}
@@ -123,6 +131,15 @@ def review_receipts(run):
 
 
 class DeclaredEffortReviewerTests(unittest.TestCase):
+    def test_fixture_host_path_is_absolute_on_windows(self):
+        from test_subprocess_env_hardening import _NamedOs
+        # Simulated Windows through the module proxy only (never a global os.name patch); real Windows CI is the native evidence.
+        with patch.object(platform_runners, 'os', _NamedOs('nt')), patch.dict(os.environ, {'SystemDrive': 'C:'}):
+            argv0 = fixture_launch('claude', None)['argv'][0]
+        self.assertTrue(ntpath.isabs(argv0), argv0)
+        if os.name != 'nt':
+            self.assertEqual(fixture_launch('claude', None)['argv'][0], '/fixture/bin/claude')
+
     def test_claude_only_project_completes_item_review_v1(self):
         from workflow_lib.adversarial_reviews import review_coverage
         for layout in (1, 2):
