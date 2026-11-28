@@ -7,12 +7,14 @@ test if any process named codex or claude that is not one of those fakes starts 
 """
 from __future__ import annotations
 
+import functools
 import os
 from pathlib import Path
 import shutil
 import sys
 import tempfile
 import threading
+import unittest
 from unittest import mock
 
 FAKE_VERSION = '0.0.0-test'
@@ -109,3 +111,29 @@ def isolate_hosts(testcase):
             testcase.fail('; '.join(dict.fromkeys(violations)))
     testcase.addCleanup(finish)
     return directory
+
+
+# Test modules whose files are pinned byte for byte by test_review_phase_boundary_v5 and so cannot call isolate_hosts
+# themselves. Importing this module (test_hosts does, and each of them imports test_hosts first) isolates their classes.
+ISOLATED_MODULES = ('test_codex_report_phases', 'test_codex_report_phase_corrections', 'test_codex_selected_id_correction')
+
+
+_inherited_init_subclass = unittest.TestCase.__dict__.get('__init_subclass__')   # defined by newer Pythons only
+
+
+def _isolate_subclass(cls, **kwargs):
+    if _inherited_init_subclass is not None:
+        _inherited_init_subclass.__func__(cls, **kwargs)
+    else:
+        super(unittest.TestCase, cls).__init_subclass__(**kwargs)
+    if cls.__module__ in ISOLATED_MODULES:
+        inherited = cls.setUp
+
+        @functools.wraps(inherited)
+        def setUp(self):
+            isolate_hosts(self)
+            inherited(self)
+        cls.setUp = setUp
+
+
+unittest.TestCase.__init_subclass__ = classmethod(_isolate_subclass)

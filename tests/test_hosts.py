@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+import host_isolation  # noqa: F401  (isolates the pinned Codex report-phase test modules from the real hosts)
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'skills/workflow/scripts'))
 from workflow_lib.hosts import apply_host_event, binding_for_session, validate_binding
 from workflow_lib.host_locators import write_locator, read_locator, locator_path

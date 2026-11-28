@@ -14,13 +14,9 @@ from control_store_fixtures import legacy_root
 import test_codex_report_phases as phases
 import test_review_dispatch as review_fixtures
 import test_hook_body_refs as reports
-from host_isolation import isolate_hosts
 
 
 class CodexReportCorrectionTests(unittest.TestCase):
-    def setUp(self):
-        isolate_hosts(self)
-
     def owned_review(self, initialize, values=None):
         helper = review_fixtures.ReviewDispatchTests()
         self.addCleanup(helper.doCleanups)

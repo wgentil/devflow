@@ -8,12 +8,8 @@ from workflow_lib import adversarial_reviews,native_runtime,sqlite_store,store
 from control_store_fixtures import legacy_root
 import test_codex_report_phases as phases
 import test_codex_report_phase_corrections as fixtures
-from host_isolation import isolate_hosts
 
 class SelectedIdCorrectionTests(unittest.TestCase):
-    def setUp(self):
-        isolate_hosts(self)
-
     def test_selected_surrogate_id_is_lossless_terminal_and_replayable(self):
         selected_id='owned-\ud800-id-\udfff'
         values=[phases.item(selected_id,phases.FINAL,'final_answer')]
