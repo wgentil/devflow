@@ -213,6 +213,8 @@ Membership is reducer-owned: a proposal record that supplies `repo_ids` is refus
 repository joins only through its own proposal. The command records `proposal_version: 2`;
 other versions are refused. Workflow-journal proposals without a version were written before
 membership existed and replay as before: the latest proposing repository replaces the earlier one.
+A new workflow proposal without `proposal_version: 2` is refused with `PROPOSAL_VERSION_REQUIRED`
+by the shared append guard, whatever path submits it.
 
 An approved protected change stays approved after it is committed. `approve-protected-change`
 and every review recording command (run review, PR review, session review) store a
@@ -223,13 +225,16 @@ is equal (the earlier rule), or when its recorded content hash equals the hash o
 observation and every protected path's `HEAD` blob equals its worktree content (including mode and
 symlink target) with no unmerged index stage. Records written before this release carry no
 content hash and match only by `observation_hash`, so they replay unchanged and a commit still
-invalidates them. A review package for a protected change records `protected_content_hashes`; it stays
-current while those hashes match and the approved content is committed unchanged, so editing an
-unprotected file or committing the approved change does not invalidate it. A general code-review package
-keeps whole-worktree staleness. Any change to protected content, or an unmerged stage, still refuses with
-`PROTECTED_CHANGE_BLOCKED`, whose recovery is to propose the protected change again and approve it.
-A new workflow proposal without `proposal_version: 2` is refused with `PROPOSAL_VERSION_REQUIRED`
-by the shared append guard, whatever path submits it.
+invalidates them. A review package records `protected_content_hashes` when a protected change is pending. Only
+protected-disposition acceptance reads it: the independent review of the protected change stays valid
+while those hashes match and the approved content is committed unchanged, so editing an unprotected
+file or committing the approved change does not invalidate it. No general review currency check reads
+it: an item, branch or acceptance code review goes stale on any commit, edit or untracked file as before.
+A content match also requires the record's retained proposal to list the repository and share its
+baseline, and the index to hold exactly the committed blob and mode for each path. A deleted path needs
+no index entry. Any change to protected content, or an unmerged stage, still refuses with
+`PROTECTED_CHANGE_BLOCKED`, whose recovery lists the order: propose the protected change again, prepare a review package and
+record the independent review that disposes the proposed observation, then approve it.
 
 Workflow actions take `--root` and `--input`; mutations require explicit
 `--operation-id` and may use `--expected-version`. `decide` reads persisted state;

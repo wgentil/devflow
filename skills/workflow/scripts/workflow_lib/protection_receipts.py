@@ -20,8 +20,10 @@ def _package_content(package):
     return None
 
 
-def independent_dispositions(subject: dict, hashes: set[str], *, live: bool, content: dict | None = None) -> list[dict]:
-    """``content`` maps repository to the protected content hash a committed-equals-worktree observation now has."""
+def independent_dispositions(subject: dict, hashes: set[str], *, live: bool, content: dict | None = None,
+                           committed: bool = False) -> list[dict]:
+    """``content`` maps repository to the current protected content hash; ``committed`` says every changed protected
+    path is committed equal to its worktree, which lets a protected-change package outlive an unrelated worktree change."""
     wanted = set(content.values()) if content else set()
     from .stored_records import require_package
     from .review_enforcement import review_bindings_current
@@ -49,7 +51,7 @@ def independent_dispositions(subject: dict, hashes: set[str], *, live: bool, con
                     if observations!=protection_observations(subject) and not same_content:continue
             elif live:
                 from .host_completion import package_current
-                if not package_current(subject, package): continue
+                if not package_current(subject, package, skip_worktree=same_content and committed): continue
             elif not review_bindings_current(subject, package, live=False): continue
             accepted.extend({**d, 'protected_content_hash': stamps.get(d.get('observation_hash')), 'actor_id': review['actor_id'], 'invocation_ref': review['invocation_ref'],
                 'implementer_actor': subject.get('actors', {}).get('implementer')} for d in relevant)
@@ -60,10 +62,12 @@ def make_receipts(subject: dict, observations: dict, *, live: bool, content: dic
     """Receipts for current observations. ``content`` (replay only) overrides the protected content hashes of ``observations``."""
     required = {o['observation_hash'] for o in observations.values() if o.get('changed_paths') or o.get('inventory_changed')}
     content = content or {repo_id: protected_content_hash(o) for repo_id, o in observations.items()}
-    independent = independent_dispositions(subject, required, live=live, content=content)
+    committed = all(committed_equals_worktree(o) for o in observations.values() if o.get('changed_paths') or o.get('inventory_changed'))
+    independent = independent_dispositions(subject, required, live=live, content=content, committed=committed)
     receipts = {}
     for repo_id, observation in observations.items():
-        validate_protected_changes(observation, subject.get('protected_authorizations', []), independent)
+        validate_protected_changes(observation, subject.get('protected_authorizations', []), independent,
+            proposals=subject.get('protected_change_proposals', {}), repo_id=repo_id)
         inventory = subject['protected_inventories'][repo_id]
         receipts[repo_id] = {'schema_version': 1, 'repo_id': repo_id,
             'inventory_hash': digest(inventory['inventory']), 'baseline_hash': digest(inventory['baseline']),

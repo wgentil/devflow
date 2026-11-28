@@ -125,17 +125,21 @@ def committed_equals_worktree(observation: dict) -> bool:
         return False
     for entry in entries.values():
         worktree = entry.get('worktree', {})
-        if any(row.get('stage') != '0' for row in entry.get('index_preimages', [])):
+        index = entry.get('index_preimages', [])
+        if any(row.get('stage') != '0' for row in index):
             return False
         commit = entry.get('commit_preimages', [])
         kind = worktree.get('type')
         if kind == 'missing':
-            if commit:
+            if commit or index:  # a staged entry for a path absent from the worktree is not committed content
                 return False
             continue
         if len(commit) != 1 or commit[0].get('content_base64') is None:
             return False
         row = commit[0]
+        # The index must hold exactly the committed blob and mode.
+        if len(index) != 1 or (index[0].get('mode'), index[0].get('object_id')) != (row.get('mode'), row.get('object_id')):
+            return False
         if kind == 'file':
             if row.get('mode') not in ('100644', '100755') or (row['mode'] == '100755') != bool(worktree.get('executable')):
                 return False
@@ -150,7 +154,10 @@ def committed_equals_worktree(observation: dict) -> bool:
     return True
 
 
-def validate_protected_changes(observation: dict, authorizations: list[dict], reviews: list[dict]) -> dict:
+def validate_protected_changes(observation: dict, authorizations: list[dict], reviews: list[dict], *,
+                               proposals: dict | None = None, repo_id: str | None = None) -> dict:
+    """``proposals`` and ``repo_id`` let a record cover this observation by protected content: its retained proposal must
+    list this repository and share this observation's baseline. Without them only an exact observation hash covers."""
     expected = digest({k:v for k,v in observation.items() if k != 'observation_hash'})
     if expected != observation.get('observation_hash'):
         raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Observation hash mismatch.')
@@ -163,6 +170,10 @@ def validate_protected_changes(observation: dict, authorizations: list[dict], re
         recorded = record.get('protected_content_hash')
         if not isinstance(recorded, str) or not recorded:
             return False  # Records without the field match only by observation hash.
+        proposal = (proposals or {}).get(record.get('observation_hash'))
+        if (not isinstance(proposal, dict) or repo_id not in proposal_repo_ids(proposal)
+                or proposal.get('observation', {}).get('before') != observation.get('before')):
+            return False
         if not current:
             current.update(content=protected_content_hash(observation), committed=committed_equals_worktree(observation))
         return current['committed'] and recorded == current['content']

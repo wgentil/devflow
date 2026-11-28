@@ -79,6 +79,11 @@ class RunCommandTests(CommandBase):
             'reason':'actual fixture decision','provenance':{'kind':'user-message','ref':'fixture-message'}}})
         self.assertTrue(again['replayed'])
         self.assertEqual(self.run()['protected_authorizations'][0],approval)
+        # A retry that echoes the stored record, hash included, replays too; a supplied hash is never stored.
+        echoed=self.cli('enforcement','approve-protected-change','--root',self.root,'--operation-id','approval',request={'run_id':'r',
+            'record':{k:v for k,v in approval.items()}})
+        self.assertTrue(echoed['replayed'])
+        self.assertEqual(self.run()['protected_authorizations'],[approval])
 
     def record_run_review(self):
         packages=self.cli('review','package','--root',self.root,'--run-id','r','--role','branch',
@@ -122,6 +127,15 @@ class RunCommandTests(CommandBase):
             'invocation_ref':code['invocation_ref'],'model_invocation_id':code['model_invocation_id'],'tool_available':True},code)
         expected=protected_content_hash(subject['protected_change_proposals'][self.observation_hash]['observation'])
         self.assertEqual(review['protected_content_hashes'],{self.observation_hash:expected})
+        # Replay compares the stamp: a forged value is refused, an absent one (older record) is tolerated.
+        import copy
+        from workflow_lib.store import _apply_event,_empty
+        def replay(record):
+            state=_empty();state['data']['runs']={'r':copy.deepcopy(subject)}
+            _apply_event(state,{'kind':'review.recorded','payload':{'run_id':'r','review':record}},replay=True)
+        replay(review)
+        replay({k:v for k,v in review.items() if k!='protected_content_hashes'})
+        with self.assertRaises(WorkflowError):replay({**review,'protected_content_hashes':{self.observation_hash:'f'*64}})
 
 
 class SessionCommandTests(CommandBase):
@@ -155,10 +169,14 @@ class SessionCommandTests(CommandBase):
                 'provenance':{'kind':'user-message','ref':'fixture-message'}}})
         event('source','observe-source',source_observation(read_session(path)['subject']))
         package=prepare(path,'package')
-        review=record_review(path,{'actor_id':'fixture-reviewer','invocation_ref':'fixture-call','package_hash':package['package_hash'],
+        review=record_review(path,{'protected_content_hashes':{'forged':'client-supplied'},'actor_id':'fixture-reviewer','invocation_ref':'fixture-call','package_hash':package['package_hash'],
             'verdict':'pass','findings':[],'protected_dispositions':[{'observation_hash':observation['observation_hash'],'verdict':'pass'}],
             'execution_inapplicable':{'reason':'Prose wording changed.','evidence_refs':['package:'+package['package_hash']]}},'review')
         self.assertEqual(review['protected_content_hashes'],{observation['observation_hash']:protected_content_hash(observation)})
+        plain=record_review(path,{'protected_content_hashes':{'forged':'client-supplied'},'actor_id':'fixture-reviewer-2',
+            'invocation_ref':'fixture-call-2','package_hash':package['package_hash'],'verdict':'pass','findings':[],
+            'execution_inapplicable':{'reason':'Prose wording changed.','evidence_refs':['package:'+package['package_hash']]}},'review-2')
+        self.assertNotIn('protected_content_hashes',plain)  # a client-supplied stamp is never kept
         git(repo,'add','-A');git(repo,'commit','-qm','commit the approved wording')
         (repo/'other.txt').write_text('unprotected edit')
         event('moved','observe-source',source_observation(read_session(path)['subject']))
@@ -167,6 +185,56 @@ class SessionCommandTests(CommandBase):
         (repo/'README').write_text('different wording')
         with self.assertRaises(WorkflowError) as caught:assert_protection_current(subject)
         self.assert_refusal_recovers(caught.exception)
+
+
+class RedAfterCommitTests(CommandBase):
+    """AUT-6: commit the approved runner, stub the item files, record RED through the build-work command."""
+    def test_red_after_committing_the_approved_runner_records_a_proof(self):
+        from workflow_lib.protected_changes import snapshot_protected
+        from workflow_lib.document_units import digest
+        self.repository(['runner.py','app_w1.py'])
+        (self.repo/'tests').mkdir();(self.repo/'tests/W1.py').write_text('def check(value): return value == 1\n')
+        (self.repo/'runner.py').write_text('print("original runner")\n')
+        git(self.repo,'add','.');git(self.repo,'commit','-qm','tests and runner')
+        self.root=self.base/'control'
+        inventory={'paths':['runner.py'],'governing_digest':'g'}
+        run={'id':'r','status':'active','state_version':1,'governing_digest':'g','actors':{'implementer':'implementer'},
+             'enforcement':{'protocol':'devflow.python-enforcement/v1','policy_version':1},
+             'repositories':{'repo':{'location':str(self.repo)}},
+             'protected_inventories':{'repo':{'inventory':inventory,'baseline':snapshot_protected(self.repo,inventory)}},
+             'plan':{'spec_hash':'spec','work_items':[{'id':'W1','kind':'code','repo_id':'repo','dependencies':[],
+                                    'requirement_ids':['R1'],'verification_inputs':['runner.py','tests/W1.py'],
+                                    'verification_target_ids':['W1.target'],
+                                    'acceptance_criteria':[{'kind':'code-test','text':'W1 passes'}]}]},
+             'items':{'W1':{'status':'pending','attempts':[{'token':'t'}]}},'active_attempt':{'token':'t','item_id':'W1','state_version':1},
+             'verification_proofs':{},'verifier_proofs':{}}
+        store.transact(self.root,0,'seed',{'kind':'fixture','payload':{'runs':{'r':run},'repositories':run['repositories']}})
+        (self.repo/'runner.py').write_text('import json,sys\nfrom pathlib import Path\nsrc=Path("app_w1.py").read_text()\nok="return 1" in src\n'
+            'print(json.dumps({"schema":"devflow-test-report-v2","tests":[{"id":"W1.target","outcome":"passed" if ok else "failed","failure_phase":None if ok else "test-assertion"}]}))\nsys.exit(0 if ok else 1)\n')
+        self.cli('enforcement','propose-protected-change','--root',self.root,'--operation-id','proposal',
+                 request={'run_id':'r','record':{'repo_id':'repo'}})
+        observation_hash=next(iter(store.read_state(self.root)['data']['runs']['r']['protected_change_proposals']))
+        self.cli('enforcement','approve-protected-change','--root',self.root,'--operation-id','approval',request={'run_id':'r',
+            'record':{'repo_id':'repo','observation_hash':observation_hash,'approved':True,'actor_id':'fixture-user',
+            'reason':'approve the runner','provenance':{'kind':'user-message','ref':'fixture-message'}}})
+        head=git(self.repo,'rev-parse','HEAD').decode().strip()
+        package=self.cli('review','package','--root',self.root,'--run-id','r','--role','branch','--repositories-json',
+            json.dumps({'repo':{'location':str(self.repo),'base':head,'head':head}}),'--operation-id','package')['package']
+        self.cli('review','record','--root',self.root,'--run-id','r','--package-hash',package['package_hash'],'--actor-id','reviewer',
+            '--invocation-ref','independent://1','--tool-available','--operation-id','record','--report-json',json.dumps({
+                'package_hash':package['package_hash'],'verdict':'block','findings':[],  # only the disposition binds here
+                'protected_dispositions':[{'observation_hash':observation_hash,'verdict':'pass'}]}))
+        git(self.repo,'add','-A');git(self.repo,'commit','-qm','commit the approved runner')
+        (self.repo/'app_w1.py').write_text('def value(): raise NotImplementedError\n')  # stubbed item file, uncommitted
+        result=subprocess.run([sys.executable,str(ROOT/'skills/workflow/scripts/run.py'),'build','verify','--root',str(self.root),
+            '--run-id','r','--attempt-id','t','--phase','red','--argv-json',json.dumps([sys.executable,'-B','runner.py','tests/W1.py']),
+            '--test-path','tests/W1.py','--test-path','runner.py','--target-id','W1.target','--operation-id','red'],
+            capture_output=True,text=True,timeout=120)
+        self.assertNotIn('PROTECTED_CHANGE_BLOCKED',result.stdout+result.stderr)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        proof=json.loads(result.stdout)
+        self.assertTrue(proof.get('id'),proof)
+        self.assertIn(proof['id'],store.read_state(self.root)['data']['runs']['r']['verification_proofs'])
 
 
 if __name__=='__main__':unittest.main()

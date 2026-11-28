@@ -114,7 +114,8 @@ class CommittedApprovalTests(CommitBase):
         from workflow_lib.recovery import attach
         attached=attach('PROTECTED_CHANGE_BLOCKED',caught.exception.details,test_refusal_recovery.CTX)
         argvs=[e['argv'] for e in attached['recovery'] if 'argv' in e]
-        self.assertIn('propose-protected-change',argvs[0]);self.assertIn('approve-protected-change',argvs[1])
+        self.assertIn('propose-protected-change',argvs[0]);self.assertIn('approve-protected-change',argvs[-1])
+        self.assertEqual([a[:2] for a in argvs[1:-1]],[['review','package'],['review','record']])  # independent review between
         for entry in attached['recovery']:
             test_refusal_recovery.RefusalRecoveryTests.assert_entry_parses(self,entry)
 
@@ -135,14 +136,29 @@ class CommittedApprovalTests(CommitBase):
         (self.repo/'code.py').write_text('x=1');self.commit_all('change code')
         self.assertFalse(package_current(self.renew_source(subject),package))
 
-    def test_protected_change_package_is_current_only_while_content_matches(self):
+    def test_unprotected_code_edit_after_the_commit_makes_a_code_review_stale(self):
         from workflow_lib.host_completion import package_current
+        from workflow_lib.gates import _review_snapshot_current
         subject=self.approve(self.fixture())
         package=subject['review_packages']['package-1']
-        self.assertTrue(package_current(subject,package))
-        self.commit_all();self.assertTrue(package_current(self.renew_source(subject),package))
-        (self.repo/'a.py').write_text('assert False')
-        self.assertFalse(package_current(self.renew_source(subject),package))
+        self.commit_all()
+        (self.repo/'implementation.py').write_text('unreviewed = True')  # code the review never saw
+        moved=self.renew_source(subject)
+        self.assertFalse(package_current(moved,package))
+        self.assertFalse(_review_snapshot_current(moved,moved['reviews']['item'][0],True))
+
+    def test_protected_disposition_is_still_accepted_after_the_commit_when_content_matches(self):
+        from workflow_lib.enforcement_live import protection_observations
+        from workflow_lib.protection_receipts import independent_dispositions
+        from workflow_lib.protected_changes import protected_content_hash
+        subject=self.approve(self.fixture())
+        self.commit_all();(self.repo/'implementation.py').write_text('unreviewed = True')
+        moved=self.renew_source(subject)
+        observations=protection_observations(moved)
+        content={k:protected_content_hash(o) for k,o in observations.items()}
+        accepted=independent_dispositions(moved,set(),live=True,content=content,committed=True)
+        self.assertEqual([d['actor_id'] for d in accepted],['reviewer'])
+        self.assertEqual(independent_dispositions(moved,set(),live=True,content=content,committed=False),[])
 
     def test_unprotected_edit_without_the_content_rule_invalidates_an_old_package(self):
         subject=self.approve(self.fixture())
@@ -167,7 +183,6 @@ class CommittedApprovalTests(CommitBase):
         self.assertEqual(set(receipts),{'repo-a','repo-b'})
 
     def test_repository_without_its_own_proposal_is_still_refused_after_commit(self):
-        from workflow_lib.enforcement_events import apply_enforcement
         from workflow_lib.protection_receipts import validate_receipts
         subject=self.approve(self.fixture())
         only_a=copy.deepcopy(subject)
@@ -175,9 +190,18 @@ class CommittedApprovalTests(CommitBase):
                                               for k,p in only_a['protected_change_proposals'].items()}
         self.commit_all()
         moved=self.renew_source(only_a)
-        receipts=self.receipts(moved)
-        with self.assertRaises(WorkflowError) as caught:validate_receipts(moved,receipts)
-        self.assertEqual(caught.exception.code,'PROTECTION_RECEIPT_REQUIRED')
+        with self.assertRaises(WorkflowError) as caught:self.receipts(moved)  # make_receipts itself refuses the unlisted repository
+        self.assertEqual(caught.exception.code,'PROTECTED_CHANGE_BLOCKED')
+        with self.assertRaises(WorkflowError) as replay:validate_receipts(moved,{'repo-a':{},'repo-b':{}})
+        self.assertEqual(replay.exception.code,'PROTECTION_RECEIPT_REQUIRED')
+
+    def test_proposal_with_another_baseline_does_not_cover_by_content(self):
+        subject=self.approve(self.fixture())
+        for proposal in subject['protected_change_proposals'].values():
+            proposal['observation']={**proposal['observation'],'before':{**proposal['observation']['before'],'inventory_hash':'other'}}
+        self.commit_all()
+        with self.assertRaises(WorkflowError) as caught:self.receipts(self.renew_source(subject))
+        self.assertEqual(caught.exception.code,'PROTECTED_CHANGE_BLOCKED')
 
     def test_earlier_proposals_replay_unchanged(self):
         subject=self.approve(self.fixture(),stamp=False,review_stamp=False,version=None)
@@ -256,6 +280,32 @@ class ContentIdentityTests(CommitBase):
         self.assertEqual(self.hashes(self.observed(subject)),(retargeted[0],True))
         (self.repo/'b.py').write_text('assert False')  # the referent content is part of the identity
         self.assertNotEqual(self.hashes(self.observed(subject))[0],retargeted[0])
+
+    def test_staged_index_blob_differing_from_head_refuses(self):
+        subject=self.fixture();self.commit_all()  # worktree equals HEAD; now stage a different blob
+        self.assertTrue(self.hashes(self.observed(subject))[1])
+        blob=subprocess.run(['git','hash-object','-w','--stdin'],cwd=self.repo,input=b'staged different',check=True,capture_output=True).stdout.decode().strip()
+        git(self.repo,'update-index','--cacheinfo','100644,'+blob+',a.py')
+        self.assertFalse(self.hashes(self.observed(subject))[1])
+
+    def test_staged_entry_for_a_path_missing_from_the_worktree_refuses(self):
+        from workflow_lib.protected_changes import snapshot_protected
+        subject=self.fixture();self.commit_all()  # every other protected path is committed equal to its worktree
+        row=subject['protected_inventories']['repo-a'];row['inventory']['paths'].append('new.conf')
+        row['baseline']=snapshot_protected(self.repo,row['inventory'])
+        self.assertTrue(self.hashes(self.observed(subject))[1])
+        (self.repo/'new.conf').write_text('x');git(self.repo,'add','new.conf');(self.repo/'new.conf').unlink()
+        self.assertFalse(self.hashes(self.observed(subject))[1])
+
+    def test_recorded_git_mode_must_match_the_worktree_mode_on_every_platform(self):
+        subject=self.fixture()
+        git(self.repo,'update-index','--chmod=+x','a.py');git(self.repo,'commit','-qm','record mode 755')
+        entry=self.observed(subject)['after']['entries']['a.py']
+        self.assertEqual(entry['commit_preimages'][0]['mode'],'100755')
+        self.assertFalse(self.hashes(self.observed(subject))[1])  # the worktree file never gained the bit
+        git(self.repo,'update-index','--chmod=-x','a.py');git(self.repo,'commit','-qm','record mode 644')
+        self.assertEqual(self.observed(subject)['after']['entries']['a.py']['commit_preimages'][0]['mode'],'100644')
+        self.assertTrue(self.hashes(self.observed(subject))[1])
 
     def test_unmerged_index_stage_is_never_equal(self):
         subject=self.fixture()

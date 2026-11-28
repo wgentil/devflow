@@ -380,7 +380,7 @@ def record_review(path,report,operation_id):
             need(parsed['outcomes']==integrity['outcomes'] and parsed['classification']==integrity['classification'],'Retained raw report differs from proof.')
     from .protected_changes import stamp_protected_dispositions
     stamps=stamp_protected_dispositions(state['subject'],report.get('protected_dispositions'))
-    stored={**report,'protected_content_hashes':stamps} if stamps else report
+    stored={**{k:v for k,v in report.items() if k!='protected_content_hashes'},**({'protected_content_hashes':stamps} if stamps else {})}  # a client-supplied stamp is never kept
     _commit(path,state,operation_id,'session-review',{'review':stored},client=report,kind='review')
     from .review_sessions import read_session
     return next(r for r in read_session(path)['subject']['reviews']['session'] if r['review_id']==digest(stored))

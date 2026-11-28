@@ -186,9 +186,11 @@ def dispatch(parsed):
         prior = operation_lookup(Path(parsed.root), parsed.operation_id)
         if prior:
             previous = prior.get('payload', {}).get('request', {})
+            # The recorded hash is entry-point owned: a retry is compared without it, whether or not it supplies one.
             stripped = {k: v for k, v in previous.get('record', {}).items() if k != 'protected_content_hash'}
+            requested = {k: v for k, v in request.get('record', {}).items() if k != 'protected_content_hash'}
             if (prior.get('kind') != 'domain.enforcement.approve-protected-change'
-                    or previous.get('run_id') != request.get('run_id') or stripped != request.get('record')):
+                    or previous.get('run_id') != request.get('run_id') or stripped != requested):
                 raise WorkflowError('OPERATION_CONFLICT', 'Operation belongs to another protected-change approval.')
             return commit(parsed, prior['kind'], previous)
         state = read_current(Path(parsed.root), run_id=request['run_id'])
