@@ -31,7 +31,7 @@ from workflow_lib.telemetry import record_offload  # noqa: E402
 from workflow_lib.gates import (accept_requirements, amend_item, discard_run, gate_status,
                                 park_finding, resolve_finding, waive_finding)  # noqa: E402
 from workflow_lib.reviews import record_adjudication  # noqa: E402
-from workflow_lib.limits import settings_for, effective_limit, validate_limit_value  # noqa: E402
+from workflow_lib.limits import settings_for, effective_limit, effective_limits, validate_limit_value  # noqa: E402
 from workflow_lib.human_approvals import record_human_approval, require_human_approval, approval_key  # noqa: E402
 from commands import dispatch as dispatch_command_group  # noqa: E402
 from commands import register_commands as register_command_groups  # noqa: E402
@@ -703,7 +703,12 @@ def main(argv: list[str] | None = None) -> int:
             run = state["data"].get("runs", {}).get(parsed.run_id)
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
-            result = run_summary(run,control_root=Path(parsed.root),settings=settings_for(state["data"]))
+            settings = settings_for(state["data"])
+            result = {**run_summary(run,control_root=Path(parsed.root)), "limits": effective_limits(settings, run)}
+            if settings.get("uncommitted"):
+                result["limits_settings_uncommitted"] = True
+            if settings.get("unavailable"):
+                result["limits_settings_unavailable"] = settings["reason"]
         elif parsed.command == "run" and parsed.run_command == "brief":
             root = Path(parsed.root).expanduser().resolve()
             from workflow_lib.context_preparation import read_context_state
@@ -806,8 +811,13 @@ def main(argv: list[str] | None = None) -> int:
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
             # Every limit check happens here, never in a reducer: replay stores the recorded value.
+            if run.get("status") != "active":
+                raise WorkflowError("RUN_NOT_ACTIVE", f"run {parsed.run_id} is {run.get('status')}; limits change only on an active run")
             validate_limit_value(parsed.limit, parsed.value)
             settings = settings_for(state["data"])
+            if settings.get("unavailable"):
+                raise WorkflowError("SETTINGS_UNAVAILABLE", "The project value is unknown, so an override cannot be checked: "
+                                    + settings["reason"], {"reason": settings["reason"]})
             if parsed.value > effective_limit(parsed.limit, settings=settings)["value"]:
                 require_human_approval(run, "limit-override",
                                        {"run_id": parsed.run_id, "limit": parsed.limit, "value": parsed.value})

@@ -757,11 +757,11 @@ in the committed file `docs/devflow-settings.json` (see
 "limits": {"context.brief_max_bytes": 131072}}`. A change is an ordinary
 reviewed commit and needs no DevFlow approval. DevFlow reads the file from
 `HEAD` of the specification repository; a working-tree edit that is not
-committed is ignored and run status reports `limits_settings_uncommitted`. A
+committed is ignored and run status reports `limits_settings_uncommitted`. If the repository or git cannot be read, status applies defaults and reports `limits_settings_unavailable`, and `run set-limit` refuses with `SETTINGS_UNAVAILABLE`. A
 malformed file refuses with `SETTINGS_INVALID` naming the field, and a value
 above a limit's hard bound refuses with `LIMIT_ABOVE_HARD_BOUND`.
 
-`run status` lists every effective limit with its source (`default`, `project`
+`run status` (and only it) lists every effective limit with its source (`default`, `project`
 or `run-override`) and the setting that changes it. To exceed the project value
 for one run, a human records an approval, then sets the limit. The approval
 file is `{"kind": "limit-override", "subject": {"run_id": ..., "limit": ...,
@@ -773,7 +773,7 @@ python3 skills/workflow/scripts/run.py run approve --root "$ROOT" --run-id "$RUN
 python3 skills/workflow/scripts/run.py run set-limit --root "$ROOT" --run-id "$RUN" --limit context.brief_max_bytes --value 200000 --operation-id limit-1
 ```
 
-Without the approval, `run set-limit` refuses with `HUMAN_APPROVAL_REQUIRED`. A
+A refused submission fails with `HUMAN_APPROVAL_INVALID` and a `reason` (for example `WAIVER_PROVENANCE_REQUIRED`, `WAIVER_INDEPENDENCE_REQUIRED`, `ACTOR_MISSING`, `ACTOR_IS_REVIEWER`) and records nothing. Without the approval, `run set-limit` refuses with `HUMAN_APPROVAL_REQUIRED`. A
 value at or below the project value needs none.
 
 ## Unavailable native review evidence

@@ -86,7 +86,11 @@ def _validated(document):
             raise _invalid(field, f'{name!r} is not a registered limit')
         if type(value) is not int or value < 1:
             raise _invalid(field, 'the value must be a positive integer')
-        validate_limit_value(name, value)
+        try:
+            validate_limit_value(name, value)
+        except WorkflowError as exc:
+            exc.details.update({'path': SETTINGS_PATH, 'field': field})
+            raise
     review = document.get('review', {})
     if not isinstance(review, dict):
         raise _invalid('review', 'review must be an object')
@@ -96,21 +100,38 @@ def _validated(document):
     return document
 
 
+def _unavailable(reason):
+    return {'unavailable': True, 'reason': reason}
+
+
+def _git(repo, *args):
+    return subprocess.run(['git', *args], cwd=repo, capture_output=True, env=minimal_env())
+
+
 def load_project_settings(repo: Path) -> dict:
-    """The settings committed at HEAD. A working-tree copy that differs is ignored and reported as ``uncommitted``."""
+    """The settings committed at HEAD. A working-tree copy that differs is ignored and reported as ``uncommitted``.
+
+    A repository or git that cannot be read returns ``{'unavailable': True, 'reason': ...}``; a path that is simply
+    not in HEAD means no project settings (``{}``)."""
     repo = Path(repo)
-    result = subprocess.run(['git', 'cat-file', 'blob', f'HEAD:{SETTINGS_PATH}'], cwd=repo, capture_output=True,
-                            env=minimal_env())
-    committed = result.stdout if result.returncode == 0 else None
+    if not repo.is_dir():
+        return _unavailable('the repository location is not a readable directory')
     try:
-        working = (repo / SETTINGS_PATH).read_bytes()
-    except OSError:
-        working = None
-    differs = working != committed
-    if committed is None:
-        return {'uncommitted': True} if differs else {}
+        listing = _git(repo, 'ls-tree', '--name-only', 'HEAD', '--', SETTINGS_PATH)
+        if listing.returncode != 0:
+            return _unavailable('git cannot read HEAD in the repository (not a repository or no commit)')
+        working_exists = (repo / SETTINGS_PATH).is_file()
+        if not listing.stdout.strip():
+            return {'uncommitted': True} if working_exists else {}
+        blob = _git(repo, 'cat-file', 'blob', f'HEAD:{SETTINGS_PATH}')
+        if blob.returncode != 0:
+            return _unavailable('git cannot read the committed settings file')
+        # git applies its line-ending filters, so core.autocrlf checkouts are not reported as edits.
+        differs = _git(repo, 'diff', '--quiet', 'HEAD', '--', SETTINGS_PATH).returncode != 0
+    except OSError as exc:
+        return _unavailable(f'git could not run ({exc.__class__.__name__})')
     try:
-        document = json.loads(committed.decode('utf-8'))
+        document = json.loads(blob.stdout.decode('utf-8'))
     except (UnicodeDecodeError, ValueError) as exc:
         raise _invalid('', f'the committed file is not valid JSON ({exc})') from exc
     settings = dict(_validated(document))
@@ -123,8 +144,12 @@ def settings_for(data: dict) -> dict:
     """Settings from the specification pair's repository, else none."""
     pair = data.get('spec_pair')
     repo_id = pair.get('repo_id') if isinstance(pair, dict) else None
-    location = (data.get('repositories') or {}).get(repo_id, {}).get('location') if repo_id else None
-    return load_project_settings(Path(location)) if isinstance(location, str) and location else {}
+    if not repo_id:
+        return {}
+    location = (data.get('repositories') or {}).get(repo_id, {}).get('location')
+    if not isinstance(location, str) or not location:
+        return _unavailable(f'repository {repo_id!r} has no registered location')
+    return load_project_settings(Path(location))
 
 
 def effective_limit(name: str, *, settings: dict | None = None, run: dict | None = None) -> dict:
