@@ -1122,7 +1122,9 @@ def _guard_transaction(state: dict, event: dict) -> None:
         binding = validate_binding(state['data'],guard['binding_id'],guard['revision'])
         if guard.get('release'):
             from .releases import release_descriptor, check_release
-            require(check_release(binding['release'],release_descriptor(),1)['status']=='allow', 'Installed helper differs from attached release; reload and refresh.', 'RELEASE_MISMATCH')
+            parity = check_release(binding['release'],release_descriptor(),1,binding=binding)
+            if parity['status'] != 'allow':
+                raise WorkflowError('RELEASE_MISMATCH', 'Installed helper differs from attached release; reload and refresh. ' + parity['message'], parity)
         from .review_evidence import event_request
         request = event_request(event)
         if binding['role'] != 'implementer':

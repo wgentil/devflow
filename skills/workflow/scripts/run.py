@@ -385,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
             from workflow_lib.hosts import validate_binding
             bound=validate_binding(read_command(Path(parsed.root), parsed)['data'],parsed.mutation_binding_id,parsed.binding_revision)
             from workflow_lib.releases import release_descriptor, check_release
-            parity=check_release(bound['release'],release_descriptor(),1)
+            parity=check_release(bound['release'],release_descriptor(),1,binding=bound)
             if parity['status'] != 'allow':raise WorkflowError('RELEASE_MISMATCH',parity['message'],parity)
             HOST_CONTEXT.set({'binding_id':parsed.mutation_binding_id,'revision':parsed.binding_revision,'release':bound['release']})
         if getattr(parsed, "root", None):

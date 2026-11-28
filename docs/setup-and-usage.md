@@ -49,6 +49,12 @@ start a new session or reload plugins. For Codex, run `codex plugin marketplace
 upgrade devflow-marketplace` and select the new version in the plugin browser
 or run `codex plugin add devflow@devflow-marketplace`. Align the installations
 before a cross-host handoff; DevFlow checks exact installed release parity.
+If a session then refuses with `RELEASE_MISMATCH`, the refusal lists the files that
+were added, removed or changed since the session attached, any stray `.orig`,
+`.rej`, `.bak` or `~` files and both versions. Restore those files, run the CLI of
+the matching install it names, or reload and refresh the attachment (`host attach`
+with `"refresh": true`) to re-bind the session to the current install. See
+[hosts](hosts.md).
 For source development, `claude --plugin-dir` loads a local checkout for one
 session as described in the optional
 [developer guide](developer-cli.md#local-claude-package-check).

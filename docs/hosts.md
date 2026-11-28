@@ -32,6 +32,23 @@ Invoke workflow from the project after enabling the plugin. Capture the loaded
 release when reading workflow instructions; after an upgrade, reload/restart and
 explicitly refresh attachment. Unknown loaded release blocks attachment/handoff.
 
+Attach also records a per-file digest manifest (`release_manifest`) over the same
+files the release identity hashes. Bindings recorded before this field existed
+replay unchanged and still report the fingerprint mismatch, without file names.
+A `RELEASE_MISMATCH` refusal then says exactly what changed: the `added`,
+`removed` and `changed` package paths, stray backup files (`*.orig`, `*.rej`,
+`*.bak`, `*~`), the loaded and installed versions, and `matching_package_root`
+when the binding's recorded install still has the loaded release. The refusal's
+`blocker_ids` and `recovery` (also on the hook decision) name the ways out:
+restore the listed files, run the CLI at `matching_package_root`, or refresh the
+attachment with `host attach --file <attach.json> --loaded-release <descriptor>`
+where the attach file carries the binding's identity, its `revision` and
+`"refresh": true`; the loaded descriptor is the current install's, so the
+binding re-binds to it. Building the explanation never raises: a missing
+manifest, unreadable file or missing root gives a partial explanation. A prompt
+event does not run the release check, so it never raises `RELEASE_MISMATCH`; a
+task-completion check refuses with it.
+
 Codex uses explicit completion checks. Claude's completion adapter is implemented
 and has passed a real local-load smoke. Isolated Codex and Claude marketplace
 installs succeeded for earlier releases. Scoped native model workers also passed

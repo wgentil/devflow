@@ -120,8 +120,8 @@ def _dispatch(parsed):
         from workflow_lib.hosts import validate_binding
         from workflow_lib.releases import check_release, release_descriptor
         state=read_host(Path(parsed.root),binding_id=getattr(parsed,'binding_id',None),host=getattr(parsed,'host',None),session_id=getattr(parsed,'session_id',None),operation_id=getattr(parsed,'operation_id',None),request=locals().get('request'));binding=validate_binding(state['data'],parsed.binding_id,parsed.revision)
-        parity=check_release(binding['release'],release_descriptor(),1)
-        if parity['status']!='allow':raise WorkflowError('RELEASE_MISMATCH',parity['message'])
+        parity=check_release(binding['release'],release_descriptor(),1,binding=binding)
+        if parity['status']!='allow':raise WorkflowError('RELEASE_MISMATCH',parity['message'],parity)
         from workflow_lib.native_runtime import discover, probe
         if parsed.host_command=='model-probe':return probe(Path(parsed.root),binding,parsed.stage,parsed.refresh,estimated_cost=parsed.estimated_cost,operation_id=parsed.operation_id)
         return discover(Path(parsed.root),binding,parsed.refresh,data=state['data'])
@@ -207,8 +207,9 @@ def _dispatch(parsed):
         target = request if parsed.host_command in {'attach','legacy-adopt'} else request['destination']
         target['project_dir'] = str(discover_project(Path(target['project_dir'])))
         target['release'] = installed
-        from workflow_lib.releases import PACKAGE_ROOT
+        from workflow_lib.releases import PACKAGE_ROOT, release_manifest
         target['package_root'] = str(PACKAGE_ROOT)
+        target['release_manifest'] = release_manifest()
         if parsed.host_command == 'handoff-accept':
             state = read_host(Path(parsed.root),binding_id=getattr(parsed,'binding_id',None),host=getattr(parsed,'host',None),session_id=getattr(parsed,'session_id',None),operation_id=getattr(parsed,'operation_id',None),request=locals().get('request'))
             prepared = state['data'].get('host_handoffs', {}).get(request['handoff_id'], {})
@@ -233,7 +234,7 @@ def _dispatch(parsed):
         from workflow_lib.releases import release_descriptor, check_release
         state=read_host(Path(parsed.root),binding_id=getattr(parsed,'binding_id',None),host=getattr(parsed,'host',None),session_id=getattr(parsed,'session_id',None),operation_id=getattr(parsed,'operation_id',None),request=locals().get('request'))
         bound=validate_binding(state['data'],request['binding_id'],request.get('revision'))
-        parity=check_release(bound['release'],release_descriptor(),1)
+        parity=check_release(bound['release'],release_descriptor(),1,binding=bound)
         if parity['status'] != 'allow':raise WorkflowError('RELEASE_MISMATCH',parity['message'],parity)
 
     if parsed.host_command == 'model-receipt':

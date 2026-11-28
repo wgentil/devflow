@@ -322,8 +322,8 @@ def invoke(root,request,operation_id):
     # Checked after the replay lookups, so an exact retry of a recorded invocation survives a lowered limit.
     native_prompt_check(len(prompt.encode()),settings=settings_for(data),run=data['runs'].get(binding['run_id']))
     binding=validate_binding(data,request['binding_id'],request['revision'])
-    parity=check_release(binding['release'],release_descriptor(),1)
-    if parity['status']!='allow':raise WorkflowError('RELEASE_MISMATCH',parity['message'])
+    parity=check_release(binding['release'],release_descriptor(),1,binding=binding)
+    if parity['status']!='allow':raise WorkflowError('RELEASE_MISMATCH',parity['message'],parity)
     if stage not in policy()['stages']:raise WorkflowError('PROFILE_UNAVAILABLE','Known native stage required.')
     if request.get('execution_path', 'isolated-native') != 'isolated-native':
         raise WorkflowError('NATIVE_PATH_INVALID', 'Use interactive delegation preparation for interactive paths.')

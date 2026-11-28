@@ -64,8 +64,8 @@ def check_completion(state: dict, binding: dict, task_id: str, live: bool = True
     if not task:return _decision('inactive','TASK_UNMAPPED')
     if installed_release is not None:
         from .releases import check_release
-        parity=check_release(binding['release'],installed_release,1)
-        if parity['status'] != 'allow':return _decision('block','RELEASE_MISMATCH',message=parity['message'],parity=parity)
+        parity=check_release(binding['release'],installed_release,1,binding=binding)
+        if parity['status'] != 'allow':return _decision('block','RELEASE_MISMATCH',message=parity['message'],parity=parity,recovery=parity['recovery'])
     try:
         current=validate_binding(state,binding['binding_id'],task['revision'])
         if binding['revision'] != current['revision'] or task['binding_id'] != current['binding_id']:

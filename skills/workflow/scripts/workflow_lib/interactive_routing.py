@@ -32,8 +32,8 @@ def prepare_delegation(root: Path, request: dict, host_context: dict | None = No
     root = Path(root).resolve()
     data = read_host(root,request=request)['data']
     binding = validate_binding(data, request.get('binding_id'), request.get('revision'))
-    parity = check_release(binding['release'], release_descriptor(), 1)
-    if parity['status'] != 'allow': raise WorkflowError('RELEASE_MISMATCH', parity['message'])
+    parity = check_release(binding['release'], release_descriptor(), 1, binding=binding)
+    if parity['status'] != 'allow': raise WorkflowError('RELEASE_MISMATCH', parity['message'], parity)
     stage = request.get('stage')
     if stage not in policy()['stages']: raise WorkflowError('PROFILE_UNAVAILABLE', 'Known stage required.')
     identifier, prompt = request.get('invocation_id'), request.get('prompt')
