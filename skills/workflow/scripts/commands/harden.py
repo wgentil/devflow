@@ -8,6 +8,7 @@ from workflow_lib.hardening import verify_gate, repository_schedule, resolve_gat
 from workflow_lib.evidence import repository_fingerprint
 from workflow_lib.gate_reports import normalize_contract
 from workflow_lib.journal_domains import digest
+from workflow_lib.limits import LIMITS, bound_error, effective_limit, limit_at
 from workflow_lib.store import WorkflowError, unresolved_gate_runner
 from workflow_lib.subprocess_env import gate_env, is_noop_command, minimal_env, resolve_command, runner_identity
 
@@ -43,7 +44,38 @@ def dispatch(parsed):
     return result
 
 
-def _configure_runners(parsed, request):
+GATE_TIMEOUT = 'gate.timeout_seconds'
+
+
+def _gate_timeouts(parsed, request):
+    """Check each gate's ``timeout_seconds`` here, at the entry point, and say which value to record.
+
+    A given value must be an integer from 1 to the hard bound (the effective value is the default for a gate that
+    gives none, not a ceiling). A gate that gives none and whose effective value comes from a project setting or a
+    run override records that value in the request, so replay never reads the settings again. The journal reducer
+    keeps only the fixed 1 to 1,200 shape check. A malformed committed settings file refuses (SETTINGS_INVALID);
+    settings that are unavailable or uncommitted leave the default."""
+    repositories = {}
+    if parsed.root:
+        try:
+            repositories = read_command(Path(parsed.root), parsed, family='harden', request=request)['data'].get('repositories', {})
+        except WorkflowError:
+            repositories = {}
+    recorded = {}
+    for identifier, config in request['gates'].items():
+        location = repositories.get(config.get('repo_id'), {}).get('location')
+        effective = limit_at(GATE_TIMEOUT, Path(location)) if location else effective_limit(GATE_TIMEOUT)
+        if 'timeout_seconds' in config:
+            value = config['timeout_seconds']
+            if type(value) is not int or not 1 <= value <= LIMITS[GATE_TIMEOUT].hard_max:
+                raise bound_error('INVALID_GATE_TIMEOUT', GATE_TIMEOUT, value, effective,
+                                  f'timeout_seconds must be an integer from 1 through {LIMITS[GATE_TIMEOUT].hard_max}')
+        elif effective['source'] != 'default':
+            recorded[identifier] = effective['value']
+    return recorded
+
+
+def _configure_runners(parsed, request, recorded=None):
     """Refuse no-op gates and record which command[0] resolves to and its sha256 (GATE-3).
 
     A command that does not resolve to a readable file is refused (GATE_RUNNER_UNRESOLVED); the shared append
@@ -55,8 +87,12 @@ def _configure_runners(parsed, request):
         if isinstance(command, list) and command and all(isinstance(a, str) for a in command) and is_noop_command(command):
             raise WorkflowError('GATE_COMMAND_NOOP', 'A gate command must check something; true, : and exit 0 do not.',
                                 {'command': command})
+    recorded = recorded or {}
+
+    def accepted(identifier, config):
+        return {**config, 'timeout_seconds': recorded[identifier]} if identifier in recorded else config
     if not parsed.root or not getattr(parsed, 'operation_id_explicit', False):
-        return request
+        return {**request, 'gates': {identifier: accepted(identifier, config) for identifier, config in request['gates'].items()}}
     state = read_command(Path(parsed.root), parsed, family='harden', request=request)
     previous = state['operations'].get(parsed.operation_id)
     if previous is not None and previous['kind'] == 'domain.harden.configure':
@@ -81,7 +117,7 @@ def _configure_runners(parsed, request):
             elif previous is None:
                 # Without an identity the gate would never be compared, so any later runner would pass.
                 raise unresolved_gate_runner(identifier, command)
-        gates[identifier] = {**config, 'runner': runner}
+        gates[identifier] = {**accepted(identifier, config), 'runner': runner}
     return {**request, 'gates': gates}
 
 
@@ -92,7 +128,7 @@ def _dispatch(parsed):
     if parsed.operation == 'configure':
         request['gates'] = {identifier: {**config, 'contract': normalize_contract(config)}
                             for identifier, config in request['gates'].items()}
-        return commit(parsed, 'domain.harden.configure', _configure_runners(parsed, request))
+        return commit(parsed, 'domain.harden.configure', _configure_runners(parsed, request, _gate_timeouts(parsed, request)))
     if not parsed.root or not parsed.operation_id_explicit:
         raise WorkflowError('OPERATION_ID_REQUIRED', 'gate execution requires --root and --operation-id')
     state = read_command(Path(parsed.root), parsed, family='harden', request=request)

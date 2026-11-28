@@ -8,7 +8,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from .bounded_io import read_capped
+from .bounded_io import over_limit_error, read_capped
+from .limits import limit_at
 from .git_ignore import ignored_paths, prefetch
 from .specs import content_hash, render_spec, render_legacy_spec, validate_spec
 from .store import WorkflowError
@@ -72,19 +73,21 @@ def _receipt(repo: Path, json_path: Path, md_path: Path, spec: dict, markdown: b
             'content_hash': content_hash(spec), 'markdown_hash': hashlib.sha256(markdown).hexdigest()}
 
 
-def read_spec_pair(repo: Path, relative_json: str) -> dict:
+def read_spec_pair(repo: Path, relative_json: str, *, lenient: bool = False) -> dict:
+    """Read and verify a specification pair. The read cap is the repository's effective ``repository.read_max_bytes``;
+    ``lenient`` (a guard that must not block on settings) leaves the defaults when the settings are malformed."""
     repo = Path(repo).resolve()
     json_path, md_path = _paths(repo, relative_json)
+    cap = limit_at('repository.read_max_bytes', repo, lenient=lenient)
     try:
-        raw, omitted = read_capped(json_path)
-        markdown, omitted_md = (None, None) if omitted else read_capped(md_path)
+        raw, omitted = read_capped(json_path, cap['value'])
+        markdown, omitted_md = (None, None) if omitted else read_capped(md_path, cap['value'])
     except FileNotFoundError as exc:
         raise WorkflowError('SPEC_PAIR_MISSING', 'both specification JSON and Markdown files are required') from exc
     except OSError as exc:
         raise WorkflowError('SPEC_PAIR_UNREADABLE', str(exc)) from exc
     if omitted or omitted_md:
-        raise WorkflowError('SPEC_PAIR_OVER_LIMIT', 'specification file exceeds the read limit',
-                            {'omission': omitted or omitted_md})
+        raise over_limit_error('SPEC_PAIR_OVER_LIMIT', 'specification file exceeds the read limit', omitted or omitted_md, cap)
     try:
         spec = json.loads(raw)
     except (ValueError, UnicodeError) as exc:
@@ -133,8 +136,8 @@ def write_spec_pair(repo: Path, relative_json: str, spec: dict, *, overwrite: bo
                 pass
 
 
-def assert_repo_spec_approval(repo: Path, record: dict) -> dict:
-    current = read_spec_pair(repo, record['json_path'])
+def assert_repo_spec_approval(repo: Path, record: dict, *, lenient: bool = False) -> dict:
+    current = read_spec_pair(repo, record['json_path'], lenient=lenient)
     if any(current[key] != record.get(key) for key in ('json_path', 'markdown_path', 'content_hash', 'markdown_hash')):
         raise WorkflowError('SPEC_APPROVAL_STALE', 'repository specification pair changed since its receipt')
     return current

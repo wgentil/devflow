@@ -4,6 +4,7 @@ import hashlib, json, os, subprocess
 from fnmatch import fnmatchcase
 from pathlib import Path
 from .bounded_io import read_capped
+from .limits import limit_at
 from .context import literal_repo_path
 from .git_ignore import ignored_paths
 from .storage_format import _is_link
@@ -11,7 +12,6 @@ from .store import WorkflowError
 from .subprocess_env import minimal_env
 
 VERSION = '1'
-DEFAULT_MAX_FILE_BYTES = 1_048_576
 
 _EXCLUDED_PARTS = {'.git', '.devflow'}
 
@@ -57,7 +57,7 @@ def ingest_sources(repo: dict, scope: list[str], profile: dict, cache: dict, *, 
     root=literal_repo_path(repo.get('location',''))
     if not root.is_dir() or not isinstance(scope,list) or not isinstance(profile,dict) or not isinstance(cache,dict): raise ValueError('invalid repository, scope, profile, or cache')
     extensions=set(profile.get('extensions',[]))
-    max_bytes=profile.get('max_file_bytes', DEFAULT_MAX_FILE_BYTES)
+    max_bytes=profile.get('max_file_bytes', limit_at('ingest.file_max_bytes', root)['value'])
     if isinstance(max_bytes,bool) or not isinstance(max_bytes,int) or max_bytes<1: raise WorkflowError('INVALID_INPUT','max_file_bytes must be a positive integer')
     selected=[]; excluded=[]; forced_paths=set(); symlinks={}; real={}
     policy = selection_policy or {}

@@ -8,7 +8,8 @@ import re
 import subprocess
 from urllib.parse import unquote, urlsplit
 
-from .bounded_io import read_capped
+from .bounded_io import over_limit_error, read_capped
+from .limits import limit_at
 from .git_ignore import ignored_paths, prefetch
 from .git_paths import resolve_repo_path
 from .store import WorkflowError
@@ -139,6 +140,14 @@ def _contains_reference_scope(value):
 def select_document_units(sources: dict, selections: list[dict], policy: dict) -> dict:
     units, hashes, edges, loaded, files = {}, {}, {}, {}, {}
     path_ids = {}
+    caps = {}
+
+    def read_cap(source):
+        # Each source's own repository sets its read cap; a hook can reach this, so settings never block.
+        root = str(source.get('root'))
+        if root not in caps:
+            caps[root] = limit_at('repository.read_max_bytes', Path(root), lenient=True)
+        return caps[root]
     prefetch_sources(sources.values())
     for sid, source in sources.items():
         # Build the registration map without repeatedly running Git for unused
@@ -162,10 +171,10 @@ def select_document_units(sources: dict, selections: list[dict], policy: dict) -
         if sid not in loaded:
             try:
                 if str(path) not in files:
-                    raw, omitted = read_capped(path)
+                    cap = read_cap(sources[sid])
+                    raw, omitted = read_capped(path, cap['value'])
                     if omitted:
-                        raise WorkflowError('CONTEXT_SOURCE_OVER_LIMIT', f'source {sid} exceeds the read limit',
-                                            {'omission': omitted})
+                        raise over_limit_error('CONTEXT_SOURCE_OVER_LIMIT', f'source {sid} exceeds the read limit', omitted, cap)
                     files[str(path)] = (raw, raw.decode('utf-8'))
                 raw, text = files[str(path)]
             except (OSError, UnicodeError) as exc:

@@ -19,6 +19,7 @@ from .model_policy import effective_preferences, resolve_profile
 from .native_models import NativeCache, CodexBackend, ClaudeBackend, NativeError
 from .host_completion import host_brief
 from .evidence import _blob
+from .limits import brief_limit_fields, effective_value, invoke_timeout, limit_error, settings_for
 
 def _message_blob(root, reference, expected_hash=None):
     """Read only the exact confined content-addressed native evidence object."""
@@ -141,7 +142,7 @@ def pin_backend(backend,run,host,roots=()):
 def policy():return json.loads((PACKAGE_ROOT/'definitions/model-policy.json').read_text(encoding='utf-8'))
 
 
-def invocation_context(binding, stage, brief, task, max_bytes):
+def invocation_context(binding, stage, brief, task, max_bytes, *, data=None, run=None):
     if type(max_bytes) is not int or max_bytes <= 0:
         raise WorkflowError('NATIVE_CONTEXT_BUDGET_INVALID', 'context_max_bytes must be a positive integer')
     actor = 'DevFlow actor ' + binding['actor_id'] + '; stage ' + stage + '.'
@@ -151,9 +152,14 @@ def invocation_context(binding, stage, brief, task, max_bytes):
     from .context_budget import reserved_context
     reserved_prompt = actor + '\nScoped authoritative brief:\n' + json.dumps(reserved_context(brief), ensure_ascii=False, separators=(',', ':')) + '\nTask:\n' + task
     admission_size = len(configuration.encode('utf-8')) + len(reserved_prompt.encode('utf-8'))
-    if admission_size > max_bytes or len(reserved_prompt.encode('utf-8')) > 262144:
-        raise WorkflowError('NATIVE_CONTEXT_OVERFLOW', 'known configuration/turn text exceeds budget; rescope or explicitly increase context_max_bytes',
-            {'known_text_bytes': size, 'max_bytes': max_bytes, 'artifact_refs': brief.get('evidence_refs', [])})
+    reserved_bytes = len(reserved_prompt.encode('utf-8'))
+    prompt_cap = effective_value('review.reviewer_prompt_max_bytes', data=data, run=run)
+    if admission_size > max_bytes or reserved_bytes > prompt_cap['value']:
+        message = 'known configuration/turn text exceeds budget; rescope or explicitly increase context_max_bytes'
+        fields = (brief_limit_fields(max_bytes, admission_size, data=data, run=run) if admission_size > max_bytes
+                  else limit_error('NATIVE_CONTEXT_OVERFLOW', 'review.reviewer_prompt_max_bytes', reserved_bytes, prompt_cap, message).details)
+        raise WorkflowError('NATIVE_CONTEXT_OVERFLOW', message,
+            {**fields, 'known_text_bytes': size, 'max_bytes': max_bytes, 'artifact_refs': brief.get('evidence_refs', [])})
     return {'configuration_text': configuration, 'prompt': prompt, 'known_text_bytes': size,
             'coverage': 'Known configuration/turn text; host/protocol envelopes and hidden context are outside coverage.'}
 
@@ -324,8 +330,7 @@ def invoke(root,request,operation_id):
         from .task_routing import normalize_task_facts
         task_facts = normalize_task_facts(request['task'], invocation_scope(binding, run, stage, {}))
     if policy()['stages'][stage]=='deterministic':return {'status':'allow','reason_code':'DETERMINISTIC','dispatch':False}
-    timeout=request.get('timeout_seconds',300)
-    if type(timeout) not in (int,float) or not 1<=timeout<=3600:raise WorkflowError('NATIVE_TIMEOUT_INVALID','Native timeout must be between 1 and 3600 seconds.')
+    timeout=invoke_timeout(request,data=data,run=data['runs'][binding['run_id']],settings=settings_for(data))
     from .review_policy import review_version
     specialist=review_version(run)==1 and stage=='review'
     authorization_hash = request.get('review_authorization_hash')
@@ -419,7 +424,7 @@ def invoke(root,request,operation_id):
             if review_version(run)==1 and binding.get('package_hash'):
                 from .stored_records import require_package
                 review_package=require_package(run.get('review_packages',{}).get(binding['package_hash']))
-            native_input = invocation_context(binding, stage, full_view, prompt, context_limit)
+            native_input = invocation_context(binding, stage, full_view, prompt, context_limit, data=data, run=run)
             backend=(CodexBackend if binding['host']=='codex' else ClaudeBackend)(binding['project_dir'])
             # Resolve and check the executable before any host process (Codex app-server or --version) starts.
             pin_backend(backend,run,binding['host'],protected_roots(root,data,run))
@@ -494,7 +499,7 @@ def invoke(root,request,operation_id):
                 if request.get('preloaded_units'):
                     raise WorkflowError('CONTEXT_PRELOAD_REJECTED','Full task view already owns required skill content.')
                 from .context_budget import reserved_context
-                reserved_input=invocation_context(binding,stage,reserved_context(full_view),prompt,context_limit)
+                reserved_input=invocation_context(binding,stage,reserved_context(full_view),prompt,context_limit,data=data,run=run)
                 admission=measure_delegation_payload({'configuration_text':native_input['configuration_text'],'launch':rendered},
                     reserved_input['prompt'],request.get('preloaded_units',[]))
                 if admission['known_payload_bytes']>context_limit:
@@ -544,7 +549,7 @@ def invoke(root,request,operation_id):
                 {'item_id': latest['active_attempt']['item_id']} if latest.get('active_attempt') else {}))
             if enforcement_effect is not None:
                 validate_active_dispatch(latest, identifier, {**source_observation(latest), 'now_ms': int(time.time()*1000)})
-            timeout_seconds = request.get('timeout_seconds', 300)
+            timeout_seconds = timeout
             if enforcement_effect is not None:
                 remaining_ms = (latest['effect_policy']['max_elapsed_ms']
                     - (int(time.time()*1000) - latest['effects_started_ms']))

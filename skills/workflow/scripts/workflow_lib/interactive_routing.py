@@ -53,7 +53,7 @@ def prepare_delegation(root: Path, request: dict, host_context: dict | None = No
     if scope.get('perspective'):
         from .adversarial_reviews import specialist_prompt
         prompt=specialist_prompt(prompt,interactive=True)
-    worker_input = invocation_context(binding, stage, full_view, worker_task_prompt(prompt, facts, scope), context_limit)
+    worker_input = invocation_context(binding, stage, full_view, worker_task_prompt(prompt, facts, scope), context_limit, data=data, run=run)
     context = deepcopy(host_context or {})
     pref = preferences(data, binding, stage)
     from .review_policy import review_version

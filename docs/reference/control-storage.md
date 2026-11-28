@@ -51,7 +51,7 @@ Owned fixtures can explicitly initialize format 2 with `sqlite_store.initialize_
 Public initialization creates format 2 only for new roots; legacy journals stay v1.
 The standard-library SQLite module is loaded only when v2 is selected; missing
 support fails with `SQLITE_UNAVAILABLE`. Each connection uses foreign keys, a
-one-second busy timeout, WAL with FULL durability, and transactional snapshots.
+busy timeout (`sqlite.busy_timeout_ms`, one second by default; see [limits](limits.md)), WAL with FULL durability, and transactional snapshots.
 
 Events, exact operation IDs and projection entities have indexed catalogs.
 `read_working_state(root, ReadScope(...))` loads declared globals, named entities,

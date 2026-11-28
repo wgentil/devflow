@@ -4,8 +4,10 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-# Matches the ingest per-file cap (ingestion.DEFAULT_MAX_FILE_BYTES).
-DEFAULT_READ_LIMIT = 1_048_576
+from .limits import LIMITS
+
+DEFAULT_READ_LIMIT = LIMITS['repository.read_max_bytes'].default
+
 CHUNK_BYTES = 1_048_576
 READ_LIMIT_EXCEEDED = 'READ_LIMIT_EXCEEDED'
 
@@ -14,12 +16,24 @@ def omission(path: Path, size: int) -> dict:
     return {'path': str(path), 'reason': READ_LIMIT_EXCEEDED, 'bytes': size}
 
 
-def read_capped(path: Path, limit: int = DEFAULT_READ_LIMIT) -> tuple[bytes | None, dict | None]:
+def over_limit_error(code: str, message: str, omitted: dict, effective: dict):
+    """A refusal of a file over the effective read cap: the limit fields, plus the omission record."""
+    from .limits import limit_error
+    error = limit_error(code, 'repository.read_max_bytes', omitted['bytes'], effective, message)
+    error.details['omission'] = omitted
+    return error
+
+
+def read_capped(path: Path, limit: int | None = None) -> tuple[bytes | None, dict | None]:
     """Return (content, None), or (None, omission) when the file exceeds `limit` bytes.
+
+    `limit` is the effective ``repository.read_max_bytes`` the caller resolved from its settings; None means the
+    registered default.
 
     Never loads more than limit + 1 bytes; OS errors propagate to the caller.
     """
     path = Path(path)
+    limit = DEFAULT_READ_LIMIT if limit is None else limit
     with path.open('rb') as handle:
         raw = handle.read(limit + 1)
     if len(raw) <= limit:

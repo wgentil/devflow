@@ -10,6 +10,7 @@ import json
 
 from .gate_reports import normalize_contract
 from .subprocess_env import validate_env_allow, validate_interpreter_allow
+from .limits import GATE_TIMEOUT_SHAPE_MAX
 from .store import WorkflowError
 
 
@@ -668,8 +669,8 @@ def _reduce(data, kind, req, version, *, metrics_source_hash=None):
             require(text(identifier) and isinstance(config, dict) and config.get('repo_id') in data.get('repositories', {}), 'gate repository missing')
             require(isinstance(config.get('command'), list) and config['command'] and all(isinstance(a, str) for a in config['command']), 'gate argv required')
             require(any(i.get('repo_id') == config['repo_id'] for i in run.get('plan', {}).get('work_items', [])), 'gate repository is outside run')
-            if 'timeout_seconds' in config and (type(config['timeout_seconds']) is not int or not 1 <= config['timeout_seconds'] <= 1200):
-                raise WorkflowError('INVALID_GATE_TIMEOUT', 'timeout_seconds must be an integer from 1 through 1200')
+            if 'timeout_seconds' in config and (type(config['timeout_seconds']) is not int or not 1 <= config['timeout_seconds'] <= GATE_TIMEOUT_SHAPE_MAX):
+                raise WorkflowError('INVALID_GATE_TIMEOUT', f'timeout_seconds must be an integer from 1 through {GATE_TIMEOUT_SHAPE_MAX}')
             if 'env_allow' in config:
                 validate_env_allow(config['env_allow'])
             if 'contract' in config:

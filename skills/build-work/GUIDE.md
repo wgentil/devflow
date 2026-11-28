@@ -223,3 +223,5 @@ An approved JSON governing document may add `"junit_assertion_markers": ["Projec
 ## Configured platform gates
 
 Use the [platform contract](../../docs/reference/platform-suite.md) for evidence/fallbacks; never reclassify tests for speed.
+
+`--timeout` on the verify commands defaults to the effective `build.verify_timeout_seconds`; see [limits](../../docs/reference/limits.md).

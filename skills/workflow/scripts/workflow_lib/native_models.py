@@ -13,6 +13,7 @@ import subprocess
 import threading
 import time
 import uuid
+from .limits import LIMITS
 from .store import WorkflowError, _atomic_json
 from .model_discovery import discovery_key, cached_discovery, store_discovery
 from .host_models import delegated_configuration
@@ -23,6 +24,7 @@ from .process_transport import JsonLineProcess, bounded_capture, stop_tree
 from .native_executables import npm_shim_reading, resolve_native_argv
 
 MAX_OUTPUT=2*1024*1024
+INVOKE_TIMEOUT = LIMITS['review.invoke_timeout_seconds'].default
 
 
 def _cli_version(argv, project, host='claude'):
@@ -533,7 +535,7 @@ class CodexBackend(_PinnedHost):
         if not isinstance(identifier,str) or not identifier:raise NativeError('unavailable','Codex did not return a native thread identity.')
         self.configured={'observed':{'provider':result.get('modelProvider'),'model':result.get('model'),'effort':result.get('reasoningEffort')},'observation_source':'host-effective-configuration','invocation_ref':'codex://'+identifier,'native_session_id':thread.get('sessionId'),'thread_id':identifier}
         return self.configured
-    def invoke(self,resolved,prompt,actor,access='read-only',timeout=300):
+    def invoke(self,resolved,prompt,actor,access='read-only',timeout=INVOKE_TIMEOUT):
         if not self.configured:self.configure(resolved,'DevFlow actor '+actor,access)
         self.agent_messages=[]
         thread=self.configured['thread_id'];self.rpc.request('turn/start',{'threadId':thread,'input':[{'type':'text','text':prompt}]})
@@ -574,7 +576,7 @@ class ClaudeBackend(_PinnedHost):
         result=run_bounded([*self.launch()['argv'],'--help'],self.project,15,env=worker_environment())
         supported=result.returncode==0 and all(flag in result.stdout for flag in ('--agents','--agent','--model','--effort','--tools','--output-format','--strict-mcp-config','--setting-sources','--settings','--disable-slash-commands'))
         return {'capabilities':{'configure':supported,'observe':False,'execution_paths':execution_path_capabilities(supported,False),'models':[],'efforts':['low','medium','high','xhigh','max'] if supported else [],'model_efforts':{}},'discovery':{'models':{},'model_revisions':{},'host_version':self.host_version(),'source':'selected-model-native-launch-required','overrides':collect_claude_overrides(os.environ)}}
-    def invoke(self,resolved,prompt,actor,access='read-only',timeout=300,bash_allowlist=(),read_roots=()):
+    def invoke(self,resolved,prompt,actor,access='read-only',timeout=INVOKE_TIMEOUT,bash_allowlist=(),read_roots=()):
         name='devflow-'+hashlib.sha256(actor.encode()).hexdigest()[:16]
         rendered=delegated_configuration({'status':'allow','resolved':resolved},'claude',name)
         agents=rendered['agents'];agents[name]['prompt']='You are the scoped DevFlow actor '+actor+'. Preserve work identity. '+agents[name]['prompt']

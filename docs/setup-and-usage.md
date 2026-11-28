@@ -211,7 +211,7 @@ Configured hardening gates use command exit status by default. A version 1
 `json-report` gate also requires valid JSON with a `findings` array; missing or
 malformed output and reported findings fail the gate even on exit zero. The
 [workflow guide](../skills/workflow/GUIDE.md#configured-hardening-example)
-shows both contracts. Per-gate `timeout_seconds` optionally sets an integer 1–1200 seconds (default 900), capped by remaining run time; invalid values refuse with `INVALID_GATE_TIMEOUT`.
+shows both contracts. Per-gate `timeout_seconds` optionally sets an integer 1–1200 seconds (default 900, or the project's committed `gate.timeout_seconds`), capped by remaining run time; invalid values refuse with `INVALID_GATE_TIMEOUT` and the limit fields ([limits](reference/limits.md)).
 
 Reviewers use separate invocations and distinct actors, excluding every actor who
 implemented the run. Item reviews allow four correction waves; branch/acceptance

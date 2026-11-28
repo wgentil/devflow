@@ -23,7 +23,7 @@ def require_current_spec(root: Path, state: dict, phase: str, *, record_drift=Tr
         registered = data.get('repositories', {}).get(pair['repo_id'])
         if not registered:
             raise WorkflowError('REPO_NOT_FOUND', 'specification repository is no longer registered')
-        current = assert_repo_spec_approval(Path(registered['location']), pair)
+        current = assert_repo_spec_approval(Path(registered['location']), pair, lenient=True)
         if not approval.get('confirmed') or any(approval.get(key) != value for key, value in pair.items()):
             raise WorkflowError('SPEC_NOT_APPROVED', 'approve the repository specification pair before new work')
     except WorkflowError as exc:

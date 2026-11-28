@@ -46,7 +46,7 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
     verify.add_argument("--argv-json", required=True)
     verify.add_argument("--test-path", action="append", required=True)
     verify.add_argument("--target-id", action="append", required=True)
-    verify.add_argument("--timeout", type=int, default=900)
+    verify.add_argument("--timeout", type=int, default=None, help="seconds; default is the effective build.verify_timeout_seconds")
     verify.add_argument("--red-proof-id")
     verify.add_argument("--red-run-id")
     verify.add_argument("--operation-id")
@@ -59,7 +59,7 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
     iac_plan.add_argument("--env-allow-json", help="JSON array of host variable names the command may read")
     iac_plan.add_argument("--plan-argv-json", required=True)
     iac_plan.add_argument("--policy-argv-json", required=True)
-    iac_plan.add_argument("--timeout", type=int, default=900)
+    iac_plan.add_argument("--timeout", type=int, default=None, help="seconds; default is the effective build.verify_timeout_seconds")
     iac_apply = subcommands.add_parser("verify-iac-apply")
     iac_apply.add_argument("--root", required=True)
     iac_apply.add_argument("--run-id", required=True)
@@ -68,7 +68,7 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
     iac_apply.add_argument("--apply-argv-json", required=True)
     iac_apply.add_argument("--policy-argv-json", required=True)
     iac_apply.add_argument("--authorization-id", required=True)
-    iac_apply.add_argument("--timeout", type=int, default=900)
+    iac_apply.add_argument("--timeout", type=int, default=None, help="seconds; default is the effective build.verify_timeout_seconds")
     evaluation = subcommands.add_parser("verify-eval-set")
     evaluation.add_argument("--root", required=True)
     evaluation.add_argument("--run-id", required=True)
@@ -78,7 +78,7 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
     evaluation.add_argument("--phase", choices=("baseline", "post"), required=True)
     evaluation.add_argument("--baseline-id")
     evaluation.add_argument("--pass-rate-threshold", type=float, required=True)
-    evaluation.add_argument("--timeout", type=int, default=900)
+    evaluation.add_argument("--timeout", type=int, default=None, help="seconds; default is the effective build.verify_timeout_seconds")
     for action in (iac_plan,iac_apply,evaluation):action.add_argument('--operation-id')
     test_change = subcommands.add_parser("test-change")
     change_commands = test_change.add_subparsers(dest="test_change_command", required=True)
@@ -134,7 +134,21 @@ def dispatch(parsed: argparse.Namespace) -> dict:
     return result
 
 
+def _resolve_timeout(parsed: argparse.Namespace) -> None:
+    """Replace an absent or explicit ``--timeout`` with the checked effective build verify timeout."""
+    if not hasattr(parsed, "timeout") or not parsed.build_command.startswith("verify"):
+        return
+    from workflow_lib.limits import build_verify_timeout
+    run_id = getattr(parsed, "run_id", None)
+    try:
+        data = read_command(Path(parsed.root).expanduser().resolve(), parsed, family='build')["data"]
+    except WorkflowError:
+        data = {}
+    parsed.timeout = build_verify_timeout(parsed.timeout, data=data, run=data.get("runs", {}).get(run_id))
+
+
 def _dispatch(parsed: argparse.Namespace) -> dict:
+    _resolve_timeout(parsed)
     if parsed.build_command == 'validation-plan':
         from workflow_lib.lifecycle_hooks import run_lifecycle_hook
         return run_lifecycle_hook('plan-validation', {'root': str(Path(parsed.root).resolve()),

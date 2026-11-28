@@ -8,10 +8,10 @@ import re
 
 from .storage_pins import reservation
 from .document_units import canonical, digest, document_path, prefetch_sources, select_document_units
+from .limits import effective_limit, limit_error
 from .store import WorkflowError, _atomic_json
 
 VERSION = 1
-MAX_ARTIFACT_BYTES = 32 * 1024 * 1024
 
 
 def _directory(root: Path) -> Path:
@@ -23,26 +23,35 @@ def _directory(root: Path) -> Path:
     return path
 
 
-def _read(path: Path):
+def artifact_limit(settings=None, run=None) -> dict:
+    return effective_limit('context.artifact_max_bytes', settings=settings, run=run)
+
+
+def _read(path: Path, settings=None, run=None):
     if path.is_symlink():
         raise ValueError('symlink cache file')
+    cap = artifact_limit(settings, run)['value']
     with path.open('rb') as stream:
-        raw = stream.read(MAX_ARTIFACT_BYTES + 1)
-    if len(raw) > MAX_ARTIFACT_BYTES:
+        raw = stream.read(cap + 1)
+    if len(raw) > cap:
         raise ValueError('cache file exceeds safe read limit')
     return json.loads(raw)
 
 
 @reservation('context-publication')
-def store_context_artifact(root: Path, value: dict, identity: dict) -> dict:
+def store_context_artifact(root: Path, value: dict, identity: dict, *, settings: dict | None = None,
+                           run: dict | None = None) -> dict:
+    """Store a content-addressed artifact. A caller that holds the project settings or the run passes them."""
     envelope = {'builder_version': VERSION, 'identity': identity, 'value': value}
     raw = canonical(envelope)
-    if len(raw) > MAX_ARTIFACT_BYTES:
-        raise WorkflowError('CONTEXT_ARTIFACT_OVERFLOW', 'context artifact exceeds storage limit')
+    cap = artifact_limit(settings, run)
+    if len(raw) > cap['value']:
+        raise limit_error('CONTEXT_ARTIFACT_OVERFLOW', 'context.artifact_max_bytes', len(raw), cap,
+                          'context artifact exceeds storage limit')
     artifact_id = hashlib.sha256(raw).hexdigest()
     path = _directory(root) / (artifact_id + '.json')
     try:
-        valid = _read(path) == envelope
+        valid = (_read(path) if settings is None and run is None else _read(path, settings, run)) == envelope
     except (OSError, ValueError):
         valid = False
     if not valid:

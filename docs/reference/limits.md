@@ -53,3 +53,37 @@ over 1 MiB, which is rejected before the project is known.
 
 See [project limits](../setup-and-usage.md#project-limits-and-run-overrides) for
 the file format and commands, and the [example](../examples/devflow-settings.json).
+
+## Limits at the other sites
+
+The remaining limits come from the same registry; none is a literal in a module
+(`tests/test_limits_sites.py` scans for them). Each site reads the settings of the
+repository it already holds, or of the run's specification-pair repository.
+
+| Limit | Sites |
+| --- | --- |
+| `repository.read_max_bytes` | specification pairs, governing documents, context sources |
+| `ingest.file_max_bytes` | `ingest` (a profile's `max_file_bytes` still overrides it for one call) |
+| `review.record_max_bytes` | review facts (`REVIEW_RECORD_LIMIT`) |
+| `context.artifact_max_bytes` | stored context artifacts (`CONTEXT_ARTIFACT_OVERFLOW`) |
+| `review.specialist_prompt_max_bytes`, `review.reviewer_prompt_max_bytes` | specialist and reviewer prompts (`NATIVE_CONTEXT_OVERFLOW`) |
+| `review.invoke_timeout_seconds` | native invocation default (`NATIVE_TIMEOUT_INVALID` above the hard bound) |
+| `build.verify_timeout_seconds` | `build verify`, `verify-iac-plan`, `verify-iac-apply`, `verify-eval-set` `--timeout` |
+| `gate.timeout_seconds` | `harden configure`, `harden gate` |
+| `sqlite.busy_timeout_ms` | the control database connection |
+
+Each refusal carries `limit`, `measured`, `effective`, `source` and `setting`. A hard-bound refusal
+(`NATIVE_TIMEOUT_INVALID`, `INVALID_GATE_TIMEOUT`) also carries `hard_max`; the effective value is
+the default used when no value is given, not a ceiling, so an explicit gate or native timeout stays
+valid up to its hard bound. An explicit `build verify --timeout` above the effective value fails with
+`LIMIT_ABOVE_EFFECTIVE` like a brief budget.
+
+`harden configure` checks each gate's `timeout_seconds` at the command, and records the effective value in
+the request when a project setting or run override supplies one and the gate gives none. The
+`domain.harden.configure` reducer keeps only the fixed 1 to 1,200 shape check, so an old event replays
+unchanged whatever the settings at `HEAD` say.
+
+Sites a hook can reach (context sources, governing documents, the spec-pair guard and the host hook's
+artifact cap) never block on settings: a malformed committed file leaves the defaults. Command paths
+refuse it with `SETTINGS_INVALID`. Review record and prompt caps, and the control database's busy
+timeout, read the registry default and the run's overrides; no repository is at hand there.

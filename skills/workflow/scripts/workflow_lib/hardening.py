@@ -5,6 +5,7 @@ import hashlib,subprocess
 import base64,time
 from .context import literal_repo_path
 from .subprocess_env import gate_env,resolve_command,launch_executable,runner_still_selected,selected_runner
+from .limits import limit_at
 from .store import WorkflowError
 from .gate_reports import parse_gate_report
 
@@ -51,7 +52,7 @@ def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict
  except Exception: return {'passed':False,'failure':'REPOSITORY_NOT_REGISTERED','run_id':run_id,'gate_id':gate_id}
  from .tool_execution import before_command,started,ended
  before_command()
- configured_timeout=900 if timeout_seconds is None else timeout_seconds
+ configured_timeout=limit_at('gate.timeout_seconds',root)['value'] if timeout_seconds is None else timeout_seconds
  timeout=configured_timeout
  from .tool_execution import CURRENT_TOOL
  context=CURRENT_TOOL.get()

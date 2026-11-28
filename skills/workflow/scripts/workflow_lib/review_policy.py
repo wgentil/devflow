@@ -19,12 +19,20 @@ def _require(condition, message, code='REVIEW_POLICY_BLOCKED'):
         raise WorkflowError(code, message)
 
 
-def bounded(value):
+def bounded(value, *, settings=None, run=None):
+    """Refuse review facts over the effective ``review.record_max_bytes``.
+
+    A caller that holds the project settings or the run passes them; without them the default applies."""
     try:
         raw = json.dumps(value, allow_nan=False, ensure_ascii=False)
     except (TypeError, ValueError) as exc:
         raise WorkflowError('REVIEW_RECORD_INVALID', 'Finite structured review facts required.') from exc
-    _require(len(raw.encode('utf-8')) <= 262144, 'Scope review facts below 256 KiB.', 'REVIEW_RECORD_LIMIT')
+    from .limits import effective_limit, limit_error
+    cap = effective_limit('review.record_max_bytes', settings=settings, run=run)
+    size = len(raw.encode('utf-8'))
+    if size > cap['value']:
+        raise limit_error('REVIEW_RECORD_LIMIT', 'review.record_max_bytes', size, cap,
+                          f'Scope review facts below {cap["value"]} bytes.')
 
 
 def new_review_policy() -> dict:

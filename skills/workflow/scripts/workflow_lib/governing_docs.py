@@ -6,7 +6,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
-from .bounded_io import read_capped
+from .bounded_io import over_limit_error, read_capped
+from .limits import limit_at
 from .git_ignore import ignored_paths, prefetch
 from .store import WorkflowError
 from .subprocess_env import minimal_env
@@ -87,6 +88,8 @@ def _rules(repo: Path, manifest: dict, source: str) -> dict:
     if head.returncode:
         _fail('repository must have a Git HEAD')
     rules = {}
+    # Reachable from a hook, so malformed settings leave the defaults instead of blocking.
+    cap = limit_at('repository.read_max_bytes', repo, lenient=True)
     try:
         prefetch(repo, [e['path'] for e in manifest['documents'] if isinstance(e, dict) and isinstance(e.get('path'), str)])
     except WorkflowError:
@@ -108,9 +111,9 @@ def _rules(repo: Path, manifest: dict, source: str) -> dict:
                                           capture_output=True, timeout=30, env=minimal_env())
                 if previous.returncode == 0:
                     baseline = previous.stdout
-            data, omitted = read_capped(target)
+            data, omitted = read_capped(target, cap['value'])
             if omitted:
-                raise WorkflowError('INVALID_GOVERNING_DOCS', 'document exceeds the read limit', {'omission': omitted})
+                raise over_limit_error('INVALID_GOVERNING_DOCS', 'document exceeds the read limit', omitted, cap)
             raw = canonical_document_bytes(data, baseline=baseline)
             content = raw.decode('utf-8')
         except (OSError, UnicodeError) as exc:

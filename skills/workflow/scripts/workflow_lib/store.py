@@ -1130,7 +1130,7 @@ def _guard_spec_approval(state: dict, event: dict) -> None:
         registered = state["data"].get("repositories", {}).get(pair["repo_id"])
         if not registered:
             raise WorkflowError("REPO_NOT_FOUND", "specification repository is no longer registered")
-        current_spec = assert_repo_spec_approval(Path(registered["location"]), pair)["spec"]
+        current_spec = assert_repo_spec_approval(Path(registered["location"]), pair, lenient=True)["spec"]
         prior = state["data"].get("approval") or {}
         if prior.get("content_hash") != pair["content_hash"]:
             require_mermaid_diagram(current_spec)

@@ -113,14 +113,15 @@ def _evaluate(project_dir, session_id, event, task_id, notes):
                if exc.code=='CONTEXT_BUDGET_EXCEEDED' else {})}
     context_limit=brief['budget']['max_bytes']
     from .limits import effective_limit,hook_settings,limit_error
-    wire=effective_limit('hook.wire_max_bytes',settings=hook_settings(state)[0],run=state.get('runs',{}).get(binding['run_id']))
+    project_settings=hook_settings(state)[0];bound_run=state.get('runs',{}).get(binding['run_id'])
+    wire=effective_limit('hook.wire_max_bytes',settings=project_settings,run=bound_run)
     fingerprint=brief['fingerprint']
     checkpoint_id=brief['checkpoint']['id']
     encoded=json.dumps(brief,separators=(',',':'))
     if ('work_items' in brief or 'implementation_contracts' in brief or has_body_collections(brief)
             or len(encoded.encode()) > wire['value']):
         from .context_artifacts import store_context_artifact
-        ref=store_context_artifact(root,brief,{'binding_id':binding['binding_id'],'revision':binding['revision']})
+        ref=store_context_artifact(root,brief,{'binding_id':binding['binding_id'],'revision':binding['revision']},settings=project_settings,run=bound_run)
         brief=project_control(brief,omitted=HOST_OMITTED)
         brief.update(reason_code='FULL_CONTEXT_REFERENCE',context_complete=False,artifact_ref=ref,
             message=HOST_MESSAGE)

@@ -4,6 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 import hashlib,json,os,time
 from .document_units import digest
+from .limits import invoke_timeout,specialist_prompt_check
 from .store import WorkflowError
 from .native_models import CodexBackend,ClaudeBackend,NativeError
 from .review_sessions import read_session
@@ -122,7 +123,7 @@ def dispatch(path,request,operation_id,*,purpose='review'):
     from .review_policy import bounded
     bounded(request);session_preferences(subject=read_session(path)['subject'],request=request,stage='implementation' if purpose=='repair' else 'review')
     need('prompt' not in request or isinstance(request['prompt'],str) and request['prompt'].strip(),'Prompt must be a nonempty string.')
-    timeout=request.get('timeout_seconds',300);need(type(timeout) in (int,float) and 1<=timeout<=3600,'Finite native timeout from 1 to 3600 seconds required.')
+    timeout=invoke_timeout(request,code='SESSION_MODEL_BLOCKED')
     lease=path.with_name(path.name+'.leases')/hashlib.sha256(identifier.encode()).hexdigest();lease.parent.mkdir(parents=True,exist_ok=True)
     token=SESSION_MODEL.set({'path':str(path),'id':identifier,'mode':'dispatch'})
     backend=None
@@ -183,7 +184,7 @@ def dispatch(path,request,operation_id,*,purpose='review'):
                 need(remaining>0,'Elapsed budget exhausted before invocation.')
                 task=request.get('prompt','Fix only the selected findings using current intent and recorded rationale; preserve locked inputs and ask about business uncertainty.' if purpose=='repair' else 'Review only the selected source and report actual evidence.')
                 prompt=(specialist_prompt(task) if purpose=='review' else task)+'\n'+json.dumps({'review_input':artifact,'perspective':request.get('perspective'),'finding_ids':request.get('finding_ids',[]),'limitations':subject.get('limitations',[])},separators=(',',':'))
-                need(len(prompt.encode())<=20000,'Known specialist prompt exceeds budget; use bound artifacts.')
+                specialist_prompt_check(len(prompt.encode()),run=latest,code='SESSION_MODEL_BLOCKED')
                 input_before=verify_review_input(path.with_name(path.name+'.artifacts'),package)
                 if pinned:require_stable_backend(latest,request['host'],pinned)
                 invoked=True

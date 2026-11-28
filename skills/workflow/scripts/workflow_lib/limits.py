@@ -266,3 +266,89 @@ def brief_limit_fields(max_bytes: int, measured: int, *, data: dict | None = Non
     if effective['value'] != max_bytes:
         effective = {**effective, 'value': max_bytes, 'source': 'argument'}
     return limit_error('CONTEXT_BUDGET_EXCEEDED', 'context.brief_max_bytes', measured, effective, '').details
+
+
+# The gate timeout's fixed shape bound. The journal reducer checks only this, never a setting, so an old
+# ``domain.harden.configure`` event replays to the same state whatever the committed settings say.
+GATE_TIMEOUT_SHAPE_MAX = 1200
+
+
+def settings_at(directory: Path, *, lenient: bool = False, runner=None) -> dict:
+    """Settings of the repository containing ``directory``, for a site that holds that repository.
+
+    A command path refuses a malformed committed file (SETTINGS_INVALID); with ``lenient`` (any site a hook can
+    reach) it never blocks and the defaults apply. Unavailable or uncommitted settings always mean the defaults."""
+    try:
+        return project_settings_at(directory, runner=runner)
+    except WorkflowError:
+        if not lenient:
+            raise
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return {}
+
+
+def limit_at(name: str, directory: Path, *, run: dict | None = None, lenient: bool = False) -> dict:
+    """The effective limit for a site that holds the repository at ``directory``."""
+    return effective_limit(name, settings=settings_at(directory, lenient=lenient), run=run)
+
+
+def effective_value(name: str, *, data: dict | None = None, run: dict | None = None, lenient: bool = True) -> dict:
+    """The effective limit for a site that holds the control state ``data`` (the spec pair's repository)."""
+    settings = hook_settings(data)[0] if lenient else settings_for(data) if isinstance(data, dict) else {}
+    return effective_limit(name, settings=settings, run=run)
+
+
+def bound_error(code: str, name: str, measured, effective: dict, message: str) -> WorkflowError:
+    """A refusal of a value above the limit's fixed hard bound, with the limit fields and the bound."""
+    error = limit_error(code, name, measured, effective, message)
+    error.details['hard_max'] = LIMITS[name].hard_max
+    return error
+
+
+def invoke_timeout(request: dict, *, data: dict | None = None, run: dict | None = None, code: str = 'NATIVE_TIMEOUT_INVALID',
+                   settings: dict | None = None):
+    """The reviewer invoke timeout of a request: its ``timeout_seconds``, else the effective default.
+
+    An explicit value stays valid from 1 second up to the limit's hard bound (the default is not a ceiling)."""
+    name = 'review.invoke_timeout_seconds'
+    if settings is None:
+        settings = hook_settings(data)[0]
+    effective = effective_limit(name, settings=settings, run=run)
+    if 'timeout_seconds' not in request:
+        return effective['value']
+    value = request['timeout_seconds']
+    hard = LIMITS[name].hard_max
+    if type(value) not in (int, float) or not 1 <= value <= hard:
+        raise bound_error(code, name, value, effective, f'Native timeout must be between 1 and {hard} seconds.')
+    return value
+
+
+def build_verify_timeout(value: int | None, *, data: dict | None = None, run: dict | None = None) -> int | None:
+    """Command entry point: the ``--timeout`` of a build verification.
+
+    Absent means the effective ``build.verify_timeout_seconds``. An explicit value must be within the hard bound and
+    no larger than the effective limit; a larger one needs a project setting or an approved run override. A value
+    that is not a positive integer is left for the verifier's own refusal."""
+    name = 'build.verify_timeout_seconds'
+    effective = effective_limit(name, settings=settings_for(data) if isinstance(data, dict) else {}, run=run)
+    if value is None:
+        return effective['value']
+    if type(value) is not int or value < 1:
+        return value
+    validate_limit_value(name, value)
+    if value > effective['value']:
+        error = limit_error('LIMIT_ABOVE_EFFECTIVE', name, value, effective,
+                            f'{name} is {effective["value"]} {LIMITS[name].unit}; {value} needs a project setting or an approved override.')
+        error.details['recovery'] = f'run set-limit --limit {name} --value {value}'
+        raise error
+    return value
+
+
+def specialist_prompt_check(measured: int, *, settings: dict | None = None, run: dict | None = None,
+                            code: str = 'REVIEW_PROMPT_OVER_LIMIT') -> None:
+    """Refuse a specialist prompt larger than the effective ``review.specialist_prompt_max_bytes``."""
+    name = 'review.specialist_prompt_max_bytes'
+    effective = effective_limit(name, settings=settings, run=run)
+    if measured > effective['value']:
+        raise limit_error(code, name, measured, effective, 'Known specialist prompt exceeds budget; use bound artifacts.')

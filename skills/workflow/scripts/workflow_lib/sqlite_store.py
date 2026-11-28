@@ -14,6 +14,7 @@ from .storage_format import (DATABASE_FILE, DATABASE_SCHEMA, FORMAT_FILE, INTENT
                              confined_path, detect_layout, LEGACY_GUARD)
 from .storage_objects import put_object, read_object
 from .storage_scopes import ReadScope, EntityQuery, scope_for_event
+from .limits import effective_limit
 from .store import WorkflowError
 
 from . import storage_catalog
@@ -188,7 +189,7 @@ def _connection(root: Path, *, write=False):
         uri = confined_path(root, layout['database']).as_uri() + ('?mode=rw' if write else '?mode=ro')
         conn = sqlite.connect(uri, uri=True, timeout=1, isolation_level=None)
         conn.execute('PRAGMA foreign_keys=ON')
-        conn.execute('PRAGMA busy_timeout=1000')
+        conn.execute(f"PRAGMA busy_timeout={effective_limit('sqlite.busy_timeout_ms')['value']}")
         conn.execute('PRAGMA synchronous=FULL')
         if not write: conn.execute('PRAGMA query_only=ON')
         conn.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
