@@ -19,6 +19,7 @@ from workflow_lib import hardening
 import run as entry
 from commands import harden as harden_command
 import test_subprocess_env_hardening as subprocess_env_tests
+from platform_runners import bare, make_runner
 
 
 def sha(path):
@@ -39,12 +40,8 @@ class GateRunnerIdentityTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads(result.stdout)
 
-    def script(self, directory, name, body):
-        directory.mkdir(exist_ok=True)
-        path = directory / name
-        path.write_text('#!/bin/sh\n' + body)
-        path.chmod(0o755)
-        return path
+    def script(self, directory, name, **options):
+        return make_runner(Path(directory), name, **options)
 
     def configure(self, command):
         self.cli('harden', 'configure', {'run_id': 'run', 'actor_id': 'human',
@@ -55,9 +52,9 @@ class GateRunnerIdentityTests(unittest.TestCase):
 
     def test_runner_swapped_after_configure_is_refused(self):
         self.seed_repo()
-        tool = self.script(self.repo / 'tools', 'check', 'echo ok\n')
-        self.configure(['./tools/check'])
-        tool.write_text('#!/bin/sh\necho swapped\n')
+        tool = self.script(self.repo / 'tools', 'check', stdout='ok\n')
+        self.configure([f'./tools/{tool.name}'])
+        tool = make_runner(tool.parent, 'check', stdout='swapped\n')
         result = self.gate()
         self.assertEqual(result.get('error'), 'GATE_RUNNER_CHANGED', result)
         self.assertIn('harden configure', result['message'])
@@ -65,11 +62,11 @@ class GateRunnerIdentityTests(unittest.TestCase):
 
     def test_path_change_resolving_other_binary_is_refused(self):
         self.seed_repo()
-        first = self.script(Path(self.temp.name) / 'bin1', 'devflow-check', 'echo one\n')
-        second = self.script(Path(self.temp.name) / 'bin2', 'devflow-check', 'echo two\n')
+        first = self.script(Path(self.temp.name) / 'bin1', 'devflow-check', stdout='one\n')
+        second = self.script(Path(self.temp.name) / 'bin2', 'devflow-check', stdout='two\n')
         base = {**os.environ}
         self.input.write_text(json.dumps({'run_id': 'run', 'actor_id': 'human',
-                              'gates': {'security': {'repo_id': 'r', 'command': ['devflow-check']}}}))
+                              'gates': {'security': {'repo_id': 'r', 'command': [bare('devflow-check')]}}}))
         configured = subprocess.run([sys.executable, str(ENTRY), 'harden', 'configure', '--root', str(self.root),
                                      '--input', str(self.input), '--operation-id', 'config'],
                                     capture_output=True, text=True, env={**base, 'PATH': f'{first.parent}{os.pathsep}{base["PATH"]}'})
@@ -81,8 +78,8 @@ class GateRunnerIdentityTests(unittest.TestCase):
 
     def test_unchanged_runner_passes_and_proof_records_identity(self):
         self.seed_repo()
-        tool = self.script(self.repo / 'tools', 'check', 'echo ok\n')
-        self.configure(['./tools/check'])
+        tool = self.script(self.repo / 'tools', 'check', stdout='ok\n')
+        self.configure([f'./tools/{tool.name}'])
         result = self.gate()
         self.assertTrue(result['proof']['passed'], result)
         self.assertEqual(result['proof']['runner'], {'path': str(tool.resolve()), 'sha256': sha(tool)})
@@ -91,16 +88,16 @@ class GateRunnerIdentityTests(unittest.TestCase):
 
     def test_legacy_config_without_runner_behaves_as_before(self):
         self.seed_repo()
-        tool = self.script(self.repo / 'tools', 'check', 'echo ok\n')
+        tool = self.script(self.repo / 'tools', 'check', stdout='ok\n')
         state = read_state(self.root)
         run = state['data']['runs']['run']
-        legacy = {'repo_id': 'r', 'command': ['./tools/check'], 'contract': {'kind': 'exit-status'}}
+        legacy = {'repo_id': 'r', 'command': [f'./tools/{tool.name}'], 'contract': {'kind': 'exit-status'}}
         request = {'run_id': 'run', 'actor_id': 'human', 'gates': {'security': legacy}}
         from workflow_lib import store  # a committed legacy event: fresh appends now need a runner
         with mock.patch.object(store, '_guard_fresh_markers'):
             transact(self.root, state['version'], 'legacy-cfg', {'kind': 'domain.harden.configure', 'payload': {'request': request}})
         self.assertNotIn('runner', read_state(self.root)['data']['runs']['run']['hardening_config']['security'])
-        tool.write_text('#!/bin/sh\necho changed\n')
+        make_runner(tool.parent, 'check', stdout='changed\n')
         result = self.gate()
         self.assertTrue(result['proof']['passed'], result)
 
@@ -109,7 +106,7 @@ class GateRunnerIdentityTests(unittest.TestCase):
         # comparison for good, so whichever runner later resolves (here via a changed PATH) would pass.
         self.seed_repo()
         base = {**os.environ}
-        unreadable = self.script(Path(self.temp.name) / 'locked', 'devflow-locked-check', 'echo locked\n')
+        unreadable = self.script(Path(self.temp.name) / 'locked', 'devflow-locked-check', stdout='locked\n')
         unreadable.chmod(0o111)
         cases = {'unhashable': (['devflow-locked-check'], f'{unreadable.parent}{os.pathsep}{base["PATH"]}'),
                  'missing': (['devflow-h1-check'], base['PATH'])}
@@ -125,7 +122,7 @@ class GateRunnerIdentityTests(unittest.TestCase):
                 self.assertIn('harden configure', result['message'])
                 self.assertIn('resolvable', result['message'])
                 self.assertNotIn('hardening_config', read_state(self.root)['data']['runs']['run'])
-        later = self.script(Path(self.temp.name) / 'later', 'devflow-h1-check', 'echo other\n')
+        later = self.script(Path(self.temp.name) / 'later', 'devflow-h1-check', stdout='other\n')
         result = self.gate(env={**base, 'PATH': f'{later.parent}{os.pathsep}{base["PATH"]}'})
         self.assertNotIn('proof', result)
         self.assertEqual(result.get('error'), 'GATE_NOT_CONFIGURED', result)
@@ -133,9 +130,9 @@ class GateRunnerIdentityTests(unittest.TestCase):
     def test_committed_null_runner_configuration_still_runs(self):
         # A configuration committed with a null runner (before this check) replays and runs as before.
         self.seed_repo()
-        tool = self.script(self.repo / 'tools', 'check', 'echo ok\n')
+        tool = self.script(self.repo / 'tools', 'check', stdout='ok\n')
         state = read_state(self.root)
-        config = {'repo_id': 'r', 'command': ['./tools/check'], 'contract': {'kind': 'exit-status'},
+        config = {'repo_id': 'r', 'command': [f'./tools/{tool.name}'], 'contract': {'kind': 'exit-status'},
                   'runner': {'which': None, 'sha256': None}}
         request = {'run_id': 'run', 'actor_id': 'human', 'gates': {'security': config}}
         from workflow_lib import store
@@ -146,7 +143,7 @@ class GateRunnerIdentityTests(unittest.TestCase):
         from workflow_lib.storage_maintenance import verify_store
         verified = verify_store(self.root, full=True)
         self.assertTrue(verified['valid'], verified)
-        tool.write_text('#!/bin/sh\necho changed\n')
+        make_runner(tool.parent, 'check', stdout='changed\n')
         result = self.gate()
         self.assertTrue(result['proof']['passed'], result)
 
@@ -164,8 +161,8 @@ class GateRunnerIdentityTests(unittest.TestCase):
 
     def test_verify_gate_resolves_once_so_a_switched_lookup_cannot_pass(self):
         self.seed_repo()
-        evil = self.script(self.repo / 'evil', 'check', 'echo evil\n')
-        approved = self.script(Path(self.temp.name) / 'trusted', 'check', 'echo approved\n')
+        evil = self.script(self.repo / 'evil', 'check', stdout='evil\n')
+        approved = self.script(Path(self.temp.name) / 'trusted', 'check', stdout='approved\n')
         expected = {'which': str(approved), 'sha256': sha(approved)}
         resolve, calls = self.switching_resolver(evil, approved)
         with mock.patch.object(hardening, 'resolve_command', side_effect=resolve), \
@@ -178,8 +175,8 @@ class GateRunnerIdentityTests(unittest.TestCase):
 
     def test_verify_gate_records_the_runner_it_executes(self):
         self.seed_repo()
-        approved = self.script(Path(self.temp.name) / 'trusted', 'check', 'echo approved\n')
-        evil = self.script(self.repo / 'evil', 'check', 'echo evil\n')
+        approved = self.script(Path(self.temp.name) / 'trusted', 'check', stdout='approved\n')
+        evil = self.script(self.repo / 'evil', 'check', stdout='evil\n')
         expected = {'which': str(approved), 'sha256': sha(approved)}
         resolve, calls = self.switching_resolver(approved, evil)
         with mock.patch.object(hardening, 'resolve_command', side_effect=resolve), \
@@ -195,9 +192,9 @@ class GateRunnerIdentityTests(unittest.TestCase):
 
     def test_harden_gate_looks_the_runner_up_once(self):
         self.seed_repo()
-        approved = self.script(self.repo / 'tools', 'check', 'echo approved\n').resolve()
-        evil = self.script(self.repo / 'evil', 'check', 'echo evil\n').resolve()
-        self.configure(['./tools/check'])
+        approved = self.script(self.repo / 'tools', 'check', stdout='approved\n').resolve()
+        evil = self.script(self.repo / 'evil', 'check', stdout='evil\n').resolve()
+        self.configure([f'./tools/{approved.name}'])
         # Pre-start check, execution and identity check would each see a different answer if looked up again.
         resolve, calls = self.switching_resolver(approved, evil, approved)
         self.input.write_text(json.dumps({'run_id': 'run', 'gate_id': 'security'}))
@@ -216,13 +213,13 @@ class GateRunnerIdentityTests(unittest.TestCase):
     def test_runner_swapped_before_the_fingerprint_is_refused(self):
         # Review G2 Minor 1: the runner is hashed after the repository fingerprint, so a swap between them is seen.
         self.seed_repo()
-        tool = self.script(self.repo / 'tools', 'check', 'echo ok\n')
+        tool = self.script(self.repo / 'tools', 'check', stdout='ok\n')
         expected = {'which': str(tool.resolve()), 'sha256': sha(tool)}
         from workflow_lib import evidence
         real_fingerprint = evidence.repository_fingerprint
         def swap_then_fingerprint(root):
-            if tool.read_text() != '#!/bin/sh\necho evil\n':
-                tool.write_text('#!/bin/sh\necho evil\n')
+            if b'evil' not in tool.read_bytes():
+                make_runner(tool.parent, 'check', stdout='evil\n')
             return real_fingerprint(root)
         with mock.patch.object(evidence, 'repository_fingerprint', side_effect=swap_then_fingerprint), \
              mock.patch.object(hardening.subprocess, 'run', wraps=subprocess.run) as run_mock:
@@ -237,11 +234,11 @@ class GateRunnerIdentityTests(unittest.TestCase):
         # Review G2 Minor 1, ruling R47: the launch keeps argv[0] (symlinked venvs need it), so a symlink retargeted
         # after hashing is detected after the run and the gate fails GATE_RUNNER_CHANGED, even if the replacement passes.
         self.seed_repo()
-        approved = self.script(Path(self.temp.name) / 'trusted', 'check', 'exit 0\n')
-        evil = self.script(Path(self.temp.name) / 'other', 'check', 'exit 0\n')
+        approved = self.script(Path(self.temp.name) / 'trusted', 'check')
+        evil = self.script(Path(self.temp.name) / 'other', 'check')
         links = Path(self.temp.name) / 'links'
         links.mkdir()
-        link = links / 'check'
+        link = links / approved.name
         link.symlink_to(approved)
         expected = {'which': str(link), 'sha256': sha(approved)}
         from workflow_lib import tool_execution
@@ -261,10 +258,10 @@ class GateRunnerIdentityTests(unittest.TestCase):
         # gate launches argv[0] as resolved, never its realpath.
         self.seed_repo()
         seen = Path(self.temp.name) / 'seen'
-        real = self.script(Path(self.temp.name) / 'base', 'python', f'echo "$0" > {seen}\n')
+        real = self.script(Path(self.temp.name) / 'base', 'python', argv0_to=seen)
         venv = Path(self.temp.name) / 'venv' / 'bin'
         venv.mkdir(parents=True)
-        link = venv / 'python'
+        link = venv / real.name
         link.symlink_to(real)
         expected = {'which': str(link), 'sha256': sha(real)}
         proof = hardening.verify_gate(self.repo, 'run', 'security', ['python'], expected_runner=expected, resolved=[str(link)])

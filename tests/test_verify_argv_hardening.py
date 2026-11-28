@@ -12,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/workflow/scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workflow_lib.store import WorkflowError, read_state, transact
+from platform_runners import bare, make_runner
 
 ENTRY = Path(__file__).resolve().parents[1] / "skills/workflow/scripts/run.py"
 REPORT = "import json,sys;o=sys.argv[1];print(json.dumps({'tests':[{'id':'test_target','outcome':o}]}));sys.exit(o!='passed')"
@@ -131,19 +132,13 @@ class VerifyArgvTests(unittest.TestCase):
         self.assertEqual(stored["runner"], proof["runner"])
 
     def test_red_green_runner_mismatch_refused(self):
-        tool = self.tools / "runner"
-        tool.write_text(f"#!/bin/sh\nexec {sys.executable} \"$@\"\n")
-        tool.chmod(0o755)
+        tool = make_runner(self.tools, "runner", passthrough=True)
         self.assertTrue(self.capture("RED", [str(tool), str(self.reporter), "failed", "test_target.py"])["passed"])
-        tool.write_text(f"#!/bin/sh\n# replaced\nexec {sys.executable} \"$@\"\n")
+        make_runner(self.tools, "runner", passthrough=True, salt="replaced")
         self.refused("VERIFY_RUNNER_CHANGED", "GREEN", [str(tool), str(self.reporter), "passed", "test_target.py"])
 
-    def python_runner(self, directory, body=""):
-        directory.mkdir(parents=True, exist_ok=True)
-        tool = directory / "verify-runner"
-        tool.write_text(f"#!/bin/sh\n{body}exec {sys.executable} \"$@\"\n")
-        tool.chmod(0o755)
-        return tool
+    def python_runner(self, directory, **options):
+        return make_runner(directory, "verify-runner", passthrough=True, **options)
 
     def test_symlink_retargeted_after_hashing_is_refused(self):
         # Codex re-review 2 finding 2: GREEN hashed the approved symlink target, then launched the symlink, so a
@@ -151,8 +146,8 @@ class VerifyArgvTests(unittest.TestCase):
         # launched (symlinked venvs need it), and the retarget is detected after the run, so GREEN cannot pass.
         approved = self.python_runner(self.tools / "approved")
         marker = self.tools / "replacement-ran"
-        replacement = self.python_runner(self.tools / "replacement", f"touch {marker}\n")
-        link = self.tools / "links" / "verify-runner"
+        replacement = self.python_runner(self.tools / "replacement", touch=marker)
+        link = self.tools / "links" / approved.name
         link.parent.mkdir()
         link.symlink_to(approved)
         self.assertTrue(self.capture("RED", [str(link), str(self.reporter), "failed", "test_target.py"])["passed"])
@@ -174,8 +169,8 @@ class VerifyArgvTests(unittest.TestCase):
         # Ruling R47: a venv's bin/python is a symlink whose prefix comes from the path it is exec'd as, so
         # verification launches argv[0] as resolved, never its realpath.
         seen = self.tools / "seen"
-        real = self.python_runner(self.tools / "base", f'echo "$0" > {seen}\n')
-        link = self.tools / "venv" / "bin" / "verify-runner"
+        real = self.python_runner(self.tools / "base", argv0_to=seen)
+        link = self.tools / "venv" / "bin" / real.name
         link.parent.mkdir(parents=True)
         link.symlink_to(real)
         red = self.capture("RED", [str(link), str(self.reporter), "failed", "test_target.py"])
@@ -219,8 +214,8 @@ class VerifyArgvTests(unittest.TestCase):
         real_fingerprint = evidence.repository_fingerprint
 
         def swap_then_fingerprint(root):
-            if "swapped" not in tool.read_text():
-                tool.write_text(f"#!/bin/sh\n# swapped\nexec {sys.executable} \"$@\"\n")
+            if b"swapped" not in tool.read_bytes():
+                self.python_runner(self.tools / "approved", salt="swapped")
             return real_fingerprint(root)
         with mock.patch.object(evidence, "repository_fingerprint", side_effect=swap_then_fingerprint):
             self.refused("VERIFY_RUNNER_CHANGED", "GREEN", [str(tool), str(self.reporter), "passed", "test_target.py"])
@@ -503,25 +498,23 @@ class VerifyArgvTests(unittest.TestCase):
         self.update_run(status="active")
         bindir = self.tools / "bin"
         bindir.mkdir()
-        check = bindir / "devflow-check"
-        check.write_text("#!/bin/sh\necho ok\n")
-        check.chmod(0o755)
+        check = make_runner(bindir, "devflow-check", stdout="ok\n")
         environment = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}
         with mock.patch.dict(os.environ, environment):
-            result = self.configure("cfg", {"g": {"repo_id": "repo-1", "command": ["devflow-check", "--all"]}})
+            result = self.configure("cfg", {"g": {"repo_id": "repo-1", "command": [bare("devflow-check"), "--all"]}})
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             config = read_state(self.root)["data"]["runs"]["run-1"]["hardening_config"]["g"]
             self.assertEqual(config["runner"], {"which": str(check), "sha256": sha(check)})
-            again = self.configure("cfg", {"g": {"repo_id": "repo-1", "command": ["devflow-check", "--all"]}})
+            again = self.configure("cfg", {"g": {"repo_id": "repo-1", "command": [bare("devflow-check"), "--all"]}})
             self.assertTrue(json.loads(again.stdout)["replayed"], again.stdout)
             # A configure operation recorded before runner identities existed still replays exactly.
             legacy = {"run_id": "run-1", "actor_id": "human",
-                      "gates": {"g": {"repo_id": "repo-1", "command": ["devflow-check"], "contract": {"kind": "exit-status"}}}}
+                      "gates": {"g": {"repo_id": "repo-1", "command": [bare("devflow-check")], "contract": {"kind": "exit-status"}}}}
             from workflow_lib import store  # committed history: fresh appends now need a runner identity
             with mock.patch.object(store, "_guard_fresh_markers"):
                 transact(self.root, read_state(self.root)["version"], "legacy-cfg",
                          {"kind": "domain.harden.configure", "payload": {"request": legacy}})
-            replay = self.configure("legacy-cfg", {"g": {"repo_id": "repo-1", "command": ["devflow-check"]}})
+            replay = self.configure("legacy-cfg", {"g": {"repo_id": "repo-1", "command": [bare("devflow-check")]}})
             self.assertTrue(json.loads(replay.stdout)["replayed"], replay.stdout)
 
     def test_noop_commands_refused(self):

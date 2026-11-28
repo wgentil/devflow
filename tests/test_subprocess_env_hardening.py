@@ -12,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/workflow/scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workflow_lib.store import WorkflowError
+from platform_runners import bare, make_runner
 
 REAL_RUN = subprocess.run
 PINNED_LEGACY_HASH = "e051d1b3004d6b8dc508aac9b47c122c325180d39c6caf3473b95a4f2ce7c42d"
@@ -192,17 +193,13 @@ class RunnerEnvTests(unittest.TestCase):
         from workflow_lib.hardening import verify_gate
         repo = git_repo(self.root / "repo")
         (repo / "bin").mkdir()
-        script = repo / "bin" / "check"
-        script.write_text("#!/bin/sh\necho ok\n")
-        script.chmod(0o755)
+        make_runner(repo / "bin", "check", stdout="ok\n")
         REAL_RUN(["git", "add", "."], cwd=repo, check=True)
         REAL_RUN(["git", "-c", "user.name=x", "-c", "user.email=x@y", "commit", "-qm", "bin"], cwd=repo, check=True)
         elsewhere = self.root / "elsewhere"
         elsewhere.mkdir()
         (elsewhere / "bin").mkdir()
-        decoy = elsewhere / "bin" / "check"
-        decoy.write_text("#!/bin/sh\nexit 9\n")
-        decoy.chmod(0o755)
+        make_runner(elsewhere / "bin", "check", exit_code=9)
         old = os.getcwd()
         os.chdir(elsewhere)
         self.addCleanup(os.chdir, old)
@@ -236,9 +233,7 @@ class RunnerEnvTests(unittest.TestCase):
         repo = git_repo(self.root / "repo")
         bindir = self.root / "bin"
         bindir.mkdir()
-        tool = bindir / "devflow-check-tool"
-        tool.write_text("#!/bin/sh\necho ok\n")
-        tool.chmod(0o755)
+        tool = make_runner(bindir, "devflow-check-tool", stdout="ok\n")
         calls = []
 
         def spy(argv, **kwargs):
@@ -246,9 +241,9 @@ class RunnerEnvTests(unittest.TestCase):
             return REAL_RUN(argv, **kwargs)
         with mock.patch.dict(os.environ, {"PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}), \
                 mock.patch("subprocess.run", spy):
-            result = verify_gate(repo, "r", "g", ["devflow-check-tool"])
+            result = verify_gate(repo, "r", "g", [bare("devflow-check-tool")])
         self.assertTrue(result["passed"], result)
-        self.assertEqual(result["argv"], ["devflow-check-tool"])
+        self.assertEqual(result["argv"], [bare("devflow-check-tool")])
         self.assertEqual([c[0] for c in calls if c[0] != "git"], [str(tool)])
 
     def test_relative_command_cannot_leave_the_repository(self):
@@ -411,11 +406,8 @@ class VenvCommandTests(unittest.TestCase):
     def test_in_repository_relative_link_is_launched_by_its_own_path(self):
         from workflow_lib.hardening import verify_gate
         seen = self.temp / "seen-argv0"
-        real = self.repo / "tools" / "real-check"
-        real.parent.mkdir()
-        real.write_text(f'#!/bin/sh\necho "$0" > {seen}\n')
-        real.chmod(0o755)
-        (self.repo / "tools" / "check").symlink_to("real-check")
+        real = make_runner(self.repo / "tools", "real-check", argv0_to=seen)
+        (self.repo / "tools" / "check").symlink_to(real.name)
         REAL_RUN(["git", "add", "."], cwd=self.repo, check=True)
         REAL_RUN(["git", "-c", "user.name=x", "-c", "user.email=x@y", "commit", "-qm", "tools"], cwd=self.repo, check=True)
         result = verify_gate(self.repo, "r", "g", ["./tools/check"])
