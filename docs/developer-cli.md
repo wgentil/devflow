@@ -652,6 +652,14 @@ returned `proof_id` and submit `run result --result
 Item-bound request-changes instead returns `run retry`; pending items route to
 implementation even while historical GREEN remains recorded.
 
+Under enforcement a RED or GREEN proof binds to its approved execution contract by
+the contract's declared targets only. The contract, snapshots, both source
+identities, the stdout and stderr references, the exit code and the declared
+targets' outcomes are compared exactly; extra rows in the runner report (unrelated
+tests) record normally and stay in the retained report and `integrity.outcomes`
+for audit. A difference refuses with `TEST_INTEGRITY_BLOCKED`, naming the
+differing `field`; capture the proof again with `build verify`.
+
 
 ## Context preparation diagnostics
 

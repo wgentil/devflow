@@ -301,6 +301,18 @@ def _test_integrity(details, context):
                          '--patch-file', '<patch-file>', '--reason', '<reason>'],
                         {'--patch-file': {'from': 'the intended change to the locked inputs'}, '--reason': {'text': 'why they must change'}},
                         note='Only if the change is intended: propose it for approval instead of restoring.')]
+    if isinstance(details.get('field'), str):
+        # A proof binding differed from the approved execution contract: capture the proof again so it binds to it.
+        base = ['--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id, '--argv-json', '<test-argv.json>',
+                '--test-path', '<test-path>', '--target-id', '<target-id>']
+        inputs = {'--argv-json': {'schema': 'verify-argv', 'item_id': ctx.item_id},
+                  '--test-path': {'from': 'the approved item contract'}, '--target-id': {'from': 'the approved item contract'}}
+        return [command(['build', 'verify', *base, '--phase', 'red', '--operation-id', ctx.op('red', details['field'])], dict(inputs),
+                        note=f"Proof binding field {details['field']} differed: capture the RED proof again."),
+                command(['build', 'verify', *base, '--phase', 'green', '--red-proof-id', '<red-proof-id>', '--red-run-id', ctx.run_id,
+                         '--operation-id', ctx.op('green', details['field'])],
+                        {**inputs, '--red-proof-id': {'from': 'the retained RED proof of this item'}},
+                        note=f"Proof binding field {details['field']} differed: capture the GREEN proof again against its RED proof.")]
     argv = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id,
             '--phase', 'red', '--argv-json', '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>',
             '--operation-id', ctx.op('red')]

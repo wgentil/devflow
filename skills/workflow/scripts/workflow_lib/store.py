@@ -34,6 +34,34 @@ def _empty() -> dict:
     return {"schema_version": STATE_SCHEMA_VERSION, "version": 0, "data": {}, "operations": {}}
 
 
+def proof_binding_difference(proof, contract, expected, observation, integrity):
+    """The first field in which a proof differs from its approved execution contract, else None.
+
+    Outcomes are compared for the contract's declared targets only; ``integrity['outcomes']`` keeps every reported
+    row for audit. Every other binding is compared exactly."""
+    from .document_units import digest
+    snapshots = observation.get('snapshots')
+    if contract != expected:
+        return 'contract'
+    if not snapshots or observation.get('source_identity') != digest(snapshots):
+        return 'snapshots'
+    if proof.get('source_identity') != observation['source_identity']:
+        return 'source_identity'
+    if integrity.get('source_identity') != observation['source_identity']:
+        return 'integrity.source_identity'
+    if integrity.get('stdout_ref') != proof.get('stdout_ref'):
+        return 'stdout_ref'
+    if integrity.get('stderr_ref') != proof.get('stderr_ref'):
+        return 'stderr_ref'
+    outcomes = integrity.get('outcomes')
+    outcomes = outcomes if isinstance(outcomes, dict) else {}
+    if {t: outcomes.get(t) for t in contract['targets']} != proof.get('target_outcomes'):
+        return 'target_outcomes'
+    if integrity.get('exit_code') != proof.get('exit_code'):
+        return 'exit_code'
+    return None
+
+
 def _apply_event(state: dict, event: dict, *, metrics_source_hash=None, replay=False) -> None:
     """Materialize original facts under an explicit historical policy context.
 
@@ -266,15 +294,11 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
             from .protection_receipts import validate_receipts
             validate_receipts(run, proof.get('protection_receipts'))
             observation = proof.get('source_observation', {})
-            if (contract != expected or not observation.get('snapshots')
-                    or observation.get('source_identity') != digest(observation['snapshots'])
-                    or proof.get('source_identity') != observation['source_identity']
-                    or integrity.get('source_identity') != observation['source_identity']
-                    or integrity.get('stdout_ref') != proof.get('stdout_ref')
-                    or integrity.get('stderr_ref') != proof.get('stderr_ref')
-                    or integrity.get('outcomes') != proof.get('target_outcomes')
-                    or integrity.get('exit_code') != proof.get('exit_code')):
-                raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Proof bindings differ from the approved execution contract.', {'integrity': 'locked-inputs'})
+            field = proof_binding_difference(proof, contract, expected, observation, integrity)
+            if field is not None:
+                raise WorkflowError('TEST_INTEGRITY_BLOCKED',
+                    f'Proof binding field {field} differs from the approved execution contract.',
+                    {'field': field, 'item_id': proof['item_id']})
             if proof.get('phase') == 'RED':
                 if not all(t in integrity.get('outcomes', {}) for t in contract['targets']) or not any(
                     integrity['outcomes'][t] == 'failed' and integrity.get('classification', {}).get(t) == 'assertion'

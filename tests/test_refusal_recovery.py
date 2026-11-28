@@ -328,10 +328,20 @@ class RefusalRecoveryTests(RecoveryBase):
         self.assertIn('Restore', locked[0]['note'])
         for entry in locked:
             self.assert_entry_parses(entry)
-        sites = {'store.py': 2, 'test_integrity.py': 2}
+        sites = {'store.py': 1, 'test_integrity.py': 2}
         for name, count in sites.items():
             source = (ROOT / 'skills/workflow/scripts/workflow_lib' / name).read_text(encoding='utf-8')
             self.assertEqual(source.count("{'integrity': 'locked-inputs'}"), count, name)
+
+    def test_proof_binding_refusal_recaptures_red_and_green(self):
+        binding = recovery_for('TEST_INTEGRITY_BLOCKED', {'field': 'target_outcomes', 'item_id': 'W1'}, CTX)
+        self.assertEqual([e['argv'][:2] for e in binding], [['build', 'verify']] * 2)
+        self.assertIn('red', binding[0]['argv'])
+        self.assertIn('green', binding[1]['argv'])
+        self.assertIn('--red-proof-id', binding[1]['argv'])
+        self.assertIn('--red-run-id', binding[1]['argv'])
+        for entry in binding:
+            self.assert_entry_parses(entry)
 
     def test_human_decisions_name_the_command_to_run_after(self):
         required = recovery_for('HUMAN_APPROVAL_REQUIRED', SAMPLES['HUMAN_APPROVAL_REQUIRED'],
