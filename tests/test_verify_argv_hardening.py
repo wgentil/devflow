@@ -440,6 +440,23 @@ class VerifyArgvTests(unittest.TestCase):
         self.assertTrue(self.capture("RED", self.runner("failed", "dot.cfg"), ("./tests/a.py", "dot.cfg"))["passed"])
         self.refused("VERIFY_ARGV_UNBOUND", "RED", self.runner("failed", "dotweak.cfg"), ("tests/a.py", "dotweak.cfg"))
 
+    def test_binding_is_separator_independent(self):
+        import ntpath
+        from workflow_lib import evidence
+        command, paths = ['runner', 'dot.cfg'], ['tests/a.py', 'dot.cfg']
+        with mock.patch.object(evidence.os, 'path', ntpath):
+            for content in (b'./tests/a.py\n', b'tests\\a.py', b'.\\tests\\a.py'):
+                with self.subTest(content=content):
+                    self.assertIsNone(evidence.bind_argv_inputs(command, paths, {'dot.cfg': content}))
+            for content in (b'xtests/a.py', b'xtests\\a.py', b'tests/a.pyc'):
+                with self.subTest(content=content), self.assertRaises(WorkflowError) as caught:
+                    evidence.bind_argv_inputs(command, paths, {'dot.cfg': content})
+                self.assertEqual(caught.exception.code, 'VERIFY_ARGV_UNBOUND')
+        # The same on this platform's own os.path.
+        self.assertIsNone(evidence.bind_argv_inputs(command, paths, {'dot.cfg': b'tests\\a.py'}))
+        with self.assertRaises(WorkflowError):
+            evidence.bind_argv_inputs(command, paths, {'dot.cfg': b'xtests/a.py'})
+
     def test_node_option_value_forms_refused(self):
         for command in (["node", "--eval=1", "test_target.py"], ["node", "--print=1", "test_target.py"]):
             with self.subTest(command=command):
