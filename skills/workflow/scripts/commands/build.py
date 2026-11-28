@@ -189,7 +189,7 @@ def _dispatch(parsed: argparse.Namespace) -> dict:
         location = Path(state["data"]["repositories"][repo_id]["location"]).resolve()
         current = repository_fingerprint(location)
         if current != {"head": plan.get("repository_head"), "worktree_digest": plan.get("worktree_digest")}:
-            raise WorkflowError("PLAN_STALE", "repository changed after plan verification")
+            raise WorkflowError("PLAN_STALE", "repository changed after plan verification", {"plan_kind": "iac"})
         record = {"id": parsed.plan_proof_id + ":apply", "actor_id": parsed.actor_id,
             "attempt_id": parsed.attempt_id, "repo_id": repo_id, "cwd": str(location),
             "action": "infrastructure.apply", "argv": [apply_argv, policy_argv], "plan_proof_id": parsed.plan_proof_id}
@@ -245,7 +245,7 @@ def _dispatch(parsed: argparse.Namespace) -> dict:
             plan = run.get("verification_proofs", {}).get(authorization.get("plan_proof_id"), {})
             from workflow_lib.evidence import repository_fingerprint
             if repository_fingerprint(cwd) != {"head": plan.get("repository_head"), "worktree_digest": plan.get("worktree_digest")}:
-                raise WorkflowError("PLAN_STALE", "repository changed after the authorized plan")
+                raise WorkflowError("PLAN_STALE", "repository changed after the authorized plan", {"plan_kind": "iac"})
             proof = verify_iac_apply(apply_argv, policy_argv, cwd,
                 {"approved": True, "action": authorization["action"], "cwd": authorization["cwd"],
                  "argv": authorization["argv"]}, parsed.timeout, env_allow)

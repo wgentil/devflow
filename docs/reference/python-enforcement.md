@@ -132,7 +132,7 @@ additive. An entry is one of:
 
 A limit refusal whose source is `hard-bound` gets no settings-change entry, because no
 setting raises a hard bound; its entry re-runs the refused command with a smaller input.
-A refusal that already held a string `recovery` keeps it as `recovery_hint`. The recovery
+A human-decision entry carries `then`, the command to run after the decision. A decision lists at most 8 entries; when more blockers exist the last entry says how many and names `run inspect`. A refusal that already held a string `recovery` keeps it as `recovery_hint`. The recovery
 is built from the refusal's details alone: hook paths never read settings or raise to
 attach it. The Claude adapter prints the blocker IDs and one line per entry on stderr.
 

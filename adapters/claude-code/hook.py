@@ -74,15 +74,21 @@ def limits_context(payload,started):
     return effective,[advisory] if advisory else []
 
 
-def recovery_text(decision,payload,*,code=None):
-    """The exact next step of a decision or refusal as stderr lines. Pure data: no settings are read, nothing raises."""
+def recovery_parts(decision,payload,*,code=None):
+    """(blocker IDs, next-step lines) of a decision or refusal. Pure data: no settings are read, nothing raises."""
     try:
         entries=decision.get('recovery') if isinstance(decision,dict) else None
+        blockers=decision.get('blocker_ids') if isinstance(decision,dict) else None
         if not (isinstance(entries,list) and entries and all(isinstance(e,dict) for e in entries)):
             context={'project_dir':payload.get('cwd'),'session_id':payload.get('session_id'),'task_id':payload.get('task_id')}
-            entries=hook_attach(code or decision.get('reason_code') or '',decision,context).get('recovery') or []
-        return render(entries)
-    except Exception:return ''
+            attached=hook_attach(code or decision.get('reason_code') or '',decision,context)
+            entries,blockers=attached.get('recovery') or [],attached.get('blocker_ids')
+        return (blockers if isinstance(blockers,list) else []),render(entries)
+    except Exception:return [],''
+
+
+def recovery_text(decision,payload,*,code=None):
+    return recovery_parts(decision,payload,code=code)[1]
 
 
 # Internal DevFlow failures only; authority, protection, budget and reference refusals always block.
@@ -124,9 +130,9 @@ def main():
             detail=''
             if reason=='CONTEXT_BUDGET_EXCEEDED':
                 detail=' '+json.dumps({k:decision[k] for k in LIMIT_FIELDS if k in decision},sort_keys=True,separators=(',',':'))
-            steps=recovery_text(decision,payload)
+            blockers,steps=recovery_parts(decision,payload)
             write_utf8('DevFlow: '+reason+'. '+decision.get('message','Inspect host status and rework the mapped task.')+detail+'\n'
-                +('Blockers: '+', '.join(str(b) for b in decision['blocker_ids'])+'\n' if isinstance(decision.get('blocker_ids'),list) and decision['blocker_ids'] else '')
+                +('Blockers: '+', '.join(str(b) for b in blockers[:8])+(f' (+{len(blockers)-8} more)' if len(blockers)>8 else '')+'\n' if blockers else '')
                 +(steps+'\n' if steps else ''),stream=sys.stderr)
             if event=='UserPromptSubmit' and reason in ADVISORY_PROMPT_REASONS:return 0
             return 2 if event in {'TaskCompleted', 'UserPromptSubmit'} else 0

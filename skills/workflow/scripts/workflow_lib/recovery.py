@@ -10,8 +10,11 @@ Entries may carry the extra keys ``inputs`` (human decisions), ``supply`` and ``
 Everything here is pure data. Nothing reads settings, a repository or the journal, and ``attach`` never raises, so
 hook paths may call it: a hook never blocks because of settings.
 """
+import hashlib
+import re
 import shlex
 
+MAX_ENTRIES = 8  # a large denial never pushes the helper's output past its I/O limit
 GENERIC_TEXT = 'Supply current required evidence or resolve the reported policy/action error.'
 SETTINGS_FILE = 'docs/devflow-settings.json'
 DECISIONS = frozenset({'specification-approval', 'reviewer-authorization', 'external-finding-decision',
@@ -59,8 +62,28 @@ class _Ctx:
             return ['host', 'brief', '--root', self.root, '--binding-id', self.binding_id, '--revision', self.revision]
         return ['run', 'status', '--root', self.root, '--run-id', self.run_id]
 
-    def op(self, prefix):
-        return f'{prefix}:{self.item_id or self.run_id}:{self.n}'
+    def op(self, prefix, suffix=None):
+        """An operation ID unique per blocker. Missing context makes the whole token a placeholder, never a fragment."""
+        base = self.item_id or (self.run_id if not self.run_id.startswith('<') else None)
+        if base is None:
+            return '<operation-id>'
+        parts = [prefix, base, str(self.n)]
+        if suffix:
+            clean = re.sub(r'[^A-Za-z0-9._:-]', '-', str(suffix))
+            if clean != str(suffix) or len(clean) > 48:
+                clean = clean[:40] + '-' + hashlib.sha256(str(suffix).encode('utf-8')).hexdigest()[:8]
+            parts.append(clean)
+        return ':'.join(parts)
+
+
+def cap(entries, context=None, total=None):
+    """At most MAX_ENTRIES entries; when some are dropped the last one counts them and names ``run inspect``."""
+    if len(entries) <= MAX_ENTRIES:
+        return entries
+    ctx = _Ctx(context)
+    dropped = (total if total is not None else len(entries)) - (MAX_ENTRIES - 1)
+    return entries[:MAX_ENTRIES - 1] + [command(['run', 'inspect', '--root', ctx.root, '--run-id', ctx.run_id], {},
+        note=f'{dropped} more blockers exist; see blocker_ids, resolve these first, then inspect the run for the rest.')]
 
 
 def fill(entries, context):
@@ -150,9 +173,10 @@ def _limit_override(details, context):
                      inputs={'--input': {'schema': 'human-approval', 'kind': 'limit-override',
                                          'subject': {'run_id': ctx.run_id, 'limit': name, 'value': needed},
                                          'needs': ['actor_id', "provenance {kind: 'user-message', ref}"]}})
-    return [approval,
-            command(['run', 'set-limit', '--root', ctx.root, '--run-id', ctx.run_id, '--limit', name,
-                     '--value', needed, '--operation-id', ctx.op('limit')], {})]
+    set_limit = ['run', 'set-limit', '--root', ctx.root, '--run-id', ctx.run_id, '--limit', name,
+                 '--value', needed, '--operation-id', ctx.op('limit', name)]
+    approval['then'] = [str(a) for a in set_limit]
+    return [approval, command(set_limit, {}, then=ctx.rerun())]
 
 
 def _limit_hard_bound(details, context):
@@ -182,7 +206,8 @@ def _approval(details, context, required):
                                              "{kind: 'user-message', ref} naming the user's message") + f' (refused: {reason or "unspecified"})'
     return [human(decision, ['run', 'approve', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<approval.json>'],
                   inputs={'--input': {'schema': 'human-approval', 'kind': kind or 'limit-override',
-                                      'subject_hash': details.get('subject_hash', '')}}, **extra)]
+                                      'subject_hash': details.get('subject_hash', '')}},
+                  then=ctx.rerun(), **extra)]
 
 
 def _approval_required(details, context):
@@ -227,6 +252,12 @@ def _spec_approval(details, context):
 
 def _plan_stale(details, context):
     ctx = _Ctx(context)
+    if details.get('plan_kind') == 'iac':  # the infrastructure plan proof, not the work plan
+        return [command(['build', 'verify-iac-plan', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id,
+                         '--plan-argv-json', '<plan-argv.json>', '--policy-argv-json', '<policy-argv.json>',
+                         '--operation-id', ctx.op('iac-plan')],
+                        {'--plan-argv-json': {'schema': 'argv', 'why': 'repeat the plan against the current repository'},
+                         '--policy-argv-json': {'schema': 'argv'}})]
     return [command(['plan', 'validate', '--root', ctx.root, '--file', '<plan.json>',
                      '--operation-id', ctx.op('plan')],
                     {'--file': {'schema': 'plan', 'against': 'the currently approved specification hash'}})]
@@ -241,6 +272,14 @@ def _attach_binding(details, context):
 
 def _test_integrity(details, context):
     ctx = _Ctx(context)
+    if details.get('integrity') == 'locked-inputs':
+        return [command(['build', 'test-change', 'list', '--root', ctx.root, '--run-id', ctx.run_id], {},
+                        note='Restore the locked input files and the retained RED baseline to their approved bytes; '
+                             'no command restores files.'),
+                command(['build', 'test-change', 'propose', '--root', ctx.root, '--run-id', ctx.run_id, '--item', ctx.item_id or '<item-id>',
+                         '--patch-file', '<patch-file>', '--reason', '<reason>'],
+                        {'--patch-file': {'from': 'the intended change to the locked inputs'}, '--reason': {'text': 'why they must change'}},
+                        note='Only if the change is intended: propose it for approval instead of restoring.')]
     argv = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id,
             '--phase', 'red', '--argv-json', '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>',
             '--operation-id', ctx.op('red')]
@@ -382,7 +421,7 @@ def attach(code, details, context):
             entries = fill(existing, context)  # a policy decision already built its own
             extra = {}
         else:
-            entries = fill(recovery_for(code, details, context), context)
+            entries = fill(cap(recovery_for(code, details, context), context), context)
             extra = {'recovery_hint': existing} if isinstance(existing, str) else {}
         if not entries:
             return dict(details)
@@ -450,25 +489,25 @@ def action_recovery(blocker_ids, reasons, context):
             code = blocker[len('contract:'):]
             if code == 'FIX_RATIONALE_REQUIRED':
                 out.append(command(['review', 'rationale', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<rationale.json>',
-                                    '--operation-id', ctx.op('rationale')],
+                                    '--operation-id', ctx.op('rationale', blocker)],
                                    {'--input': {'schema': 'fix-rationale', 'item_id': ctx.item_id}}))
             else:
                 out.append(command(['review', 'contract', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<contract.json>',
-                                    '--operation-id', ctx.op('contract')],
+                                    '--operation-id', ctx.op('contract', blocker)],
                                    {'--input': {'schema': 'implementation-contract', 'item_id': ctx.item_id or '<item-id>'}}))
         elif blocker.startswith('effect:tool:'):
             out.append(command(['enforcement', 'reconcile-tool', '--root', ctx.root, '--input', '<reconcile.json>',
-                                '--operation-id', ctx.op('reconcile')],
+                                '--operation-id', ctx.op('reconcile', blocker)],
                                {'--input': {'schema': 'tool-reconciliation', 'effect_id': blocker[len('effect:'):]}}))
         elif blocker.startswith('effect:'):
             out.append(command(['enforcement', 'effect-transition', '--root', ctx.root, '--input', '<transition.json>',
-                                '--operation-id', ctx.op('effect')],
+                                '--operation-id', ctx.op('effect', blocker)],
                                {'--input': {'schema': 'effect-transition', 'effect_id': blocker[len('effect:'):]}}))
         else:
             out.append(command(['enforcement', 'answer', '--root', ctx.root, '--input', '<answer.json>',
-                                '--operation-id', ctx.op('answer')],
+                                '--operation-id', ctx.op('answer', blocker)],
                                {'--input': {'schema': 'clarification-answer', 'question_id': blocker}}))
     for reason in reasons:
         if reason in {'UNSUPPORTED_POLICY', 'UNSUPPORTED_ACTION'}:
             out.append(command(['run', 'inspect', '--root', ctx.root, '--run-id', ctx.run_id], {}))
-    return out
+    return cap(out, context)

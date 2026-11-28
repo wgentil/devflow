@@ -37,8 +37,10 @@ second inside the `hooks.json` timeout. The lifecycle hooks apply committed
 
 An explicit `--max-bytes` on a brief command is checked: above the hard bound it
 fails with `LIMIT_ABOVE_HARD_BOUND`; above the effective limit it fails with
-`LIMIT_ABOVE_EFFECTIVE`, whose recovery is
-`run set-limit --limit context.brief_max_bytes --value N` (approval-gated). A value
+`LIMIT_ABOVE_EFFECTIVE`. Its `recovery` is a list: the `limit-override-approval`
+human decision (`run approve`), then `run set-limit --limit context.brief_max_bytes --value N`
+(approval-gated), then a re-run of the refused command. The earlier one-line string stays
+in the error as `recovery_hint`. A value
 at or below the effective limit is accepted. Request-level `context_max_bytes`
 values (native, interactive, prepare-context and lifecycle requests) are checked
 the same way; a reviewer authorization does not raise the limit. On a hook path

@@ -148,14 +148,15 @@ class RefusalRecoveryTests(RecoveryBase):
             self.assertIn('business-decision', decision['blocker_ids'])
             self.assertEqual(decision['recovery'][0]['argv'][:2], ['enforcement', 'answer'])
             self.assert_entry_parses(decision['recovery'][0])
-            write_task_index(project, 'claude', 's1', Path(temporary) / 'gone', ['task-1'])
-            (project / '.devflow').exists()
-            gone = evaluate(str(project), 's2', 'TaskCompleted', 'task-1')
-            if gone['status'] == 'block':
-                self.assertTrue(gone['blocker_ids'])
-                self.assertTrue(gone['recovery'])
-                for entry in gone['recovery']:
-                    self.assert_entry_parses(entry)
+            write_task_index(project, 'claude', 's3', Path(temporary) / 'gone', ['task-1'])
+            (project / '.devflow').mkdir(exist_ok=True)
+            gone = evaluate(str(project), 's3', 'TaskCompleted', 'task-1')
+            self.assertEqual(gone['status'], 'block', gone)
+            self.assertEqual(gone['reason_code'], 'CONTROL_ROOT_UNAVAILABLE')
+            self.assertTrue(gone['blocker_ids'])
+            self.assertTrue(gone['recovery'])
+            for entry in gone['recovery']:
+                self.assert_entry_parses(entry)
 
     def test_every_hook_block_return_is_decorated(self):
         from workflow_lib import host_hook
@@ -177,15 +178,21 @@ class RefusalRecoveryTests(RecoveryBase):
             decision = evaluate(str(project), 's1', 'TaskCompleted', 'task-1')
             self.assertTrue(decision['recovery'])
             self.assertIn(render(decision['recovery']), result.stderr)
-        sys.path.insert(0, str(HOOK.parent))
-        spec = __import__('importlib.util').util.spec_from_file_location('claude_hook_adapter', HOOK)
-        module = __import__('importlib.util').util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        for reason in ('HOOK_INTERNAL_ERROR', 'CONTEXT_BUDGET_EXCEEDED'):
-            entries = module.recovery_text({'status': 'block', 'reason_code': reason, 'limit': 'context.brief_max_bytes',
-                                            'required_bytes': 70000, 'source': 'default'},
-                                           {'cwd': '/project', 'session_id': 's1'})
-            self.assertTrue(entries, reason)
+        # An advisory prompt reason exits 0 but still prints its blockers and next step.
+        with tempfile.TemporaryDirectory() as temporary:
+            stub = Path(temporary) / 'stub.py'
+            stub.write_text("import json,sys\nprint(json.dumps({'status':'block','reason_code':'HOOK_INTERNAL_ERROR','message':'helper fault'}))\n", encoding='utf-8')
+            source = HOOK.read_text(encoding='utf-8')
+            copy = Path(temporary) / 'hook_copy.py'
+            copy.write_text(source.replace("ROOT=Path(__file__).resolve().parents[2]", f"ROOT=Path({str(ROOT)!r})")
+                            .replace("str(ROOT/'skills/workflow/scripts/run.py')", repr(str(stub))), encoding='utf-8')
+            payload = {'hook_event_name': 'UserPromptSubmit', 'session_id': 's1', 'cwd': temporary}
+            result = subprocess.run([sys.executable, '-B', str(copy)], input=json.dumps(payload), text=True,
+                                    encoding='utf-8', capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('HOOK_INTERNAL_ERROR', result.stderr)
+            self.assertIn('Blockers: hook:HOOK_INTERNAL_ERROR', result.stderr)
+            self.assertIn('Run: devflow host check', result.stderr)
 
     def test_context_budget_recovery_is_a_settings_change(self):
         entry = recovery_for('CONTEXT_BUDGET_EXCEEDED', SAMPLES['CONTEXT_BUDGET_EXCEEDED'], CTX)[0]
@@ -199,8 +206,9 @@ class RefusalRecoveryTests(RecoveryBase):
     def assert_entry_parses(self, entry):
         parser = devflow_run.build_parser()
         argvs = [entry['argv']] if 'argv' in entry else []
-        if entry['kind'] == 'settings-change':
+        if isinstance(entry.get('then'), list):
             argvs.append(entry['then'])
+        if entry['kind'] == 'settings-change':
             self.assertIn(entry['key'].split('.')[0], ('limits', 'review', 'schema_version'))
         self.assertTrue(argvs, entry)
         for argv in argvs:
@@ -278,6 +286,89 @@ class RefusalRecoveryTests(RecoveryBase):
         source = Path(recovery.__file__).read_text(encoding='utf-8')
         for forbidden in ('subprocess', 'settings_for', 'load_project_settings', 'project_settings_at', 'read_state'):
             self.assertNotIn(forbidden, source)
+
+    def test_operation_ids_are_distinct_within_one_denial(self):
+        from workflow_lib.action_policy import evaluate_action
+        for blockers in (['q1', 'q2'], ['contract:A', 'contract:B'], ['effect:e1', 'effect:e2'],
+                         ['effect:tool:t1', 'effect:tool:t2'], ['contract:FIX_RATIONALE_REQUIRED', 'contract:X']):
+            decision = evaluate_action('dispatch', {'item_id': 'W1'}, {'policy_version': 1, 'state_version': 3,
+                                       'required_evidence': blockers, 'evidence': {}}, run_id='run')
+            argvs = [e['argv'] for e in decision['recovery']]
+            ops = [a[a.index('--operation-id') + 1] for a in argvs]
+            self.assertEqual(len(set(map(tuple, argvs))), len(blockers), blockers)
+            self.assertEqual(len(set(ops)), len(blockers), ops)
+            for entry in decision['recovery']:
+                self.assert_entry_parses(entry)
+        odd = recovery.action_recovery(['a b/c', 'a-b-c'], [], {'run_id': 'run'})
+        self.assertEqual(len({e['argv'][-1] for e in odd}), 2)
+        self.assertTrue(all(' ' not in e['argv'][-1] and '/' not in e['argv'][-1] for e in odd))
+
+    def test_missing_context_makes_the_whole_operation_id_a_placeholder(self):
+        entries = recovery.action_recovery(['q1'], [], {})
+        self.assertEqual(entries[0]['argv'][entries[0]['argv'].index('--operation-id') + 1], '<operation-id>')
+        for entry in recovery_for('SETTINGS_UNAVAILABLE', {}, {}) + recovery_for('GATE_RUNNER_CHANGED', {}, {}):
+            op = entry['argv'][entry['argv'].index('--operation-id') + 1]
+            self.assertNotIn('<run-id>', op.replace('<operation-id>', ''))
+
+    def test_iac_plan_stale_reruns_the_iac_plan_verification(self):
+        iac = recovery_for('PLAN_STALE', {'plan_kind': 'iac'}, CTX)[0]
+        self.assertEqual(iac['argv'][:2], ['build', 'verify-iac-plan'])
+        self.assert_entry_parses(iac)
+        work = recovery_for('PLAN_STALE', {}, CTX)[0]
+        self.assertEqual(work['argv'][:2], ['plan', 'validate'])
+        import inspect
+        from commands import build
+        self.assertEqual(inspect.getsource(build).count('"plan_kind": "iac"'), 2)
+
+    def test_test_integrity_kinds_have_their_own_next_step(self):
+        red = recovery_for('TEST_INTEGRITY_BLOCKED', {}, CTX)
+        self.assertEqual(red[0]['argv'][:2], ['build', 'verify'])
+        locked = recovery_for('TEST_INTEGRITY_BLOCKED', {'integrity': 'locked-inputs'}, CTX)
+        self.assertEqual([e['argv'][:3] for e in locked], [['build', 'test-change', 'list'], ['build', 'test-change', 'propose']])
+        self.assertIn('Restore', locked[0]['note'])
+        for entry in locked:
+            self.assert_entry_parses(entry)
+        sites = {'store.py': 2, 'test_integrity.py': 2}
+        for name, count in sites.items():
+            source = (ROOT / 'skills/workflow/scripts/workflow_lib' / name).read_text(encoding='utf-8')
+            self.assertEqual(source.count("{'integrity': 'locked-inputs'}"), count, name)
+
+    def test_human_decisions_name_the_command_to_run_after(self):
+        required = recovery_for('HUMAN_APPROVAL_REQUIRED', SAMPLES['HUMAN_APPROVAL_REQUIRED'],
+                                {**CTX, 'argv': ['run', 'set-limit', '--root', '/control', '--run-id', 'run', '--limit',
+                                                 'context.brief_max_bytes', '--value', '70000']})
+        self.assertEqual(required[0]['then'][:2], ['run', 'set-limit'])
+        above = recovery_for('LIMIT_ABOVE_EFFECTIVE', SAMPLES['LIMIT_ABOVE_EFFECTIVE'], CTX)
+        self.assertEqual(above[0]['then'], above[1]['argv'])
+        self.assertEqual(above[1]['then'], CTX['argv'])
+        for entry in required + above:
+            self.assert_entry_parses(entry)
+
+    def test_large_denials_are_capped_and_say_more_exist(self):
+        from workflow_lib.action_policy import evaluate_action
+        ids = ['q%03d' % i for i in range(100)]
+        decision = evaluate_action('dispatch', {'item_id': 'W1'}, {'policy_version': 1, 'state_version': 3,
+                                   'required_evidence': ids, 'evidence': {}}, run_id='run')
+        self.assertLessEqual(len(decision['recovery']), recovery.MAX_ENTRIES)
+        last = decision['recovery'][-1]
+        self.assertEqual(last['argv'][:2], ['run', 'inspect'])
+        self.assertIn('more blockers', last['note'])
+        self.assertEqual(len(decision['blocker_ids']), 100)
+        self.assert_entry_parses(last)
+
+    def test_recovery_does_not_change_what_a_replay_compares(self):
+        from workflow_lib.action_policy import evaluate_action
+        from workflow_lib.document_units import digest
+        scope, context = {'item_id': 'W1'}, {'policy_version': 1, 'state_version': 3,
+                                             'required_evidence': ['q1'], 'evidence': {}}
+        decision = evaluate_action('dispatch', scope, context, run_id='run')
+        self.assertEqual(decision['context_hash'], digest({'action': 'dispatch', 'scope': scope, 'context': context}))
+        self.assertEqual((decision['status'], decision['reason_codes'], decision['blocker_ids']),
+                         ('block', ['REQUIRED_EVIDENCE_MISSING'], ['q1']))
+        # Gate status and repair decisions are computed live and never journaled with the decision, so no replay compares them.
+        for name in ('gates.py', 'repair.py'):
+            source = (ROOT / 'skills/workflow/scripts/workflow_lib' / name).read_text(encoding='utf-8')
+            self.assertNotIn("'action_decision'] ==", source)
 
 
 if __name__ == '__main__':

@@ -274,7 +274,7 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
                     or integrity.get('stderr_ref') != proof.get('stderr_ref')
                     or integrity.get('outcomes') != proof.get('target_outcomes')
                     or integrity.get('exit_code') != proof.get('exit_code')):
-                raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Proof bindings differ from the approved execution contract.')
+                raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Proof bindings differ from the approved execution contract.', {'integrity': 'locked-inputs'})
             if proof.get('phase') == 'RED':
                 if not all(t in integrity.get('outcomes', {}) for t in contract['targets']) or not any(
                     integrity['outcomes'][t] == 'failed' and integrity.get('classification', {}).get(t) == 'assertion'
@@ -290,7 +290,7 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
                 if proof.get('red_source'):
                     original = data['runs'][source['run_id']]['verification_proofs'][source['proof_id']]
                     if proof.get('red_baseline') != original:
-                        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Retained RED baseline differs from the original eligible proof.')
+                        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Retained RED baseline differs from the original eligible proof.', {'integrity': 'locked-inputs'})
                 validate_test_pair(baselines[-1], integrity, contract, require_review=False)
             run['source_identity'] = observation['source_identity']
             run['source_observation'] = observation

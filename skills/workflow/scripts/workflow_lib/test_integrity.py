@@ -58,14 +58,14 @@ def verification_integrity_contract(subject: dict, item: dict, input_hashes: dic
         declared=list(declared or [])+list(extension['input_bindings'])
         required_targets+=extension['target_ids']
         if not input_bindings or any(input_bindings.get(name)!=binding for name,binding in extension['input_bindings'].items()):
-            raise WorkflowError('TEST_INTEGRITY_BLOCKED','Additional regression inputs changed; preserve their locked bytes/identity across RED/GREEN.')
+            raise WorkflowError('TEST_INTEGRITY_BLOCKED','Additional regression inputs changed; preserve their locked bytes/identity across RED/GREEN.', {'integrity': 'locked-inputs'})
     if not isinstance(declared, list) or not declared or set(declared) != set(input_hashes):
         raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Approved item must declare all verification inputs.')
     if set(required_targets) != set(targets):
         raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Targets differ from the approved item contract.')
     if not isinstance(input_bindings, dict) or set(input_bindings) != set(input_hashes) or any(
             binding.get('sha256') != input_hashes[name] for name,binding in input_bindings.items()):
-        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Actual input identity bindings required.')
+        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Actual input identity bindings required.', {'integrity': 'locked-inputs'})
     authority = item.get('requirement_ids')
     if not subject.get('plan', {}).get('spec_hash') or not isinstance(authority, list) or not authority:
         raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Approved specification and requirement authority required before runtime capture.')
