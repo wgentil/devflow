@@ -23,6 +23,12 @@ _SCRIPT = '#!%s\nimport sys\nif sys.argv[1:2] == ["--version"]:\n    print("%s-c
 _lock = threading.Lock()
 _active = {}      # fake directory -> violations recorded while it was active
 _installed = False
+_suite_wide = False   # set by install_suite_guard in every suite process
+
+
+def _temp_roots():
+    """Directories tests create their temporary files in; a fixture host a test writes for itself lives under one."""
+    return [os.path.realpath(tempfile.gettempdir())]
 
 
 def _stem(name):
@@ -45,7 +51,7 @@ def _under(path, directory):
 
 
 def _audit(event, args):
-    if not _active or event not in ('subprocess.Popen', 'os.exec', 'os.posix_spawn', 'os.spawn'):
+    if not (_active or _suite_wide) or event not in ('subprocess.Popen', 'os.exec', 'os.posix_spawn', 'os.spawn'):
         return
     try:
         executable, argv = args[0], args[1]
@@ -60,6 +66,8 @@ def _audit(event, args):
             path = _resolved(name, env)
             with _lock:
                 directories = list(_active)
+            if not directories:   # suite-wide guard only: a fixture host in a test-created temporary directory is allowed
+                directories = _temp_roots()
             if path and any(_under(path, directory) for directory in directories):
                 continue
             message = 'a test started the real %s host (%s); use host_isolation.isolate_hosts' % (_stem(name), path or name)
@@ -77,6 +85,16 @@ def _install():
         if not _installed:
             sys.addaudithook(_audit)   # cannot be removed; inert while no test has an active fake host directory
             _installed = True
+
+
+def install_suite_guard():
+    """Make the real-host guard live for every test in this process, not only those that called isolate_hosts.
+
+    While no test has isolated hosts, a spawn of `codex` or `claude` fails unless it resolves under a temporary directory.
+    """
+    global _suite_wide
+    _install()
+    _suite_wide = True
 
 
 def _write_fakes(directory):

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
 from workflow_lib.utf8_io import write_utf8
-from platform_test_workers import PlanningLoader, execute
+from platform_test_workers import PlanningLoader, execute, install_guard
 
 
 def sqlite_metadata():
@@ -43,6 +43,7 @@ def run_suite(start_dir: Path, patterns: list[str], report_path: Path, *, failfa
     started = time.monotonic()
     suite = unittest.TestSuite()
     loader = PlanningLoader()
+    install_guard()   # the serial path and the parent's fallback run in this process; workers install their own
     for pattern in patterns:
         suite.addTests(loader.discover(str(start_dir.resolve()), pattern=pattern))
     result, execution = execute(suite, loader, failfast=failfast)

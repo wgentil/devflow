@@ -263,12 +263,21 @@ def result_value(result):
         'unexpected_successes':names('unexpected_successes',result.unexpectedSuccesses)}
 
 
+def install_guard():
+    """Install the suite-wide real-host guard from this repository's tests directory."""
+    directory=str(Path(__file__).resolve().parents[1]/'tests')
+    if directory not in sys.path:sys.path.insert(0,directory)
+    import host_isolation
+    host_isolation.install_suite_guard()
+
+
 def run_module(job):
     """Rediscover ordinary source, compare before running, then keep raw outcomes."""
     started=time.monotonic()
     source=Path(job['source'])
     if hashlib.sha256(source.read_bytes()).hexdigest()!=job['source_hash']:
         raise RuntimeError('worker source differs: '+job['module'])
+    install_guard()
     module=importlib.import_module(job['module'])
     if Path(module.__file__).resolve()!=source or hasattr(module,'load_tests'):
         raise RuntimeError('worker module identity/custom suite differs: '+job['module'])
