@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "limits": {
+    "context.brief_max_bytes": 131072,
+    "gate.timeout_seconds": 1200
+  },
+  "review": {
+    "require_different_model": false
+  }
+}

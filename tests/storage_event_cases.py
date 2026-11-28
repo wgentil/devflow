@@ -40,6 +40,10 @@ def basic_event_streams():
             'rationale': 'correct issue', 'cost_if_wrong': 'rework'}}),
         ('test.change.proposed', {'run_id': 'r', 'proposal': {'id': 'change', 'run_id': 'r', 'proposal_hash': 'h'}}),
         ('test.change.approved', {'run_id': 'r', 'proposal_id': 'change', 'approval': {'actor_id': 'owner', 'proposal_hash': 'h'}}),
+        ('run.approval.recorded', {'run_id': 'r', 'approval': {
+            'kind': 'limit-override', 'subject': {'run_id': 'r', 'limit': 'context.brief_max_bytes', 'value': 131072},
+            'actor_id': 'owner', 'provenance': {'kind': 'user-message', 'ref': 'fixture:user-approval'}}}),
+        ('run.limit.overridden', {'run_id': 'r', 'limit': 'context.brief_max_bytes', 'value': 131072}),
     ]
     yield [{'id': 'seed', 'kind': 'run.started', 'payload': {'run': seed}}] + [
         {'id': f'manual-{i}', 'kind': kind, 'payload': payload} for i, (kind, payload) in enumerate(details)]

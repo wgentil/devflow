@@ -169,19 +169,22 @@ def abandon_attempt(run: dict, token: str) -> dict:
     return updated
 
 
-def run_summary(run: dict, *, control_root=None) -> dict:
-    return _summary(run, control_root=control_root, live=True)
+def run_summary(run: dict, *, control_root=None, settings=None) -> dict:
+    return _summary(run, control_root=control_root, live=True, settings=settings)
 
 
-def _summary(run: dict, *, control_root=None, live: bool) -> dict:
+def _summary(run: dict, *, control_root=None, live: bool, settings=None) -> dict:
     from .gates import gate_status
+    from .limits import effective_limits
     completed = sorted(item_id for item_id, value in run["items"].items() if value["status"] == "complete")
     pending = sorted(item_id for item_id, value in run["items"].items() if value["status"] != "complete")
     return {"run_id": run["id"], "status": run["status"], "state_version": run["state_version"],
             **resume_status(run),
             "completed_items": completed, "pending_items": pending,
             "active_attempt": run["active_attempt"], "unavailable_gates": list(run["unavailable_gates"]),
-            "gate_status": gate_status(run,control_root=control_root) if live else gate_status(run,live=False)}
+            "gate_status": gate_status(run,control_root=control_root) if live else gate_status(run,live=False),
+            "limits": effective_limits(settings, run),
+            **({"limits_settings_uncommitted": True} if (settings or {}).get("uncommitted") else {})}
 
 
 def resume_status(run: dict) -> dict:

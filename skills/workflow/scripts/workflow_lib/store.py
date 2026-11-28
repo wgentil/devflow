@@ -553,6 +553,20 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
                 review["fresh"] = False
         for acceptance in run.get("acceptances", []):
             acceptance["fresh"] = False
+    elif kind == "run.approval.recorded":
+        # Authority was checked at the command entry point; the reducer only stores the record.
+        run = data.setdefault("runs", {}).get(payload.get("run_id"))
+        approval = payload.get("approval")
+        if not run or not isinstance(approval, dict) or not isinstance(approval.get("subject"), dict):
+            raise WorkflowError("INVALID_EVENT", "invalid run approval event")
+        from .human_approvals import approval_key
+        run.setdefault("human_approvals", {})[approval_key(approval.get("kind"), approval["subject"])] = approval
+    elif kind == "run.limit.overridden":
+        # The accepted value was checked at the command entry point; replay never consults current settings.
+        run = data.setdefault("runs", {}).get(payload.get("run_id"))
+        if not run or not isinstance(payload.get("limit"), str) or type(payload.get("value")) is not int:
+            raise WorkflowError("INVALID_EVENT", "invalid run limit override event")
+        run.setdefault("limit_overrides", {})[payload["limit"]] = payload["value"]
     elif kind == "run.discarded":
         run = data.setdefault("runs", {}).get(payload.get("run_id"))
         if (not run or run.get("status") != "active" or not isinstance(payload.get("reason"), str)
@@ -740,6 +754,9 @@ def _validate_event_shape(event: dict) -> None:
                              and isinstance(payload.get("amendment"), dict)),
         "run.discarded": (isinstance(payload.get("run_id"), str) and isinstance(payload.get("reason"), str)
                            and isinstance(payload.get("actor_id"), str)),
+        "run.approval.recorded": isinstance(payload.get("run_id"), str) and isinstance(payload.get("approval"), dict),
+        "run.limit.overridden": (isinstance(payload.get("run_id"), str) and isinstance(payload.get("limit"), str)
+                                 and type(payload.get("value")) is int),
         "acceptance.recorded": isinstance(payload.get("run_id"), str) and isinstance(payload.get("acceptance"), dict),
         "finding.parked": (isinstance(payload.get("run_id"), str) and isinstance(payload.get("finding_id"), str)
                            and isinstance(payload.get("ruling"), dict)),

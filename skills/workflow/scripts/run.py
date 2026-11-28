@@ -31,6 +31,8 @@ from workflow_lib.telemetry import record_offload  # noqa: E402
 from workflow_lib.gates import (accept_requirements, amend_item, discard_run, gate_status,
                                 park_finding, resolve_finding, waive_finding)  # noqa: E402
 from workflow_lib.reviews import record_adjudication  # noqa: E402
+from workflow_lib.limits import settings_for, effective_limit, validate_limit_value  # noqa: E402
+from workflow_lib.human_approvals import record_human_approval, require_human_approval, approval_key  # noqa: E402
 from commands import dispatch as dispatch_command_group  # noqa: E402
 from commands import register_commands as register_command_groups  # noqa: E402
 
@@ -294,6 +296,17 @@ def main(argv: list[str] | None = None) -> int:
     discard_command.add_argument("--reason", required=True)
     discard_command.add_argument("--actor-id", required=True)
     discard_command.add_argument("--operation-id")
+    approve_command = run_commands.add_parser("approve")
+    approve_command.add_argument("--root", required=True)
+    approve_command.add_argument("--run-id", required=True)
+    approve_command.add_argument("--input", required=True)
+    approve_command.add_argument("--operation-id")
+    set_limit_command = run_commands.add_parser("set-limit")
+    set_limit_command.add_argument("--root", required=True)
+    set_limit_command.add_argument("--run-id", required=True)
+    set_limit_command.add_argument("--limit", required=True)
+    set_limit_command.add_argument("--value", required=True, type=int)
+    set_limit_command.add_argument("--operation-id")
     acceptance_command = run_commands.add_parser("accept")
     acceptance_command.add_argument("--root", required=True)
     acceptance_command.add_argument("--run-id", required=True)
@@ -372,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
                     or getattr(parsed, "build_command", None) not in {None, 'validation-plan'}
                     or getattr(parsed, "review_command", None) in {"package", "record"}
                     or run_command in {"start", "abandon", "result", "reverify"})
-        mutation = mutation or run_command in {"amend-item", "discard", "accept", "park-finding", "waive-finding", "adjudicate", "resolve-finding"}
+        mutation = mutation or run_command in {"amend-item", "discard", "approve", "set-limit", "accept", "park-finding", "waive-finding", "adjudicate", "resolve-finding"}
         mutation = mutation or getattr(parsed, "delivery_command", None) == "record"
         if mutation and getattr(parsed, "root", None):
             initial_state = read_operation_context(Path(parsed.root), parsed.operation_id)
@@ -690,7 +703,7 @@ def main(argv: list[str] | None = None) -> int:
             run = state["data"].get("runs", {}).get(parsed.run_id)
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
-            result = run_summary(run,control_root=Path(parsed.root))
+            result = run_summary(run,control_root=Path(parsed.root),settings=settings_for(state["data"]))
         elif parsed.command == "run" and parsed.run_command == "brief":
             root = Path(parsed.root).expanduser().resolve()
             from workflow_lib.context_preparation import read_context_state
@@ -775,6 +788,35 @@ def main(argv: list[str] | None = None) -> int:
                 {"kind": "run.discarded", "payload": {"run_id": parsed.run_id,
                     "reason": discarded["discard_reason"], "actor_id": parsed.actor_id}})
             result = {**run_summary(discarded,control_root=Path(parsed.root)), "state_version": receipt["state_version"]}
+        elif parsed.command == "run" and parsed.run_command == "approve":
+            state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
+            run = state["data"].get("runs", {}).get(parsed.run_id)
+            if run is None:
+                raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
+            submission = cli_json_file(parsed.input)
+            updated = record_human_approval(run, submission)
+            key = approval_key(submission["kind"], submission["subject"])
+            approval = updated["human_approvals"][key]
+            receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
+                {"kind": "run.approval.recorded", "payload": {"run_id": parsed.run_id, "approval": approval}})
+            result = {"approval": approval, "subject_hash": key, "state_version": receipt["state_version"]}
+        elif parsed.command == "run" and parsed.run_command == "set-limit":
+            state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
+            run = state["data"].get("runs", {}).get(parsed.run_id)
+            if run is None:
+                raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
+            # Every limit check happens here, never in a reducer: replay stores the recorded value.
+            validate_limit_value(parsed.limit, parsed.value)
+            settings = settings_for(state["data"])
+            if parsed.value > effective_limit(parsed.limit, settings=settings)["value"]:
+                require_human_approval(run, "limit-override",
+                                       {"run_id": parsed.run_id, "limit": parsed.limit, "value": parsed.value})
+            receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
+                {"kind": "run.limit.overridden", "payload": {"run_id": parsed.run_id, "limit": parsed.limit,
+                                                              "value": parsed.value}})
+            result = {"limit": effective_limit(parsed.limit, settings=settings,
+                                               run={"limit_overrides": {parsed.limit: parsed.value}}),
+                      "state_version": receipt["state_version"]}
         elif parsed.command == "run" and parsed.run_command == "accept":
             state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
             run = state["data"].get("runs", {}).get(parsed.run_id)

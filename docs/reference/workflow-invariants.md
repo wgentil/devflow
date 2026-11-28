@@ -59,3 +59,5 @@ offer authorizes that separate update. An unanswered offer does not block delive
 Context bytes/calls are measurements, bytes/4 is an estimate, and actual tokens
 or costs require explicit runtime/pricing evidence. Semantic omissions and hidden
 host/history context remain unknown.
+
+Limits come from one registry and committed project settings; a run override above the project value needs a human approval. See [limits](limits.md).

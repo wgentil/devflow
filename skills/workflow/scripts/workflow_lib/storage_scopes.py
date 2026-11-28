@@ -33,7 +33,7 @@ CORE_KINDS = frozenset(('maintenance.policy.recorded', 'context.resolution.recor
     'document.approved', 'document.proposed', 'finding.parked', 'finding.resolved', 'finding.waived',
     'governing.inputs.recorded', 'governing.reassessment.required', 'plan.validated',
     'review.adjudicated', 'review.package.prepared', 'review.recorded', 'run.attempt.abandoned',
-    'run.attempt.issued', 'run.discarded', 'run.item.amended', 'run.result.recorded',
+    'run.approval.recorded', 'run.attempt.issued', 'run.discarded', 'run.limit.overridden', 'run.item.amended', 'run.result.recorded',
     'run.reverification.started', 'run.started', 'test.change.applied', 'test.change.applying',
     'test.change.approved', 'test.change.proposed', 'verification.recorded', 'verification.typed.recorded'))
 # Complete current-business namespaces are explicit; none implicitly loads all runs/operations.

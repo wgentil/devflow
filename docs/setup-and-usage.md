@@ -748,6 +748,34 @@ reported evidence and use its recovery guidance; old outputs are not resealed.
 
 Ask the agent to inspect raw failures and disclosed serial fallbacks under the [platform contract](reference/platform-suite.md); partial success grants no retry permission.
 
+## Project limits and run overrides
+
+Every size, time and count limit has one default and one hard upper bound in a
+single registry (`workflow_lib/limits.py`). A project raises or lowers a limit
+in the committed file `docs/devflow-settings.json` (see
+[the example](examples/devflow-settings.json)): `{"schema_version": 1,
+"limits": {"context.brief_max_bytes": 131072}}`. A change is an ordinary
+reviewed commit and needs no DevFlow approval. DevFlow reads the file from
+`HEAD` of the specification repository; a working-tree edit that is not
+committed is ignored and run status reports `limits_settings_uncommitted`. A
+malformed file refuses with `SETTINGS_INVALID` naming the field, and a value
+above a limit's hard bound refuses with `LIMIT_ABOVE_HARD_BOUND`.
+
+`run status` lists every effective limit with its source (`default`, `project`
+or `run-override`) and the setting that changes it. To exceed the project value
+for one run, a human records an approval, then sets the limit. The approval
+file is `{"kind": "limit-override", "subject": {"run_id": ..., "limit": ...,
+"value": ...}, "actor_id": ..., "provenance": {"kind": "user-message", "ref":
+...}}`; the actor must not be an implementer, run actor or reviewer.
+
+```bash
+python3 skills/workflow/scripts/run.py run approve --root "$ROOT" --run-id "$RUN" --input approval.json --operation-id approve-1
+python3 skills/workflow/scripts/run.py run set-limit --root "$ROOT" --run-id "$RUN" --limit context.brief_max_bytes --value 200000 --operation-id limit-1
+```
+
+Without the approval, `run set-limit` refuses with `HUMAN_APPROVAL_REQUIRED`. A
+value at or below the project value needs none.
+
 ## Unavailable native review evidence
 
 A recorded review stops supplying new coverage when its retained phase evidence
