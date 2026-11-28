@@ -69,6 +69,15 @@ transport fixtures establish process behavior, not signed-in model execution.
 Native vendor `.exe` resolution is implemented and fixture-tested; the actual
 installed Windows acceptance profile here is npm.
 
+Gate and verify commands resolve against the repository the same way on Windows as
+on POSIX. A relative command stays under the repository root, every directory on
+its path resolves inside the repository, and the only file allowed to resolve
+outside is a venv interpreter in `<venv>\Scripts` (any case) whose `<venv>` and
+`pyvenv.cfg` both resolve inside it. A command without an extension, relative or
+absolute, resolves through `PATHEXT` at that exact path, and a bare name is found
+through `PATHEXT` on the `PATH`; either way the on-disk spelling (`python.exe`) is
+the path that is hashed and launched, and the confinement rules apply to that file.
+
 The native Claude profile requires Python 3.11+ available as `python3` and Claude
 Code 2.1.295+ for mandatory launcher-failure blocking. DevFlow provisions neither
 Python nor aliases. Live Claude dispatch must still prove that installed events

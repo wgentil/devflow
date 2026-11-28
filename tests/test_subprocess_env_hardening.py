@@ -43,6 +43,30 @@ PREFIX_CHECK = ("import os,sys\nopen(sys.argv[1], 'w').write(sys.prefix)\n"
 VENV_BIN, VENV_PYTHON = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")
 
 
+class _NtOs:
+    """``os`` as Windows sees it (name 'nt'), swapped into subprocess_env only: pathlib keeps the real ``os``."""
+    name = "nt"
+
+    def __getattr__(self, attribute):
+        return getattr(os, attribute)
+
+
+def simulated_nt(pathext=".com;.exe"):
+    """Simulated Windows for resolve_command: os.name 'nt' there and a lower-case PATHEXT (the host file system
+    may be case-sensitive). Real Windows CI is the native evidence."""
+    from workflow_lib import subprocess_env
+    stack = contextlib.ExitStack()
+    stack.enter_context(mock.patch.object(subprocess_env, "os", _NtOs()))
+    stack.enter_context(mock.patch.dict(os.environ, {"PATHEXT": pathext}))
+    return stack
+
+
+def outside_interpreter(python: Path) -> str:
+    """A venv interpreter's link target outside the repository: POSIX venv links point at the base interpreter;
+    a Windows venv's python.exe is a copy inside the venv, so its link target is the running interpreter."""
+    return os.path.realpath(sys.executable if os.name == "nt" else python)
+
+
 def make_venv(test, repo: Path, name: str = ".venv"):
     """A real venv at repo/name (skipped when venv creation fails) and its interpreter; kept out of git."""
     venv = repo / name
@@ -193,7 +217,7 @@ class RunnerEnvTests(unittest.TestCase):
         from workflow_lib.hardening import verify_gate
         repo = git_repo(self.root / "repo")
         (repo / "bin").mkdir()
-        make_runner(repo / "bin", "check", stdout="ok\n")
+        runner = make_runner(repo / "bin", "check", stdout="ok\n")
         REAL_RUN(["git", "add", "."], cwd=repo, check=True)
         REAL_RUN(["git", "-c", "user.name=x", "-c", "user.email=x@y", "commit", "-qm", "bin"], cwd=repo, check=True)
         elsewhere = self.root / "elsewhere"
@@ -212,7 +236,7 @@ class RunnerEnvTests(unittest.TestCase):
             result = verify_gate(repo, "r", "g", ["./bin/check"])
         self.assertTrue(result["passed"], result)
         self.assertEqual(result["argv"], ["./bin/check"])
-        self.assertEqual([c[0] for c in calls if c[0] != "git"], [str(repo.resolve() / "bin" / "check")])
+        self.assertEqual([c[0] for c in calls if c[0] != "git"], [str(repo.resolve() / "bin" / runner.name)])
         missing = verify_gate(repo, "r", "g", ["./bin/absent"])
         self.assertEqual(missing["failure"], "COMMAND_UNAVAILABLE")
 
@@ -342,20 +366,52 @@ class RunnerInputTests(unittest.TestCase):
 
     def test_relative_path_entry_resolves_against_the_repository(self):
         from workflow_lib.subprocess_env import resolve_command
-        tool = self.repo / "bin" / "devflow-relative-tool"
-        tool.parent.mkdir()
-        tool.write_text("#!/bin/sh\nexit 0\n")
-        tool.chmod(0o755)
+        tool = make_runner(self.repo / "bin", "devflow-relative-tool")
         decoy_root = Path(tempfile.mkdtemp(dir=self.repo.parent))
-        (decoy_root / "bin").mkdir()
-        decoy = decoy_root / "bin" / "devflow-relative-tool"
-        decoy.write_text("#!/bin/sh\nexit 1\n")
-        decoy.chmod(0o755)
+        make_runner(decoy_root / "bin", "devflow-relative-tool", exit_code=1)
         here = os.getcwd()
         os.chdir(decoy_root)
         self.addCleanup(os.chdir, here)
-        resolved = resolve_command(["devflow-relative-tool", "x"], self.repo, {"PATH": "bin"})
+        resolved = resolve_command([bare("devflow-relative-tool"), "x"], self.repo, {"PATH": "bin"})
         self.assertEqual(resolved, [str(tool.resolve()), "x"])
+
+    def test_extensionless_relative_command_resolves_through_pathext(self):
+        from workflow_lib.subprocess_env import resolve_command
+        tools = self.repo / "tools"
+        tools.mkdir()
+        (tools / "check.exe").write_bytes(b"x")
+        (tools / "check.exe").chmod(0o755)
+        outside = Path(self.marker.parent) / "outside"
+        outside.mkdir()
+        (outside / "evil.exe").write_bytes(b"x")
+        (outside / "evil.exe").chmod(0o755)
+        (tools / "evil.exe").symlink_to(outside / "evil.exe")
+        (self.repo / "leave").symlink_to(outside, target_is_directory=True)
+        base = self.repo.resolve()
+        with simulated_nt():
+            for command in ("./tools/check", "tools/check"):
+                self.assertEqual(resolve_command([command, "a"], self.repo, {}),
+                                 [str(base / "tools" / "check.exe"), "a"], command)
+            self.assertEqual(resolve_command([str(base / "tools" / "check")], self.repo, {}),
+                             [str(base / "tools" / "check.exe")])
+            self.assertEqual(resolve_command(["./tools/check"], self.repo, {"PATHEXT": ".exe"}),
+                             [str(base / "tools" / "check.exe")])
+            # Confinement still applies to the resolved file: a file link or a directory link leaving the repository.
+            for command in ("./tools/evil", "./leave/evil", "./tools/missing", "./tools"):
+                self.assertIsNone(resolve_command([command], self.repo, {}), command)
+        # Not Windows: no PATHEXT search.
+        self.assertIsNone(resolve_command(["./tools/check"], self.repo, {}))
+
+    def test_extensionless_command_spells_the_on_disk_name(self):
+        from workflow_lib.subprocess_env import resolve_command
+        (self.repo / "tools").mkdir()
+        (self.repo / "tools" / "check.exe").write_bytes(b"x")
+        (self.repo / "tools" / "check.exe").chmod(0o755)
+        if (self.repo / "tools" / "CHECK.EXE").exists() is False:
+            self.skipTest("a case-sensitive file system cannot find the upper-case spelling")
+        with simulated_nt(".COM;.EXE"):
+            self.assertEqual(resolve_command(["./tools/check"], self.repo, {}),
+                             [str(self.repo.resolve() / "tools" / "check.exe")])
 
     def test_gate_command_does_not_read_inline_code_from_stdin(self):
         from workflow_lib.hardening import verify_gate
@@ -403,22 +459,48 @@ class VenvCommandTests(unittest.TestCase):
                 self.assertEqual(result["runner"]["sha256"],
                                  hashlib.sha256(Path(os.path.realpath(self.python)).read_bytes()).hexdigest())
 
+    def test_windows_scripts_spelling_is_the_on_disk_name(self):
+        from workflow_lib.subprocess_env import resolve_command
+        scripts = self.temp / "other" / "Scripts"
+        scripts.mkdir(parents=True)
+        (scripts / "python.exe").write_bytes(b"x")
+        (scripts / "python.exe").chmod(0o755)
+        for pathext in (".com;.exe", ".COM;.EXE"):
+            if pathext.isupper() and not (scripts / "PYTHON.EXE").exists():
+                continue  # a case-sensitive file system cannot find the upper-case spelling
+            with self.subTest(pathext=pathext), simulated_nt(pathext):
+                for name in ("python", "python.exe"):
+                    self.assertEqual(resolve_command([name, "-V"], self.repo, {"PATH": str(scripts)}),
+                                     [str(scripts / "python.exe"), "-V"])
+
+    def test_bare_name_resolves_through_pathext(self):
+        from workflow_lib.subprocess_env import resolve_command
+        d = self.temp / "bins"
+        d.mkdir()
+        (d / "check.exe").write_bytes(b"x")
+        (d / "check.exe").chmod(0o755)
+        with simulated_nt():
+            self.assertEqual(resolve_command(["check"], self.repo, {"PATH": str(d)})[0], str(d / "check.exe"))
+            self.assertIsNone(resolve_command(["absent"], self.repo, {"PATH": str(d)}))
+
     def test_in_repository_relative_link_is_launched_by_its_own_path(self):
         from workflow_lib.hardening import verify_gate
         seen = self.temp / "seen-argv0"
         real = make_runner(self.repo / "tools", "real-check", argv0_to=seen)
-        (self.repo / "tools" / "check").symlink_to(real.name)
+        # On Windows the link is check.exe (the on-disk file ./tools/check resolves to through PATHEXT).
+        link = "check" + real.suffix
+        (self.repo / "tools" / link).symlink_to(real.name)
         REAL_RUN(["git", "add", "."], cwd=self.repo, check=True)
         REAL_RUN(["git", "-c", "user.name=x", "-c", "user.email=x@y", "commit", "-qm", "tools"], cwd=self.repo, check=True)
         result = verify_gate(self.repo, "r", "g", ["./tools/check"])
         self.assertTrue(result["passed"], result)
-        self.assertEqual(seen.read_text().strip(), str(self.repo.resolve() / "tools" / "check"))
+        self.assertEqual(seen.read_text().strip(), str(self.repo.resolve() / "tools" / link))
 
     def test_outside_link_without_pyvenv_cfg_is_unavailable(self):
         from workflow_lib.hardening import verify_gate
         fake = self.repo / "fake" / VENV_BIN
         fake.mkdir(parents=True)
-        (fake / VENV_PYTHON).symlink_to(os.path.realpath(self.python))
+        (fake / VENV_PYTHON).symlink_to(outside_interpreter(self.python))
         for command in (f"./fake/{VENV_BIN}/{VENV_PYTHON}", f"fake/{VENV_BIN}/{VENV_PYTHON}"):
             with self.subTest(command=command):
                 result = verify_gate(self.repo, "r", "g", [command, "check.py", str(self.seen), str(self.venv)])
@@ -463,14 +545,14 @@ class VenvCommandTests(unittest.TestCase):
         outside_cfg.write_text("home = /usr/bin\n")
         (self.repo / "lcfg" / VENV_BIN).mkdir(parents=True)
         (self.repo / "lcfg" / "pyvenv.cfg").symlink_to(outside_cfg)
-        (self.repo / "lcfg" / VENV_BIN / VENV_PYTHON).symlink_to(os.path.realpath(self.python))
+        (self.repo / "lcfg" / VENV_BIN / VENV_PYTHON).symlink_to(outside_interpreter(self.python))
         self.assertIsNone(resolve_command([f"./lcfg/{VENV_BIN}/{VENV_PYTHON}"], self.repo, {"PATH": os.defpath}))
 
     def test_repository_root_link_cannot_use_a_marker_above_the_repository(self):
         # The marker would be the repository's parent; a root named bin (Scripts) is checked too, so only the
         # marker refuses it.
         from workflow_lib.subprocess_env import resolve_command
-        base = os.path.realpath(self.python)
+        base = outside_interpreter(self.python)
         (self.repo / VENV_PYTHON).symlink_to(base)
         (self.temp / "pyvenv.cfg").write_text("home = /usr/bin\n")
         self.assertIsNone(resolve_command(["./" + VENV_PYTHON], self.repo, {"PATH": os.defpath}))

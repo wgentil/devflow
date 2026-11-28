@@ -70,6 +70,32 @@ def gate_env(allow=None, supplied: dict | None = None) -> dict[str, str]:
     return env
 
 
+def _on_disk_spelling(path: str) -> str:
+    """``path`` with its final component spelled as the directory lists it (``python.exe``, not ``python.EXE``)."""
+    directory, name = os.path.split(path)
+    try:
+        entries = os.listdir(directory or os.curdir)
+    except OSError:
+        return path
+    if name in entries:
+        return path
+    for entry in entries:
+        if entry.casefold() == name.casefold():
+            return os.path.join(directory, entry)
+    return path
+
+
+def _pathext_file(path: str, env: dict[str, str]) -> str | None:
+    """On Windows, the file ``path`` names once a PATHEXT extension is added (first in PATHEXT order), spelled as
+    on disk; None for a name that already has an extension, off Windows, or when no such file exists."""
+    if os.name != 'nt' or os.path.splitext(path)[1]:
+        return None
+    for extension in env.get('PATHEXT', os.environ.get('PATHEXT', _DEFAULT_PATHEXT)).split(';'):
+        if extension and os.path.isfile(path + extension):
+            return _on_disk_spelling(path + extension)
+    return None
+
+
 def resolve_command(command: list[str], root: Path, env: dict[str, str]) -> list[str] | None:
     """Argv to execute, or None if unavailable.
 
@@ -79,16 +105,20 @@ def resolve_command(command: list[str], root: Path, env: dict[str, str]) -> list
     of the root it passes (harden configure records it; gates compare it). That path must stay inside the
     repository, no directory on it (from the root down) may resolve outside it, and its canonical target must be
     inside it too, unless the path is a venv interpreter: a file in ``<venv>/bin`` (``<venv>\\Scripts`` on Windows,
-    any case) where ``<venv>`` and ``<venv>/pyvenv.cfg`` resolve inside the repository.
+    any case) where ``<venv>`` and ``<venv>/pyvenv.cfg`` resolve inside the repository. Windows follows the same
+    rules. A command path without an extension resolves through PATHEXT at that exact path (the on-disk spelling is
+    returned), and every rule above applies to the file found. A bare name returns the directory entry's own spelling.
     launch_executable() hashes that canonical target. A bare name is looked up on the environment's PATH. Either
     way the absolute path checked is the one executed.
     """
     first = command[0]
     if os.path.isabs(first):
-        return list(command)
+        extended = _pathext_file(first, env)
+        return [extended or first, *command[1:]]
     if '/' in first or os.sep in first:
         base = Path(root).resolve()
         lexical = os.path.normpath(os.path.join(base, first))
+        lexical = _pathext_file(lexical, env) or lexical
         directory = os.path.dirname(lexical)
         if lexical == str(base) or not Path(lexical).is_relative_to(base):
             return None
@@ -120,6 +150,11 @@ def resolve_command(command: list[str], root: Path, env: dict[str, str]) -> list
     # this process's working directory; the absolute path checked here is hashed and executed.
     search = os.pathsep.join(entry if os.path.isabs(entry) else str(base / entry)
                              for entry in env.get('PATH', os.defpath).split(os.pathsep))
+    if os.name == 'nt':
+        # shutil.which decides from sys.platform and returns the PATHEXT spelling (python.EXE); find_executable
+        # follows os.name, and the directory entry's own spelling is what is hashed and launched.
+        found = find_executable(first, search, pathext=env.get('PATHEXT'))
+        return [_on_disk_spelling(found), *command[1:]] if found else None
     found = shutil.which(first, path=search)
     if found and not os.path.isabs(found):
         found = str(base / found)
