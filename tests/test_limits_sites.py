@@ -1000,6 +1000,8 @@ class ReverificationTimeoutTests(SiteCase):
         self.assertEqual(retry_timeout(450, {'timeout': 450}, subject), 450)
         # An execution recorded before the field existed ran with the old default.
         self.assertEqual(retry_timeout(None, {'status': 'completed'}, subject), 300)
+        # ... and one that recorded an explicit value above today's limit is compared as given, not validated.
+        self.assertEqual(retry_timeout(1200, {'status': 'completed'}, subject), 1200)
         # A different explicit value is a new request and is validated.
         with self.assertRaises(WorkflowError) as caught:
             retry_timeout(1600, {'timeout': 450}, subject)
@@ -1136,20 +1138,103 @@ class TransportCapTests(SiteCase):
 
     def test_store_wide_parent_input_total_does_not_follow_one_runs_override(self):
         import dataclasses
+        from workflow_lib.context_preparation import prepare_context
         from workflow_lib.store import read_state, transact
         f = self.project()
-        first = self.prepared(f)
-        record = max(p.stat().st_size for p in (f['root'] / 'context-verification-inputs').rglob('*.json'))
         state = read_state(f['root'])
-        transact(f['root'], state['version'], 'bump', {'kind': 'fixture', 'payload': {'bump': 1}})
-        # A default-source run's own limit fits one record but not two; the store total is bounded by the hard bound, so
-        # a second default run still retains its input, and a raised override on another run changes nothing here.
+        runs = copy.deepcopy(state['data']['runs'])
+        runs['other'] = {**copy.deepcopy(runs['current']), 'id': 'other'}
+        transact(f['root'], state['version'], 'second-run', {'kind': 'fixture', 'payload': {'runs': runs}})
+        # One run raises its own limit and retains its input.
+        first = self.prepared(f, override=40000000)
+        record = max(p.stat().st_size for p in (f['root'] / 'context-verification-inputs').rglob('*.json'))
+        # A default-cap run fits one record but not two; the store holds two records in total, under the hard bound.
         tight = dataclasses.replace(LIMITS[self.NAME], default=record + record // 2, hard_max=100 * record)
         with patch.dict(LIMITS, {self.NAME: tight}):
-            second = self.prepared(f)
+            current = read_state(f['root'])['data']
+            second = prepare_context(f['root'], current['runs']['other'], {'run_id': 'other'}, ['W1'], stage='implementation')
         self.assertEqual(len(list((f['root'] / 'context-verification-inputs').rglob('*.json'))), 2)
         second.release()
         first.release()
+
+    def test_hard_bound_total_refusal_says_to_release_inputs_not_to_raise_the_setting(self):
+        from workflow_lib import context_parent_inputs
+        with self.assertRaises(WorkflowError) as caught:
+            context_parent_inputs.over_cap('The retained verification inputs together', 999, {'value': 100, 'source': 'hard-bound', 'setting': self.NAME})
+        message = caught.exception.message
+        self.assertIn('hard bound', message)
+        self.assertIn('Release', message)
+        self.assertNotIn('Raise', message)
+        with self.assertRaises(WorkflowError) as caught:
+            context_parent_inputs.over_cap('One input', 999, {'value': 100, 'source': 'default', 'setting': self.NAME})
+        self.assertIn('Raise ' + self.NAME, caught.exception.message)
+
+
+class SessionCaptureRetryTests(SiteCase):
+    NAME = 'build.verify_timeout_seconds'
+
+    def session(self):
+        from workflow_lib.protected_changes import snapshot_protected
+        from workflow_lib.document_units import digest
+        from workflow_lib.review_sessions import initialize_session, transact_session
+        repo = self.repo()
+        script = ("import json\nfrom pathlib import Path\nok=Path('value').read_text()=='30'\n"
+                  "print(json.dumps({'schema':'devflow-test-report-v2','tests':[{'id':'retention','outcome':'passed' if ok else 'failed','failure_phase':None if ok else 'test-assertion'}]}))\n"
+                  "raise SystemExit(0 if ok else 1)\n")
+        (repo / 'test.py').write_text(script)
+        (repo / 'value').write_text('60')
+        git(repo, 'add', '.')
+        git(repo, 'commit', '-q', '-m', 'fixture')
+        path = repo.parent / 'session.db'
+        subject = initialize_session(path, {'id': 's', 'repositories': [str(repo)], 'source_identity': 'declared',
+            'review_contract': {'verification': {'repo_id': 'repo-1', 'input_paths': ['test.py'], 'target_ids': ['retention'],
+                'argv': [sys.executable, 'test.py'], 'report_format': 'json', 'authority_refs': ['fixture-user-rule:30-days']}}})['subject']
+        inventory = {'paths': ['test.py'], 'governing_digest': subject['governing_digest']}
+        transact_session(path, 0, 'inventory', {'action': 'protect-inventory', 'record': {'repo_id': 'repo-1', 'inventory': inventory,
+            'baseline': snapshot_protected(repo, inventory), 'authorization': {'approved': True, 'actor_id': 'fixture-user',
+                'reason': 'explicit fixture scope', 'inventory_hash': digest(inventory), 'governing_digest': subject['governing_digest']}}})
+        return repo, path
+
+    def executions(self, path):
+        from workflow_lib.review_sessions import read_session
+        return read_session(path)['subject']['executions']
+
+    def test_same_id_retry_replays_with_the_recorded_timeout_after_the_setting_changes(self):
+        from workflow_lib.session_evidence import capture
+        repo, path = self.session()
+        first = capture(path, 'RED', 'r')
+        self.assertTrue(first['passed'])
+        self.assertEqual(self.executions(path)['r']['timeout'], 900)
+        commit_settings(repo, {self.NAME: 1500})
+        retry = capture(path, 'RED', 'r')
+        self.assertTrue(retry['replayed'])
+        self.assertEqual(list(self.executions(path)), ['r'])
+        self.assertEqual(self.executions(path)['r']['timeout'], 900)
+
+    def test_legacy_execution_retries_with_an_explicit_value_above_the_limit_and_conflicts_with_advice(self):
+        from workflow_lib import review_sessions
+        from workflow_lib.session_evidence import capture
+        repo, path = self.session()
+        commit_settings(repo, {self.NAME: 1500})
+        self.assertTrue(capture(path, 'RED', 'r', 1200)['passed'])
+        commit_settings(repo, {self.NAME: 900})
+        real = review_sessions.read_session
+
+        def legacy(*args, **kwargs):
+            state = real(*args, **kwargs)
+            for row in state['subject'].get('executions', {}).values():
+                row.pop('timeout', None)
+            return state
+        with patch('workflow_lib.review_sessions.read_session', legacy):
+            self.assertTrue(capture(path, 'RED', 'r', 1200)['replayed'])
+            with self.assertRaises(WorkflowError) as caught:
+                capture(path, 'RED', 'r')
+        self.assertIn('Operation belongs to another execution request', caught.exception.message)
+        self.assertIn('resupply the original timeout_seconds', caught.exception.message)
+        # A current execution that recorded its timeout does not get the legacy advice.
+        with self.assertRaises(WorkflowError) as caught:
+            capture(path, 'RED', 'r', 700)
+        self.assertNotIn('resupply', caught.exception.message)
 
 
 class StorageGcReadTests(SiteCase):

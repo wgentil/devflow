@@ -32,10 +32,14 @@ def write_cap(p):
 
 def over_cap(what, measured, cap):
     name = "context.artifact_max_bytes"
-    raise limit_error(
-        "CONTEXT_PARENT_INPUT_OVERFLOW", name, measured, cap,
-        f"{what} is {measured} bytes; {name} is {cap['value']} bytes. Raise {cap['setting']} in docs/devflow-settings.json.",
-    )
+    if cap["source"] == "hard-bound":
+        # The hard bound cannot be raised; the retained inputs of other scopes must go instead. No command removes them:
+        # releasing the preparations that hold them lets the next preparation collect the retired scopes.
+        advice = (f"This is the hard bound of {name}, which no setting raises. Release the preparations that hold retained parent "
+                  "inputs; the next preparation collects retired scopes.")
+    else:
+        advice = f"Raise {cap['setting']} in docs/devflow-settings.json."
+    raise limit_error("CONTEXT_PARENT_INPUT_OVERFLOW", name, measured, cap, f"{what} is {measured} bytes; {name} is {cap['value']} bytes. {advice}")
 
 
 def require(ok, path):

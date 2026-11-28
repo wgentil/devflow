@@ -247,11 +247,14 @@ def verification_timeout(timeout,subject):
 
 
 def retry_timeout(timeout,prior,subject):
+    """The timeout of a capture. A same-ID retry reuses the timeout its first attempt recorded, so a changed setting or
+    release cannot turn it into another request. An execution that predates the field recorded none: an omitted timeout
+    replays as the old 300, and an explicit one is compared by the request hash as given, unvalidated against today's limit."""
     from .limits import LEGACY_REVERIFY_TIMEOUT_SECONDS
-    """The timeout of a capture. A same-ID retry reuses the timeout its first attempt recorded (300 for an execution that
-    predates the field), so a changed setting or release cannot turn it into another request."""
-    if prior and (timeout is None or timeout==prior.get('timeout')):
-        return prior['timeout'] if prior.get('timeout') is not None else LEGACY_REVERIFY_TIMEOUT_SECONDS
+    if prior and prior.get('timeout') is None:
+        return LEGACY_REVERIFY_TIMEOUT_SECONDS if timeout is None else timeout
+    if prior and (timeout is None or timeout==prior['timeout']):
+        return prior['timeout']
     return verification_timeout(timeout,subject)
 
 
@@ -267,7 +270,7 @@ def _capture(path,phase,operation_id,timeout=None,*,expected_source_identity=Non
     timeout=retry_timeout(timeout,prior,subject)
     client_hash=digest({'phase':phase,'timeout':timeout,'contract_hash':subject['review_contract_hash'],**({'expected_source_identity':expected_source_identity} if expected_source_identity is not None else {})})
     if prior:
-        need(prior.get('client_request_hash')==client_hash,'Operation belongs to another execution request.')
+        need(prior.get('client_request_hash')==client_hash,'Operation belongs to another execution request.'+('' if prior.get('timeout') is not None else ' It predates recorded timeouts: resupply the original timeout_seconds.'))
         if prior.get('status')=='failed':return {'passed':False,'failure':'EXECUTION_FAILED','replayed':True}
         if prior.get('proof_id'):return {**subject['verification_proofs'][prior['proof_id']],'replayed':True}
         raise WorkflowError('EXECUTION_UNCERTAIN','Execution already reserved; inspect/reconcile rather than rerun.')
