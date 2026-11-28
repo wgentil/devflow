@@ -743,13 +743,25 @@ loading unrelated archived runs or historical package bodies. Undiscoverable
 optional refreshes skip authoritative reads. Live source preflight, context
 budgets and task-completion authority remain enforced.
 
-The Claude adapter treats only the UserPromptSubmit helper's eight-second timeout
-as advisory: exit 0, bounded best-effort UTF-8 diagnostic, no partial/successful
+The Claude adapter treats the UserPromptSubmit helper's eight-second timeout as
+advisory: exit 0, bounded best-effort UTF-8 diagnostic, no partial/successful
 context stdout. A returned `HOOK_OUTPUT_INVALID`, `HOOK_DEADLINE_EXCEEDED` or
-`HOOK_INTERNAL_ERROR` block is likewise advisory on UserPromptSubmit. TaskCompleted
-timeout and errors exit 2. Other explicit block decisions (authority, reference,
-scope, budget) and non-timeout adapter errors retain blocking behavior; descriptor launcher-failure policy
-and the ten-second host limit are unchanged. See
+`HOOK_INTERNAL_ERROR` block is likewise advisory (stderr only). A returned refusal
+that only the agent's next reply can repair is advisory with its recovery on stdout as
+`additionalContext`: the project-state codes (`SPEC_NOT_APPROVED`,
+`SPEC_APPROVAL_STALE`, `PLAN_STALE`, `CONTEXT_BUDGET_EXCEEDED`, `BINDING_DETACHED`,
+`LOCATOR_BINDING_MISMATCH`, `PROJECT_BINDING_MISMATCH`), `HOOK_OUTPUT_OVERFLOW`,
+`RUN_NOT_FOUND`, `STALE_BINDING`, `CONTEXT_TASK_MISSING`, `CONTEXT_STAGE_UNAVAILABLE`,
+and `ACTION_BLOCKED` when every reason code is `REQUIRED_EVIDENCE_MISSING`.
+TaskCompleted timeout and errors exit 2, and so does every refusal there. On a
+prompt these still block: authority, reference, scope and source-change refusals
+(`HOOK_REFERENCE_INVALID`, `CONTEXT_SCOPE_CHANGED`, `CONTEXT_PREPARATION_STALE`,
+`CONTEXT_SOURCE_CHANGED`), `CORRUPT_STATE`, `CONTEXT_ACCOUNTING_INVALID`,
+`ACTION_BLOCKED` for an unsupported policy or action, every human-approval code,
+and non-timeout adapter errors; descriptor launcher-failure policy
+and the ten-second host limit are unchanged. Helper output that is not a JSON
+decision object exits 0 on a prompt or SessionStart and 2 on TaskCompleted (an
+uncaught error before, exit 1: a deliberate change). See
 [event and recovery details](hosts.md#prompt-refresh-and-timeouts).
 
 ## Inspect locked-test change proposals

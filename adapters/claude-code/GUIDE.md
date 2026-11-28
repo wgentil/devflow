@@ -6,10 +6,11 @@ metadata; never derive it from a task title or model text. Explicitly attach and
 host task IDs before enforcement applies. See [hosts](../../docs/hosts.md).
 
 SessionStart rebuilds full context. UserPromptSubmit emits context when relevant
-state changes. A refusal about project state (unapproved or stale specification,
-stale plan, context over budget, detached or mismatched binding) lets the prompt
-through with a `DevFlow advisory` in `additionalContext` that names the code and the
-recovery; reference, scope and preparation refusals still block submission.
+state changes. A refusal the agent's reply can repair (unapproved or stale specification,
+stale plan, context over budget, detached or mismatched binding, missing contract
+evidence) lets the prompt through with a `DevFlow advisory` in `additionalContext`
+that names the code and the recovery; reference, scope, preparation, approval and
+unsupported-policy refusals still block submission.
 TaskCompleted checks mapped tasks and exits 2 with feedback on blockers. Unmapped
 tasks remain unaffected. Stop is always nonblocking; pausing does not trigger rework.
 The hook adapter uses Claude command-hook exec form with `python3` and a

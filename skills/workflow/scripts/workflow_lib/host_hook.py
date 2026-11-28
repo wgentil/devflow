@@ -9,7 +9,7 @@ from .store import WorkflowError, _atomic_json
 from .hook_envelopes import project_control, HOST_OMITTED, HOST_MESSAGE, has_body_collections
 
 
-BUDGET_FIELDS=('required_bytes','max_bytes','component_bytes','limit','measured','effective','source','setting')
+BUDGET_FIELDS=('required_bytes','required_setting_bytes','max_bytes','component_bytes','limit','measured','effective','source','setting')
 
 
 def evaluate(project_dir, session_id, event, task_id=None):
@@ -33,6 +33,15 @@ def _with_recovery(result, context):
         out=hook_attach(code,base,context)
         return {**out,'message':fill_text(out['message'],context)} if isinstance(out.get('message'),str) else out
     except Exception:return result
+
+
+def _refusal_details(exc):
+    """What a refused preparation tells the adapter beyond its code: the stale run plan, or the policy decision's own
+    reason codes, blockers and recovery (an action refusal names the evidence the agent must record)."""
+    if exc.code=='PLAN_STALE' and exc.details.get('run_plan'):return {'run_plan':True}
+    if exc.code=='ACTION_BLOCKED':
+        return {k:exc.details[k] for k in ('reason_codes','blocker_ids','recovery') if isinstance(exc.details.get(k),list)}
+    return {}
 
 
 def _evaluate(project_dir, session_id, event, task_id, notes):
@@ -117,7 +126,7 @@ def _evaluate(project_dir, session_id, event, task_id, notes):
         return {'status':'block','reason_code':exc.code,'message':str(exc),'evidence_refs':['journal:'+binding['run_id']],
             **({k:exc.details[k] for k in BUDGET_FIELDS if k in exc.details}
                if exc.code=='CONTEXT_BUDGET_EXCEEDED' else {}),
-            **({'run_plan':True} if exc.code=='PLAN_STALE' and exc.details.get('run_plan') else {})}
+            **_refusal_details(exc)}
     if event != 'SessionStart' and prior.get('fingerprint') == brief['fingerprint']:return {'status':'inactive','reason_code':'BRIEF_UNCHANGED'}
     from .context_checkpoints import checkpoint_read
     try:
@@ -125,12 +134,15 @@ def _evaluate(project_dir, session_id, event, task_id, notes):
             'binding_id':binding['binding_id'],'session_id':session_id,'revision':binding['revision'],
             'stage':brief['stage'],'role':binding['role'],'task_ids':[item['id'] for item in brief['work_items']]},
             since=prior.get('checkpoint_id') if event != 'SessionStart' else None,
-            recovery_reason='session-start' if event == 'SessionStart' else None)
+            # With no delivered checkpoint to base on (the session's start was refused, say) the checkpoint states the
+            # reason the operation already recorded; otherwise the reference check could never pass.
+            recovery_reason='session-start' if event == 'SessionStart' else (
+                None if isinstance(prior.get('checkpoint_id'),str) else operation['reason_code']))
     except WorkflowError as exc:
         return {'status':'block','reason_code':exc.code,'message':str(exc),
             **({k:exc.details[k] for k in BUDGET_FIELDS if k in exc.details}
                if exc.code=='CONTEXT_BUDGET_EXCEEDED' else {}),
-            **({'run_plan':True} if exc.code=='PLAN_STALE' and exc.details.get('run_plan') else {})}
+            **_refusal_details(exc)}
     context_limit=brief['budget']['max_bytes']
     from .limits import effective_limit,hook_settings,limit_error
     project_settings=hook_settings(state)[0];bound_run=state.get('runs',{}).get(binding['run_id'])

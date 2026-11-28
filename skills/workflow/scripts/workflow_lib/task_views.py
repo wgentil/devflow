@@ -233,9 +233,14 @@ def build_task_view(run: dict, envelope: dict, selection: dict, sources: dict, p
         task['inspection'] = 'context-artifact inspect --root CONTROL --id ' + refs['artifact_id']
     result = _measure_view(envelope,task,max_bytes,omitted,optional_slices=optional_slices,details=details)
     if decision_bytes(result) > max_bytes:
+        from .context_budget import settled_setting_bytes
+        setting_bytes = settled_setting_bytes(
+            lambda value: decision_bytes(_measure_view(envelope, task, value, list(omitted), optional_slices=optional_slices,
+                                                       details=deepcopy(details))), decision_bytes(result))
         raise WorkflowError('CONTEXT_BUDGET_EXCEEDED', 'mandatory task context exceeds max_bytes', {
             'required_bytes': result['budget']['serialized_bytes'], 'max_bytes': max_bytes,
             **brief_limit_fields(max_bytes, result['budget']['serialized_bytes'], data=data, run=run),
+            'required_setting_bytes': setting_bytes,
             'phase':'composition','component_bytes':result['budget']['component_bytes'],
             'artifact_refs': refs or {sid: source['path'] for sid, source in sources.items()},
             'action': 'Rescope the task or explicitly increase the context byte budget; do not truncate required facts.'})

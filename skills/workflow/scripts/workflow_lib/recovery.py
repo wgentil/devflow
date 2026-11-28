@@ -123,7 +123,7 @@ def _limit_name(details, default=None):
 
 
 def _needed(details):
-    for key in ('required_bytes', 'measured', 'value'):
+    for key in ('required_setting_bytes', 'required_bytes', 'measured', 'value'):
         if type(details.get(key)) is int and details[key] > 0:
             return details[key]
     return None
@@ -267,6 +267,14 @@ def _plan_stale(details, context):
         return [validate,
                 command(['run', 'start', '--root', ctx.root, '--run-id', '<new-run-id>', '--operation-id', ctx.op('new-run')],
                         {'--run-id': {'new': True, 'why': 'a run keeps the plan it started with'}}),
+                command(['enforcement', 'observe-source', '--root', ctx.root, '--input', '<observe-source.json>',
+                         '--operation-id', ctx.op('observe-source')],
+                        {'--input': {'schema': 'observe-source', 'run_id': '<new-run-id>'}},
+                        note='Run it from the project checkout; the contract binds the observed source.'),
+                command(['review', 'contract', '--root', ctx.root, '--run-id', '<new-run-id>', '--input', '<contract.json>',
+                         '--operation-id', ctx.op('contract')],
+                        {'--input': {'schema': 'implementation-contract', 'item_id': ctx.item_id or '<item-id>'}},
+                        note='The new run starts without an implementation contract; record one before it can brief.'),
                 command(['host', 'detach', '--root', ctx.root, '--file', '<detach.json>', '--operation-id', ctx.op('detach')],
                         {'--file': {'schema': 'host-detach', 'binding_id': ctx.binding_id, 'revision': ctx.revision}}),
                 command(['host', 'attach', '--root', ctx.root, '--file', '<attachment.json>', '--loaded-release', '<release>',

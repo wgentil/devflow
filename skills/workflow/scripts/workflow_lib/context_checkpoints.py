@@ -70,8 +70,13 @@ def checkpoint_read(root: Path, view: dict, scope: dict, *, since: str | None = 
         _size_and_estimate(result, limit, view['budget'].get('optional_omitted', []))
         from .context_budget import decision_bytes
         if decision_bytes(result) > limit:
+            from .context_budget import settled_setting_bytes
+            omitted = view['budget'].get('optional_omitted', [])
+            needed = settled_setting_bytes(lambda value: decision_bytes(_size_and_estimate(deepcopy(result), value, omitted)),
+                                           decision_bytes(result))
             raise WorkflowError('CONTEXT_BUDGET_EXCEEDED', 'checkpoint envelope exceeds context budget', {
                 'required_bytes': result['budget']['serialized_bytes'], 'max_bytes': limit,
+                'required_setting_bytes': needed,
                 'action': 'Rescope or explicitly increase max-bytes.',
                 'artifact_refs': [view['task_view'].get('artifact_ref')]})
     return result

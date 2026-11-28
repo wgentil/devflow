@@ -76,6 +76,22 @@ def decision_bytes(view):
     return len(canonical(reserved_context(view)))
 
 
+def settled_setting_bytes(measure, first):
+    """The setting that clears a refused brief. The check measures the view with the setting inside it, so a larger
+    value can change the measured size by its digit width: re-measure at the candidate (at most three times) and
+    take the larger need. ``measure(value)`` returns the bytes the view needs with ``value`` as its budget."""
+    value = first
+    try:
+        for _ in range(3):
+            need = measure(value)
+            if need <= value:
+                break
+            value = need
+    except Exception:  # a refusal path never fails because its advice could not be refined
+        return first
+    return value
+
+
 def wire_decision_bytes(body, full=None):
     """Projected wire carries the actual full-artifact size; reserve its width."""
     value = deepcopy(body)

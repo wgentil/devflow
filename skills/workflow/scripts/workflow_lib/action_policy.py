@@ -62,7 +62,7 @@ def blocked_action_details(decision: dict) -> dict:
     if recovery:
         from .recovery import render
         message += '\n' + render([recovery[0]])
-    return {'message': message, 'blocker_ids': blockers, 'recovery': recovery}
+    return {'message': message, 'blocker_ids': blockers, 'recovery': recovery, 'reason_codes': list(decision.get('reason_codes', []))}
 
 
 def require_action(decision: dict) -> None:

@@ -293,22 +293,33 @@ A UserPromptSubmit helper timeout emits a best-effort UTF-8 warning and lets the
 prompt continue, without successful-context output. SessionStart timeouts remain
 advisory. A returned internal-failure block (`HOOK_OUTPUT_INVALID`,
 `HOOK_DEADLINE_EXCEEDED`, `HOOK_INTERNAL_ERROR`) is advisory on UserPromptSubmit:
-exit 0 with the diagnostic on stderr. A returned refusal about project state
-(`SPEC_NOT_APPROVED`, `SPEC_APPROVAL_STALE`, `PLAN_STALE`, `CONTEXT_BUDGET_EXCEEDED`,
-`BINDING_DETACHED`, `LOCATOR_BINDING_MISMATCH`, `PROJECT_BINDING_MISMATCH`) is also
-advisory, because only a reply to the agent can repair it: exit 0, the diagnostic on
-stderr, and the advisory on stdout as `additionalContext`
-(`DevFlow advisory: <CODE>. <message> Recovery: <exact next step>`), so the agent
-can run the recovery. A `PLAN_STALE` advisory about the run's own plan names the
-real sequence: `plan validate`, `run start` with a new run ID, then `host detach`
-and `host attach` to that run, because a run keeps the plan it started with.
-Reference, scope and preparation refusals (`HOOK_REFERENCE_INVALID`,
-`CONTEXT_SCOPE_CHANGED`, `CONTEXT_PREPARATION_STALE`) still block the prompt, as do
+exit 0 with the diagnostic on stderr. A returned refusal that only the agent's next reply can repair is also advisory,
+because blocking it erases the prompt that would repair it: exit 0, the diagnostic
+on stderr, and the advisory on stdout as `additionalContext`
+(`DevFlow advisory: <CODE>. <message> Recovery: <exact next step>`, cut to the wire
+bound). The set is the project-state codes (`SPEC_NOT_APPROVED`,
+`SPEC_APPROVAL_STALE`, `PLAN_STALE`, `CONTEXT_BUDGET_EXCEEDED`, `BINDING_DETACHED`,
+`LOCATOR_BINDING_MISMATCH`, `PROJECT_BINDING_MISMATCH`), `HOOK_OUTPUT_OVERFLOW`,
+`RUN_NOT_FOUND`, `STALE_BINDING`, `CONTEXT_TASK_MISSING`, `CONTEXT_STAGE_UNAVAILABLE`,
+and `ACTION_BLOCKED` when its reason codes are only `REQUIRED_EVIDENCE_MISSING`; that
+advisory names the policy decision's own blockers (`contract:...`) and its first
+step (`review contract`). A `PLAN_STALE` advisory about the run's own plan names the
+real sequence, because a run keeps the plan it started with: `plan validate`,
+`run start` with a new run ID, `enforcement observe-source`, `review contract`, then
+`host detach` and `host attach` to the new run. A `CONTEXT_BUDGET_EXCEEDED` advisory
+suggests `required_setting_bytes`, the value that clears the check once committed.
+Reference, scope, preparation and source-change refusals (`HOOK_REFERENCE_INVALID`,
+`CONTEXT_SCOPE_CHANGED`, `CONTEXT_PREPARATION_STALE`, `CONTEXT_SOURCE_CHANGED`),
+`CORRUPT_STATE`, `CONTEXT_ACCOUNTING_INVALID`, `ACTION_BLOCKED` for an unsupported
+policy or action, and every human-approval refusal still block the prompt, as do
 helper/launcher failures and malformed mandatory input. Helper output that is
 non-JSON, not a decision object or over the adapter I/O limit is advisory on a
-prompt and blocks TaskCompleted. TaskCompleted blocks exactly as before, and the
-mutating helpers (`run next`, `build verify`, `review record`, `delivery prepare`)
-keep refusing the same codes. An uncaught
+prompt and blocks TaskCompleted; a non-object output on SessionStart now exits 0 and
+on TaskCompleted exits 2 (both were an uncaught error, exit 1: a deliberate change).
+TaskCompleted blocks exactly as before, and the mutating helpers (`run next`,
+`build verify`, `review record`, `delivery prepare`) keep refusing the same codes.
+A prompt after a refused SessionStart refreshes cleanly: with no delivered
+checkpoint the new checkpoint records the reason the operation recorded. An uncaught
 exception inside `host hook-evaluate` returns a JSON `HOOK_INTERNAL_ERROR` block,
 but a malformed worker result is an authority failure (`HOOK_REFERENCE_INVALID`), and
 `OSError`/`ValueError` raised outside the hook pipeline still block (a conservative
@@ -318,7 +329,9 @@ When the parent-verified composition inputs equal those of the last delivered
 brief, UserPromptSubmit reports `BRIEF_UNCHANGED` without spawning the
 composition worker; SessionStart always composes.
 The adapter never lets slow pre-helper work push it past the host's own timeout:
-once its settings budget is spent it skips the attached-state read, and when no time
+once its settings budget is spent it skips the attached-state read, a read that
+starts inside the budget runs on a daemon thread held to the budget and is abandoned
+with an advisory when it overruns, and when no time
 is left before the deadline (the host limit less one second) it does not start the
 helper and takes the timeout branch (advisory on a prompt, blocking on TaskCompleted).
 TaskCompleted timeouts and errors remain blocking. Descriptor `onFailure: block`
@@ -338,7 +351,9 @@ flowchart TD
     Hints -->|Yes| Refresh[One authoritative read and current-context preparation]
     Refresh --> Result{Helper result}
     Result -->|Allow or inactive| Continue[Continue prompt or session]
-    Result -->|Explicit block| Block[Prompt blocked; SessionStart diagnostic]
+    Result -->|Explicit block| Repair{Repairable by the agent's reply?}
+    Repair -->|Yes: state, evidence, binding| Advise[Prompt continues with an advisory and its recovery]
+    Repair -->|No: authority, reference, scope, approval| Block[Prompt blocked; SessionStart diagnostic]
     Result -->|Helper timeout| Warn[Warn and continue; required context still needed before work]
 ```
 

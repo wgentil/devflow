@@ -307,8 +307,11 @@ def finish_prepared(prepared,result,worker_ms=0):
     from .context_budget import decision_bytes
     measured=decision_bytes(result)
     if measured>prepared.scope['context_max_bytes']:
+        from .context_budget import settled_setting_bytes
+        envelope={k:v for k,v in result.items() if k!='task_view'};omitted=result.get('budget',{}).get('optional_omitted',[]);slices=prepared.payload['selection'].get('optional_slices',[])
+        needed=settled_setting_bytes(lambda value:decision_bytes(_measure_view(envelope,result['task_view'],value,list(omitted),optional_slices=slices)),measured)
         exc=WorkflowError('CONTEXT_BUDGET_EXCEEDED','Prepared context exceeds its byte budget.',{'required_bytes':measured,'max_bytes':prepared.scope['context_max_bytes'],'phase':'preflight','action':'Retry preparation from current authoritative inputs.'})
-        add_limit_fields(exc.details,exc.code,prepared);raise exc
+        add_limit_fields(exc.details,exc.code,prepared);exc.details['required_setting_bytes']=needed;raise exc
     return result
 
 

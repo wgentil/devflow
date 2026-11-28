@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -20,7 +21,7 @@ GIT_RUN=subprocess.run
 IO_LIMIT=LIMITS['claude_adapter.io_max_bytes']
 HELPER_TIMEOUT=LIMITS['claude_adapter.helper_timeout_seconds']
 WIRE_LIMIT=LIMITS['hook.wire_max_bytes']
-LIMIT_FIELDS=('required_bytes','max_bytes','component_bytes','limit','measured','effective','source','setting')
+LIMIT_FIELDS=('required_bytes','required_setting_bytes','max_bytes','component_bytes','limit','measured','effective','source','setting')
 def _hooks_timeout():
     try:
         hooks=json.loads((Path(__file__).with_name('hooks.json')).read_text(encoding='utf-8'))['hooks']
@@ -54,17 +55,24 @@ def limits_context(payload,started):
     try:
         top=repository_top(Path(payload['cwd']),runner=runner)
         data=None
-        if not isinstance(top,str) and time.monotonic()<end: # a spent settings budget skips the unbounded attached-state read
-            try:
-                from workflow_lib.host_locators import read_locator
-                from workflow_lib.host_projection import read_host
-                from workflow_lib.hosts import binding_for_session
-                locator=read_locator(top,'claude',payload['session_id'])
-                if locator and time.monotonic()<end:
-                    data=read_host(Path(locator['control_root']),host='claude',session_id=payload['session_id'],hint_binding_id=locator['binding_id'])['data']
-                    binding=binding_for_session(data,'claude',payload['session_id'])
-                    run=data.get('runs',{}).get(binding['run_id']) if binding else None
-            except Exception:data=None;run=None # no usable attachment: the working directory's repository applies
+        if not isinstance(top,str) and time.monotonic()<end: # a spent settings budget skips the attached-state read
+            box={}
+            def attached():
+                try:
+                    from workflow_lib.host_locators import read_locator
+                    from workflow_lib.host_projection import read_host
+                    from workflow_lib.hosts import binding_for_session
+                    locator=read_locator(top,'claude',payload['session_id'])
+                    if locator:
+                        loaded=read_host(Path(locator['control_root']),host='claude',session_id=payload['session_id'],hint_binding_id=locator['binding_id'])['data']
+                        binding=binding_for_session(loaded,'claude',payload['session_id'])
+                        box['read']=(loaded,loaded.get('runs',{}).get(binding['run_id']) if binding else None)
+                except Exception:pass # no usable attachment: the working directory's repository applies
+            # The read can wait on the store or replay a long journal and nothing interrupts it, so it runs on a daemon
+            # thread held to what is left of the settings budget; a read still running then is abandoned.
+            reader=threading.Thread(target=attached,daemon=True);reader.start();reader.join(max(0,end-time.monotonic()))
+            if reader.is_alive():advisory='the attached run state could not be read in time; defaults apply.'
+            elif 'read' in box:data,run=box['read']
         if data is not None and data.get('spec_pair'):
             settings,advisory=hook_settings(data,runner=runner)
         elif not isinstance(top,str):
@@ -96,16 +104,32 @@ def recovery_text(decision,payload,*,code=None):
 
 # Internal DevFlow failures: the prompt continues with the diagnostic on stderr only.
 ADVISORY_PROMPT_REASONS=frozenset({'HOOK_OUTPUT_INVALID','HOOK_DEADLINE_EXCEEDED','HOOK_INTERNAL_ERROR'})
-# Project state the reply to the agent can repair: the prompt continues and the agent receives the advisory with its
-# recovery. Reference, scope and preparation refusals, and every TaskCompleted refusal, still block.
+# State the reply to the agent can repair: the prompt continues and the agent receives the advisory with its recovery.
+# Reference, scope, preparation and source-change refusals, corrupt state, unsupported policy and every human-approval
+# refusal still block, as does every TaskCompleted refusal.
 PROMPT_STATE_ADVISORIES=frozenset({'SPEC_NOT_APPROVED','SPEC_APPROVAL_STALE','PLAN_STALE','CONTEXT_BUDGET_EXCEEDED',
-    'BINDING_DETACHED','LOCATOR_BINDING_MISMATCH','PROJECT_BINDING_MISMATCH'})
+    'BINDING_DETACHED','LOCATOR_BINDING_MISMATCH','PROJECT_BINDING_MISMATCH','HOOK_OUTPUT_OVERFLOW',
+    'RUN_NOT_FOUND','STALE_BINDING','CONTEXT_TASK_MISSING','CONTEXT_STAGE_UNAVAILABLE'})
 
 
-def state_advisory(reason,decision,steps):
-    text=f"DevFlow advisory: {reason}. {decision.get('message') or 'Inspect host status.'}"
-    return json.dumps({'hookSpecificOutput':{'hookEventName':'UserPromptSubmit',
-        'additionalContext':text+(' Recovery: '+steps if steps else '')}},separators=(',',':'))+'\n'
+def prompt_advisory(reason,decision):
+    """Whether a returned block is an advisory on a prompt. An action refusal is one only when all it lacks is evidence."""
+    if reason in PROMPT_STATE_ADVISORIES:return True
+    codes=decision.get('reason_codes')
+    return reason=='ACTION_BLOCKED' and isinstance(codes,list) and bool(codes) and all(c=='REQUIRED_EVIDENCE_MISSING' for c in codes)
+
+
+def state_advisory(reason,decision,steps,limit):
+    """The advisory as the host's additionalContext, cut to fit the wire bound as the stderr paths cut theirs."""
+    message=str(decision.get('message') or 'Inspect host status.')
+    if reason=='ACTION_BLOCKED':message=message.split('\n',1)[0] # the recovery follows; the message repeats its first step
+    def wire(text):return json.dumps({'hookSpecificOutput':{'hookEventName':'UserPromptSubmit','additionalContext':text}},separators=(',',':'))+'\n'
+    base=f"DevFlow advisory: {reason}. {message}"+(' Recovery: '+steps if steps else '')
+    text,cut=base,len(base)
+    while len(wire(text).encode('utf-8'))>limit and cut>40:
+        cut-=max(8,len(wire(text).encode('utf-8'))-limit)
+        text=base[:max(cut,40)].rstrip()+'...'
+    return wire(text)
 
 
 def main():
@@ -156,8 +180,8 @@ def main():
                 +('Blockers: '+', '.join(str(b) for b in blockers[:8])+(f' (+{len(blockers)-8} more)' if len(blockers)>8 else '')+'\n' if blockers else '')
                 +(steps+'\n' if steps else ''),stream=sys.stderr)
             if event=='UserPromptSubmit' and reason in ADVISORY_PROMPT_REASONS:return 0
-            if event=='UserPromptSubmit' and reason in PROMPT_STATE_ADVISORIES:
-                write_utf8(state_advisory(reason,decision,steps));return 0
+            if event=='UserPromptSubmit' and prompt_advisory(reason,decision):
+                write_utf8(state_advisory(reason,decision,steps,effective['wire']['value']));return 0
             return 2 if event in {'TaskCompleted', 'UserPromptSubmit'} else 0
         if decision.get('brief'):
             from workflow_lib.bootstrap import discover_project

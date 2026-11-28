@@ -30,6 +30,9 @@ HOOK = ROOT / 'adapters/claude-code/hook.py'
 RUN = ROOT / 'skills/workflow/scripts/run.py'
 STATE_CODES = ('SPEC_NOT_APPROVED', 'SPEC_APPROVAL_STALE', 'PLAN_STALE', 'CONTEXT_BUDGET_EXCEEDED',
                'BINDING_DETACHED', 'LOCATOR_BINDING_MISMATCH', 'PROJECT_BINDING_MISMATCH')
+WIDENED_CODES = ('HOOK_OUTPUT_OVERFLOW', 'RUN_NOT_FOUND', 'STALE_BINDING', 'CONTEXT_TASK_MISSING', 'CONTEXT_STAGE_UNAVAILABLE')
+STILL_BLOCKING = ('HOOK_REFERENCE_INVALID', 'CONTEXT_SCOPE_CHANGED', 'CONTEXT_PREPARATION_STALE', 'CONTEXT_SOURCE_CHANGED',
+                  'CORRUPT_STATE', 'CONTEXT_ACCOUNTING_INVALID', 'HUMAN_APPROVAL_REQUIRED', 'HUMAN_APPROVAL_INVALID')
 RECOVERY_TEXT = {'SPEC_NOT_APPROVED': 'devflow spec approve', 'SPEC_APPROVAL_STALE': 'devflow spec approve',
                  'PLAN_STALE': 'devflow plan validate', 'CONTEXT_BUDGET_EXCEEDED': 'context.brief_max_bytes',
                  'BINDING_DETACHED': 'devflow host attach', 'LOCATOR_BINDING_MISMATCH': 'devflow host attach',
@@ -85,6 +88,47 @@ class AdvisoryTests(AdapterHarness):
                 self.assertTrue(context.endswith(' Recovery: ' + steps), context)
                 self.assertIn(code, err, 'the stderr diagnostic is kept')
 
+    def test_evidence_and_state_refusals_of_the_widened_set_are_advisories(self):
+        cases = [(code, {'status': 'block', 'reason_code': code, 'message': 'refused here'}) for code in WIDENED_CODES]
+        cases.append(('ACTION_BLOCKED', {'status': 'block', 'reason_code': 'ACTION_BLOCKED', 'reason_codes': ['REQUIRED_EVIDENCE_MISSING'],
+                                          'message': 'REQUIRED_EVIDENCE_MISSING: contract:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE',
+                                          'blocker_ids': ['contract:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE'],
+                                          'recovery': [recovery.command(['review', 'contract', '--root', '/control', '--run-id', 'run',
+                                                                         '--input', '<contract.json>'], {})]}))
+        for code, reply in cases:
+            with self.subTest(code=code):
+                exit_code, out, err = self.run_adapter('UserPromptSubmit', reply=reply)
+                self.assertEqual(exit_code, 0, err)
+                context = json.loads(out)['hookSpecificOutput']['additionalContext']
+                self.assertTrue(context.startswith(f'DevFlow advisory: {code}.'), context)
+                self.assertIn(' Recovery: ', context)
+                if code == 'ACTION_BLOCKED':
+                    self.assertIn('devflow review contract', context)
+                    self.assertIn('Blockers: contract:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE', err)
+                completed = self.run_adapter('TaskCompleted', reply=reply)
+                self.assertEqual(completed[:2], (2, ''), 'TaskCompleted still blocks')
+
+    def test_unsupported_or_unknown_action_refusals_and_authority_codes_still_block(self):
+        cases = [(code, {'status': 'block', 'reason_code': code, 'message': 'refused'}) for code in STILL_BLOCKING]
+        for codes in (['UNSUPPORTED_POLICY'], ['UNSUPPORTED_ACTION'], ['REQUIRED_EVIDENCE_MISSING', 'UNSUPPORTED_POLICY'], [], None):
+            reply = {'status': 'block', 'reason_code': 'ACTION_BLOCKED', 'message': 'refused'}
+            if codes is not None:
+                reply['reason_codes'] = codes
+            cases.append(('ACTION_BLOCKED ' + repr(codes), reply))
+        for label, reply in cases:
+            with self.subTest(case=label):
+                exit_code, out, err = self.run_adapter('UserPromptSubmit', reply=reply)
+                self.assertEqual((exit_code, out), (2, ''))
+                self.assertIn(reply['reason_code'], err)
+
+    def test_advisory_output_fits_the_wire_bound(self):
+        reply = {'status': 'block', 'reason_code': 'SPEC_NOT_APPROVED', 'message': 'long é ' * 5000}
+        exit_code, out, err = self.run_adapter('UserPromptSubmit', reply=reply)
+        self.assertEqual(exit_code, 0)
+        self.assertLessEqual(len(out.encode('utf-8')), LIMITS['hook.wire_max_bytes'].default)
+        context = json.loads(out)['hookSpecificOutput']['additionalContext']
+        self.assertTrue(context.startswith('DevFlow advisory: SPEC_NOT_APPROVED.') and context.endswith('...'), context[-40:])
+
     def test_reference_scope_preparation_refusals_still_block(self):
         for code in ('HOOK_REFERENCE_INVALID', 'CONTEXT_SCOPE_CHANGED', 'CONTEXT_PREPARATION_STALE'):
             with self.subTest(code=code):
@@ -95,6 +139,9 @@ class AdvisoryTests(AdapterHarness):
 
     def test_malformed_or_oversized_helper_output_is_advisory(self):
         limit = LIMITS['claude_adapter.io_max_bytes'].default
+        exit_code, out, err = self.run_adapter('SessionStart', stdout=b'[1]')
+        # Deliberate: this was an uncaught AttributeError (exit 1); SessionStart now exits 0 like other malformed output.
+        self.assertEqual((exit_code, out), (0, ''))
         cases = {'oversized': b'{"status":"inactive","pad":"' + b'x' * (limit + 1 - 30) + b'"}' + b' ' * 0,
                  'non-json': b'not JSON', 'not an object': b'[1]'}
         cases['oversized'] = cases['oversized'].ljust(limit + 1, b' ')
@@ -229,8 +276,8 @@ class MutatingHelperTests(LargeProject, unittest.TestCase):
 class RecoverySequenceTests(LargeProject, unittest.TestCase):
     """One session recovers from three advisories using only helper commands, with no terminal outside it."""
 
-    def helper(self, *argv):
-        result = subprocess.run([sys.executable, '-B', str(RUN), *map(str, argv)], capture_output=True, text=True, encoding='utf-8')
+    def helper(self, *argv, cwd=None):
+        result = subprocess.run([sys.executable, '-B', str(RUN), *map(str, argv)], capture_output=True, text=True, encoding='utf-8', cwd=cwd)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads(result.stdout)
 
@@ -252,68 +299,144 @@ class RecoverySequenceTests(LargeProject, unittest.TestCase):
         return self.helper('host', 'attach', '--root', root, '--file', folder / f'{binding}.json',
                            '--loaded-release', folder / 'release.json', '--operation-id', 'attach-' + binding)
 
-    def run_entry(self, entry, fills):
+    def run_entry(self, entry, fills, cwd=None):
         """Run one recovery entry as the helper command it names, with the placeholders the agent supplies."""
         argv = entry['then'] if entry['kind'] == 'settings-change' else entry['argv']
-        return self.helper(*[fills.get(a, a) for a in argv])
+        return self.helper(*[fills.get(a, a) for a in argv], cwd=cwd)
 
-    def test_recovery_sequence_needs_no_outside_terminal(self):
-        f = self.large_project(80000)
+    def stale_session(self, size):
+        """A session on a run whose plan predates the specification, with the specification unapproved."""
+        f = self.large_project(size)
         repo, root = f['repo'], f['root']
-        self.scratch = tempfile.mkdtemp(dir=Path(root).parent)
-        scratch = Path(self.scratch)
-        spec = read_state(root)['data']['spec']
-        digest = content_hash(spec)
+        self.scratch = Path(tempfile.mkdtemp(dir=Path(root).parent))
+        self.digest = content_hash(read_state(root)['data']['spec'])
         self.attach(repo, root, 'b1', 'current')
         state = read_state(root)
-        transact(root, state['version'], 'unapproved', {'kind': 'fixture', 'payload': {'approval': None}})
+        runs = copy.deepcopy(state['data']['runs'])
+        runs['current']['plan']['spec_hash'] = 'stale'
+        transact(root, state['version'], 'amended', {'kind': 'fixture', 'payload': {'approval': None, 'runs': runs}})
+        return repo, root
+
+    def plan_fills(self, repo):
+        scratch = self.scratch
+        plan = copy.deepcopy(read_state(self.root)['data']['plan'])
+        plan['spec_hash'] = self.digest
+        (scratch / 'plan.json').write_text(json.dumps(plan), encoding='utf-8')
+        (scratch / 'detach.json').write_text(json.dumps({'binding_id': 'b1', 'revision': 1}), encoding='utf-8')
+        (scratch / 'observe-source.json').write_text(json.dumps({'run_id': 'next'}), encoding='utf-8')
+        (scratch / 'attachment.json').write_text(json.dumps({'binding_id': 'b2', 'host': 'claude', 'session_id': 's1',
+            'actor_id': 'a1', 'role': 'implementer', 'run_id': 'next', 'project_dir': str(repo), 'item_id': 'W1'}), encoding='utf-8')
+        (scratch / 'release.json').write_text(json.dumps(release_descriptor()), encoding='utf-8')
+        return {'<plan.json>': str(scratch / 'plan.json'), '<new-run-id>': 'next', '<detach.json>': str(scratch / 'detach.json'),
+                '<observe-source.json>': str(scratch / 'observe-source.json'), '<contract.json>': str(scratch / 'contract.json'),
+                '<attachment.json>': str(scratch / 'attachment.json'), '<release>': str(scratch / 'release.json')}
+
+    def write_contract(self):
+        run = read_state(self.root)['data']['runs']['next']
+        contract = {'scope': {'role': 'item', 'item_id': 'W1'}, 'source_identity': run['source_identity'],
+                    'behaviors': [{'id': 'b1', 'text': 'Return the scoped value for requirement one.',
+                                   'authority_refs': ['spec:' + self.digest + '#R1'], 'incorrect_behaviors': []}],
+                    'invariants': ['Keep every evidence gate.'], 'non_goals': ['No external effects.'], 'interfaces': ['Scoped value.'],
+                    'neighboring_disposition': {'applicability': 'not-applicable', 'reason': 'Isolated fixture.',
+                                                'evidence_refs': ['docs/spec.json']}, 'checks': []}
+        (self.scratch / 'contract.json').write_text(json.dumps(contract), encoding='utf-8')
+
+    def run_plan_recovery(self, repo, decision, *, until=None):
+        fills = self.plan_fills(repo)
+        for entry in decision['recovery']:
+            if until and entry['argv'][:2] == until:
+                break
+            if entry['argv'][:2] == ['review', 'contract']:
+                self.write_contract()
+            self.run_entry(entry, fills, cwd=repo)
+
+    def test_recovery_sequence_needs_no_outside_terminal(self):
+        repo, root = self.stale_session(80000)
+        self.root = root
 
         # SPEC_NOT_APPROVED: the human decision, recorded through the helper
         context, decision = self.prompt(repo, root)
         self.assertTrue(context.startswith('DevFlow advisory: SPEC_NOT_APPROVED.'), context)
         self.assertEqual(decision['recovery'][0]['argv'][:2], ['spec', 'approve'])
-        self.run_entry(decision['recovery'][0], {'<content-hash>': digest, '<approving-human>': 'tester'})
+        self.run_entry(decision['recovery'][0], {'<content-hash>': self.digest, '<approving-human>': 'tester'})
 
-        # CONTEXT_BUDGET_EXCEEDED: raise the setting through the entry's own key and value, then re-run
+        # PLAN_STALE: the run's plan is fixed at its start, so the recovery starts a new run and moves the session to it
+        context, decision = self.prompt(repo, root)
+        self.assertTrue(context.startswith('DevFlow advisory: PLAN_STALE.'), context)
+        self.assertNotIn('SPEC_NOT_APPROVED', context)
+        self.assertEqual([e['argv'][:2] for e in decision['recovery']],
+                         [['plan', 'validate'], ['run', 'start'], ['enforcement', 'observe-source'], ['review', 'contract'],
+                          ['host', 'detach'], ['host', 'attach']])
+        self.run_plan_recovery(repo, decision)
+
+        # CONTEXT_BUDGET_EXCEEDED: the entry's own key and value, committed as given
         context, decision = self.prompt(repo, root)
         self.assertTrue(context.startswith('DevFlow advisory: CONTEXT_BUDGET_EXCEEDED.'), context)
+        self.assertNotIn('PLAN_STALE', context)
         entry = decision['recovery'][0]
         self.assertEqual(entry['kind'], 'settings-change')
-        # The refusal reports serialized_bytes while the check also reserves decision overhead, so the entry's value
-        # is a floor, not enough on its own (reported for the AUT-1 follow-up); the test adds a margin.
-        commit_settings(repo, {entry['key'].removeprefix('limits.'): entry['value'] + 8192})
-        self.assertEqual(self.raw_prompt(repo, 'SessionStart').returncode, 0)  # the session's own start, as a host sends it
+        commit_settings(repo, {entry['key'].removeprefix('limits.'): entry['value']})
+        result = self.raw_prompt(repo)
+        self.assertEqual((result.returncode, 'DevFlow:' in result.stderr), (0, False), result.stderr)
+        self.assertEqual(read_state(root)['data']['host_bindings']['b2']['run_id'], 'next')
+
+    def test_new_run_without_a_contract_is_an_advisory_naming_the_contract(self):
+        repo, root = self.stale_session(1000)
+        self.root = root
+        self.run_entry(self.prompt(repo, root)[1]['recovery'][0], {'<content-hash>': self.digest, '<approving-human>': 'tester'})
+        context, decision = self.prompt(repo, root)
+        self.assertTrue(context.startswith('DevFlow advisory: PLAN_STALE.'), context)
+        self.run_plan_recovery(repo, decision, until=['review', 'contract'])
+        for entry in decision['recovery'][4:]:
+            self.run_entry(entry, self.plan_fills(repo))
+        context, decision = self.prompt(repo, root)
+        self.assertTrue(context.startswith('DevFlow advisory: ACTION_BLOCKED.'), context)
+        self.assertIn('contract:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE', decision['blocker_ids'])
+        self.assertEqual(decision['recovery'][0]['argv'][:2], ['review', 'contract'])
+        self.assertIn('devflow review contract', context)
+        self.write_contract()
+        self.run_entry(decision['recovery'][0], self.plan_fills(repo))
         result = self.raw_prompt(repo)
         self.assertEqual((result.returncode, 'DevFlow:' in result.stderr), (0, False), result.stderr)
 
-        # PLAN_STALE (the specification was amended after the run began): validate, start a new run, move the session
-        state = read_state(root)
-        runs = copy.deepcopy(state['data']['runs'])
-        runs['current']['plan']['spec_hash'] = 'stale'
-        transact(root, state['version'], 'amended', {'kind': 'fixture', 'payload': {'runs': runs}})
-        context, decision = self.prompt(repo, root)
-        self.assertTrue(context.startswith('DevFlow advisory: PLAN_STALE.'), context)
-        self.assertEqual([e['argv'][:2] for e in decision['recovery']],
-                         [['plan', 'validate'], ['run', 'start'], ['host', 'detach'], ['host', 'attach']])
-        plan = copy.deepcopy(read_state(root)['data']['plan'])
-        plan['spec_hash'] = digest
-        (scratch / 'plan.json').write_text(json.dumps(plan), encoding='utf-8')
-        (scratch / 'detach.json').write_text(json.dumps({'binding_id': 'b1', 'revision': 1}), encoding='utf-8')
-        (scratch / 'attachment.json').write_text(json.dumps({'binding_id': 'b2', 'host': 'claude', 'session_id': 's1',
-            'actor_id': 'a1', 'role': 'implementer', 'run_id': 'next', 'project_dir': str(repo), 'item_id': 'W1'}), encoding='utf-8')
-        (scratch / 'release.json').write_text(json.dumps(release_descriptor()), encoding='utf-8')
-        fills = {'<plan.json>': str(scratch / 'plan.json'), '<new-run-id>': 'next', '<detach.json>': str(scratch / 'detach.json'),
-                 '<attachment.json>': str(scratch / 'attachment.json'), '<release>': str(scratch / 'release.json')}
-        for entry in decision['recovery']:
-            self.run_entry(entry, fills)
-        # The session is on the new run: PLAN_STALE is gone. (A run started now needs its implementation contract,
-        # which is a separate refusal with its own recovery.)
-        self.assertNotIn('PLAN_STALE', self.raw_prompt(repo).stderr)
-        self.assertEqual(read_state(root)['data']['host_bindings']['b2']['run_id'], 'next')
+    def test_prompt_after_a_refused_session_start_refreshes_cleanly(self):
+        fixture = HookTests('test_inactive_no_files_or_shell_effect')
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.attach()
+        state = read_state(fixture.root)
+        transact(fixture.root, state['version'], 'unapproved', {'kind': 'fixture', 'payload': {'approval': None}})
+        self.assertEqual(fixture.call(event='SessionStart').returncode, 0)
+        self.assertIn('DevFlow advisory', json.loads(fixture.call(event='UserPromptSubmit').stdout)['hookSpecificOutput']['additionalContext'])
+        state = read_state(fixture.root)
+        transact(fixture.root, state['version'], 'approved', {'kind': 'fixture', 'payload': {'approval': {'confirmed': True, 'content_hash': content_hash(state['data']['spec'])}}})
+        result = fixture.call(event='UserPromptSubmit')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('DevFlow:', result.stderr)
+
+    def test_a_suggested_budget_value_is_enough_when_committed_as_given(self):
+        repo, root = self.stale_session(80000)
+        self.root = root
+        self.run_entry(self.prompt(repo, root)[1]['recovery'][0], {'<content-hash>': self.digest, '<approving-human>': 'tester'})
+        self.run_plan_recovery(repo, self.prompt(repo, root)[1])
+        decision = self.prompt(repo, root)[1]
+        self.assertEqual(decision['reason_code'], 'CONTEXT_BUDGET_EXCEEDED')
+        self.assertGreaterEqual(decision['required_setting_bytes'], decision['required_bytes'])
+        entry = decision['recovery'][0]
+        self.assertEqual(entry['value'], decision['required_setting_bytes'])
+        commit_settings(repo, {entry['key'].removeprefix('limits.'): entry['value']})
+        self.assertEqual(self.raw_prompt(repo).returncode, 0)
+        after = subprocess.run([sys.executable, '-B', str(RUN), 'host', 'hook-evaluate', '--project-dir', str(repo), '--session-id', 's1',
+                                '--event', 'UserPromptSubmit'], capture_output=True, text=True, encoding='utf-8')
+        self.assertNotEqual(json.loads(after.stdout).get('reason_code'), 'CONTEXT_BUDGET_EXCEEDED')
 
     def raw_prompt(self, repo, event='UserPromptSubmit'):
         return subprocess.run([sys.executable, '-B', str(HOOK)], capture_output=True, text=True, encoding='utf-8',
             input=json.dumps({'hook_event_name': event, 'session_id': 's1', 'cwd': str(repo)}))
+
+
+def adapter_hook_timeout():
+    return 4  # the HOOK_TIMEOUT the deadline tests give the adapter
 
 
 class DeadlineTests(AdapterTests):
@@ -362,6 +485,16 @@ class DeadlineTests(AdapterTests):
                 self.assertEqual(code, 0, err)
                 self.assertEqual(len(helpers), 1)
                 self.assertLessEqual(helpers[0], adapter.HOOK_TIMEOUT - adapter.DEADLINE_MARGIN)
+
+    def test_a_read_that_starts_inside_the_budget_is_cut_off_at_it(self):
+        for event in ('UserPromptSubmit', 'TaskCompleted'):
+            with self.subTest(event=event):
+                code, elapsed, reads, helpers, err, adapter = self.invoke(event, read_delay=adapter_hook_timeout() + 3, git_delay=0)
+                self.assertEqual(len(reads), 1, 'the read started inside the budget')
+                self.assertLess(elapsed, adapter.HOOK_TIMEOUT - adapter.DEADLINE_MARGIN)
+                self.assertEqual(code, 0, err)
+                self.assertIn('DevFlow advisory', err)
+                self.assertEqual(len(helpers), 1)
 
     def test_no_time_left_skips_the_helper_and_takes_the_timeout_branch(self):
         for event, want in (('UserPromptSubmit', 0), ('TaskCompleted', 2)):

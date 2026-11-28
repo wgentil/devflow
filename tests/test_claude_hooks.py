@@ -58,7 +58,10 @@ class HookTests(unittest.TestCase):
         result = self.call(event='UserPromptSubmit')
         # AUT-2: the refusal reaches the agent as an advisory, so the reply that fixes it is not blocked.
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('SPEC_NOT_APPROVED', json.loads(result.stdout)['hookSpecificOutput']['additionalContext'])
+        context = json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
+        self.assertTrue(context.startswith('DevFlow advisory:'), context)
+        self.assertFalse(context.startswith('DevFlow resume:'), 'an advisory is not successful context')
+        self.assertIn('SPEC_NOT_APPROVED', context)
         self.assertIn('SPEC_NOT_APPROVED', result.stderr)
     def test_corrupt_and_missing_locator_mapped_fail_closed(self):
         self.attach();path=locator_path(self.project,'claude','s1');path.write_text('{')
