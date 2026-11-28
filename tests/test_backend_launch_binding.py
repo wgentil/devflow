@@ -482,12 +482,16 @@ class PinnedArgvGuardTests(unittest.TestCase):
             self.assertIs(parameter.default, inspect.Parameter.empty, '%s must require %s' % (function.__name__, name))
         with tempfile.TemporaryDirectory() as temp:
             here = Path(temp).resolve(); (here / 'claude.exe').write_bytes(b'x')
-            cwd = os.getcwd(); os.chdir(here); self.addCleanup(os.chdir, cwd)
-            self.assertIsInstance(outcome(lambda: native_executables.resolve_native_argv(['claude'], platform_name='nt', path='')), OSError)
-            # Lower-case PATHEXT: the simulated nt search runs on the host file system, which is case-sensitive on Linux.
-            with patch.dict(os.environ, {'PATHEXT': '.com;.exe;.bat;.cmd'}):
-                found = outcome(lambda: native_executables.resolve_native_argv(['claude', '-v'], platform_name='nt', path=str(here)))
-            self.assertEqual([found[0].lower(), *found[1:]], [str(here / 'claude.exe').lower(), '-v'])
+            cwd = os.getcwd(); os.chdir(here)
+            try:
+                self.assertIsInstance(outcome(lambda: native_executables.resolve_native_argv(['claude'], platform_name='nt', path='')), OSError)
+                # Lower-case PATHEXT: the simulated nt search runs on the host file system, which is case-sensitive on Linux.
+                with patch.dict(os.environ, {'PATHEXT': '.com;.exe;.bat;.cmd'}):
+                    found = outcome(lambda: native_executables.resolve_native_argv(['claude', '-v'], platform_name='nt', path=str(here)))
+                self.assertEqual([found[0].lower(), *found[1:]], [str(here / 'claude.exe').lower(), '-v'])
+            finally:
+                # Windows cannot delete the working directory, so leave it before the temporary directory exits.
+                os.chdir(cwd)
 
 
 class WindowsPathEntryTests(unittest.TestCase):

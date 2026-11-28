@@ -1,4 +1,5 @@
 """8b correction regressions: real transaction boundaries, owned SQLite/JSON roots."""
+import contextlib
 import copy
 import json
 from pathlib import Path
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/workflow/scripts'))
 from workflow_lib import review_sessions, session_evidence, sqlite_store, store
@@ -55,7 +57,8 @@ class AppendCorrectionTests(unittest.TestCase):
         # Seed an owned retained native receipt whose artifact is unavailable.
         # This changes no production function or real run/seal; the guard and
         # inspector must resolve this journal-held identity without a mock.
-        with sqlite3.connect(path) as conn:
+        # The sqlite3 context manager commits but never closes; Windows cannot delete an open session.db.
+        with contextlib.closing(sqlite3.connect(path)) as conn, conn:
             value = json.loads(conn.execute('SELECT body FROM manifest WHERE id=1').fetchone()[0])
             value['subject']['model_receipts'] = {'owned-native': {
                 'invocation_id': 'owned-native', 'invocation_ref': 'fixture://native',
@@ -66,6 +69,19 @@ class AppendCorrectionTests(unittest.TestCase):
                   'model_invocation_id': 'owned-native', 'package_hash': package['package_hash'],
                   'verdict': 'pass', 'findings': []}
         return path, {'action': 'session-review', 'record': {'review': report}}
+
+    def test_fixture_closes_its_seeding_connection(self):
+        opened, real = [], sqlite3.connect
+
+        def spy(*args, **kwargs):
+            opened.append(real(*args, **kwargs))
+            return opened[-1]
+        with patch.object(sqlite3, 'connect', spy):
+            self.session()
+        self.assertTrue(opened)
+        for conn in opened:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                conn.execute('SELECT 1')
 
     def test_stale_session_version_precedes_unavailable_phase_evidence(self):
         path, event = self.session()
