@@ -31,7 +31,7 @@ from workflow_lib.telemetry import record_offload  # noqa: E402
 from workflow_lib.gates import (accept_requirements, amend_item, discard_run, gate_status,
                                 park_finding, resolve_finding, waive_finding)  # noqa: E402
 from workflow_lib.reviews import record_adjudication  # noqa: E402
-from workflow_lib.limits import settings_for, effective_limit, effective_limits, validate_limit_value, resolve_brief_budget  # noqa: E402
+from workflow_lib.limits import settings_for, effective_limit, effective_limits, validate_limit_value, explicit_brief_budget  # noqa: E402
 from workflow_lib.human_approvals import record_human_approval, require_human_approval, approval_key  # noqa: E402
 from commands import dispatch as dispatch_command_group  # noqa: E402
 from commands import register_commands as register_command_groups  # noqa: E402
@@ -614,7 +614,7 @@ def main(argv: list[str] | None = None) -> int:
             run = data.get("runs", {}).get(parsed.run_id)
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
-            parsed.max_bytes = resolve_brief_budget(parsed.max_bytes, data=data, run=run)
+            parsed.max_bytes = explicit_brief_budget(parsed.max_bytes, data=data, run=run)
             if (parsed.item and run.get("active_attempt")
                     and parsed.item != run["active_attempt"]["item_id"]):
                 raise WorkflowError("ITEM_INELIGIBLE", "another work item has the active attempt")
@@ -687,7 +687,7 @@ def main(argv: list[str] | None = None) -> int:
             state = initial_state if initial_state is not None else read_context_state(root, run_id=parsed.run_id, operation_id=parsed.operation_id)
             run = state['data'].get('runs',{}).get(parsed.run_id)
             if run is None: raise WorkflowError('RUN_NOT_FOUND','Known run required.')
-            parsed.max_bytes = resolve_brief_budget(parsed.max_bytes, data=state['data'], run=run)
+            parsed.max_bytes = explicit_brief_budget(parsed.max_bytes, data=state['data'], run=run)
             updated = begin_reverification(run,parsed.item)
             stage=updated['plan'].get('stage',{'name':'implementation','required_slices':[]})
             envelope=assemble_brief(updated,updated.get('context',{}),stage,[parsed.item],parsed.max_bytes)
@@ -718,7 +718,7 @@ def main(argv: list[str] | None = None) -> int:
             run = state["data"].get("runs", {}).get(parsed.run_id)
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
-            parsed.max_bytes = resolve_brief_budget(parsed.max_bytes, data=state["data"], run=run)
+            parsed.max_bytes = explicit_brief_budget(parsed.max_bytes, data=state["data"], run=run)
             if run.get("active_attempt"):
                 active_item = run["active_attempt"]["item_id"]
                 if parsed.item and parsed.item != active_item:

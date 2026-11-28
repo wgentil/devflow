@@ -5,12 +5,13 @@ import re
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'skills/workflow/scripts'))
 from workflow_lib.utf8_io import write_utf8, warn_utf8
 from workflow_lib.hook_envelopes import HookReferenceError
-from workflow_lib.limits import LIMITS, effective_limit, limit_error, project_settings_at
+from workflow_lib.limits import LIMITS, effective_limit, hook_settings, limit_error, project_settings_at, repository_top
 from workflow_lib.store import WorkflowError
 
 # The settings read runs git through the process runner bound at import, apart from the one helper call below.
@@ -19,11 +20,65 @@ IO_LIMIT=LIMITS['claude_adapter.io_max_bytes']
 HELPER_TIMEOUT=LIMITS['claude_adapter.helper_timeout_seconds']
 WIRE_LIMIT=LIMITS['hook.wire_max_bytes']
 LIMIT_FIELDS=('required_bytes','max_bytes','component_bytes','limit','measured','effective','source','setting')
+def _hooks_timeout():
+    try:
+        hooks=json.loads((Path(__file__).with_name('hooks.json')).read_text(encoding='utf-8'))['hooks']
+        return min(h['timeout'] for groups in hooks.values() for group in groups for h in group['hooks'])
+    except (OSError,ValueError,KeyError,TypeError):return 10
+HOOK_TIMEOUT=_hooks_timeout()
+DEADLINE_MARGIN=1 # the helper must finish this many seconds before the host's own hook timeout
+GIT_CALL_TIMEOUT=2
+SETTINGS_BUDGET=3 # all settings reads together; a slower git leaves the defaults and an advisory
+
+
+def helper_timeout(effective,started):
+    remaining=HOOK_TIMEOUT-DEADLINE_MARGIN-(time.monotonic()-started)
+    return max(0.5,min(effective,remaining))
+
+
+def limits_context(payload,started):
+    """Effective adapter limits and advisories. Settings come from the attached run's specification-pair
+    repository (the source host_hook uses), else the working directory's repository. Never raises."""
+    defaults={key:effective_limit(name) for key,name in (('io',IO_LIMIT.name),('timeout',HELPER_TIMEOUT.name),('wire',WIRE_LIMIT.name))}
+    names=(('io',IO_LIMIT.name),('timeout',HELPER_TIMEOUT.name),('wire',WIRE_LIMIT.name))
+    end=started+SETTINGS_BUDGET
+    def runner(argv,**kwargs):
+        remaining=end-time.monotonic()
+        if remaining<=0:raise subprocess.TimeoutExpired(argv,SETTINGS_BUDGET)
+        return GIT_RUN(argv,timeout=min(GIT_CALL_TIMEOUT,remaining),**kwargs)
+    settings,run,advisory={},None,None
+    try:
+        top=repository_top(Path(payload['cwd']),runner=runner)
+        data=None
+        if not isinstance(top,str):
+            try:
+                from workflow_lib.host_locators import read_locator
+                from workflow_lib.host_projection import read_host
+                from workflow_lib.hosts import binding_for_session
+                locator=read_locator(top,'claude',payload['session_id'])
+                if locator:
+                    data=read_host(Path(locator['control_root']),host='claude',session_id=payload['session_id'],hint_binding_id=locator['binding_id'])['data']
+                    binding=binding_for_session(data,'claude',payload['session_id'])
+                    run=data.get('runs',{}).get(binding['run_id']) if binding else None
+            except Exception:data=None;run=None # no usable attachment: the working directory's repository applies
+        if data is not None and data.get('spec_pair'):
+            settings,advisory=hook_settings(data,runner=runner)
+        elif not isinstance(top,str):
+            try:settings=project_settings_at(top,runner=runner)
+            except WorkflowError as exc:advisory=f'docs/devflow-settings.json is ignored: {exc.message} (field {exc.details.get("field","")}); defaults and run overrides apply.'
+            except subprocess.SubprocessError as exc:advisory='docs/devflow-settings.json could not be read in time; defaults apply.'
+    except Exception as exc:advisory=f'docs/devflow-settings.json could not be read ({exc.__class__.__name__}); defaults apply.'
+    if settings.get('unavailable'):settings={}
+    effective={key:effective_limit(name,settings=settings,run=run) for key,name in names}
+    return effective,[advisory] if advisory else []
+
+
 # Internal DevFlow failures only; authority, protection, budget and reference refusals always block.
 ADVISORY_PROMPT_REASONS=frozenset({'HOOK_OUTPUT_INVALID','HOOK_DEADLINE_EXCEEDED','HOOK_INTERNAL_ERROR'})
 
 
 def main():
+    started=time.monotonic()
     event=None
     try:
         raw=sys.stdin.buffer.read(IO_LIMIT.hard_max+1)
@@ -40,20 +95,18 @@ def main():
         for field in ('cwd','session_id'):
             if not isinstance(payload.get(field),str) or not payload[field] or len(payload[field])>4096:raise ValueError('missing or oversized '+field)
         if event == 'TaskCompleted' and (not isinstance(payload.get('task_id'),str) or not payload['task_id'] or len(payload['task_id'])>1024):raise ValueError('task_id required')
-        effective={'io':effective_limit(IO_LIMIT.name),'timeout':effective_limit(HELPER_TIMEOUT.name),'wire':effective_limit(WIRE_LIMIT.name)}
-        try:
-            settings=project_settings_at(Path(payload['cwd']),runner=GIT_RUN)
-            effective={key:effective_limit(name,settings=settings) for key,name in (('io',IO_LIMIT.name),('timeout',HELPER_TIMEOUT.name),('wire',WIRE_LIMIT.name))}
-        except (WorkflowError,OSError):pass # Unreadable settings leave the defaults; the adapter never blocks for them.
+        effective,advisories=limits_context(payload,started)
         if len(raw)>effective['io']['value']:
             raise limit_error('HOOK_INPUT_OVER_LIMIT',IO_LIMIT.name,len(raw),effective['io'],'hook input exceeds its adapter limit')
+        for text in advisories:write_utf8('DevFlow advisory: '+text+'\n',stream=sys.stderr)
         argv=[sys.executable,'-B',str(ROOT/'skills/workflow/scripts/run.py'),'host','hook-evaluate',
               '--project-dir',payload['cwd'],'--session-id',payload['session_id'],'--event',event]
         if event == 'TaskCompleted':argv+=['--task-id',payload['task_id']]
-        result=subprocess.run(argv,capture_output=True,timeout=effective['timeout']['value'])
+        result=subprocess.run(argv,capture_output=True,timeout=helper_timeout(effective['timeout']['value'],started))
         if len(result.stdout)>effective['io']['value'] or len(result.stderr)>effective['io']['value']:
             raise limit_error('HOOK_OUTPUT_OVER_LIMIT',IO_LIMIT.name,max(len(result.stdout),len(result.stderr)),effective['io'],'helper output exceeds budget; inspect host status')
         decision=json.loads(result.stdout)
+        if decision.get('advisory') and not advisories:write_utf8('DevFlow advisory: '+str(decision['advisory'])[:1000]+'\n',stream=sys.stderr)
         if result.returncode or decision.get('status') == 'block':
             reason=decision.get('reason_code') or decision.get('error') or 'HOST_CHECK_FAILED'
             detail=''

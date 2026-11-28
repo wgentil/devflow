@@ -13,6 +13,14 @@ BUDGET_FIELDS=('required_bytes','max_bytes','component_bytes','limit','measured'
 
 
 def evaluate(project_dir, session_id, event, task_id=None):
+    """The hook decision. Unusable project settings never change it: the defaults apply and an advisory names why."""
+    notes={}
+    result=_evaluate(project_dir,session_id,event,task_id,notes)
+    if notes.get('advisory') and isinstance(result,dict):result={**result,'advisory':notes['advisory']}
+    return result
+
+
+def _evaluate(project_dir, session_id, event, task_id, notes):
     if event == 'Stop':return {'status':'inactive','reason_code':'PAUSE_ALLOWED'}
     try: project=discover_project(Path(project_dir))
     except (WorkflowError,OSError):return {'status':'inactive','reason_code':'NO_PROJECT'}
@@ -58,6 +66,8 @@ def evaluate(project_dir, session_id, event, task_id=None):
     path=locator_path(project,'claude',session_id).with_suffix('.brief.json')
     try:prior=json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
     except (OSError,ValueError):prior={}
+    from .limits import hook_settings
+    notes['advisory']=hook_settings(state)[1]
     # Capture only parent-owned operation identity before worker dispatch.
     raw=host_brief(state,binding)
     scope={'consumer_id':session_id,'run_id':binding['run_id'],'binding_id':binding['binding_id'],
@@ -102,9 +112,8 @@ def evaluate(project_dir, session_id, event, task_id=None):
             **({k:exc.details[k] for k in BUDGET_FIELDS if k in exc.details}
                if exc.code=='CONTEXT_BUDGET_EXCEEDED' else {})}
     context_limit=brief['budget']['max_bytes']
-    from .limits import effective_limit,settings_for,limit_error
-    try:wire=effective_limit('hook.wire_max_bytes',settings=settings_for(state),run=state.get('runs',{}).get(binding['run_id']))
-    except WorkflowError:wire=effective_limit('hook.wire_max_bytes')
+    from .limits import effective_limit,hook_settings,limit_error
+    wire=effective_limit('hook.wire_max_bytes',settings=hook_settings(state)[0],run=state.get('runs',{}).get(binding['run_id']))
     fingerprint=brief['fingerprint']
     checkpoint_id=brief['checkpoint']['id']
     encoded=json.dumps(brief,separators=(',',':'))

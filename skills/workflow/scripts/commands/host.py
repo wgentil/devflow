@@ -100,6 +100,8 @@ def _dispatch(parsed):
         from workflow_lib.context_preparation import read_context_state
         authoritative=read_context_state(Path(parsed.root),binding_id=parsed.binding_id);data=authoritative['data']
         binding = validate_binding(data, parsed.binding_id, parsed.revision)
+        from workflow_lib.limits import explicit_brief_budget
+        parsed.max_bytes = explicit_brief_budget(parsed.max_bytes, data=data, run=data.get('runs', {}).get(binding['run_id']))
         view = host_brief(data, binding, control_root=Path(parsed.root), max_bytes=parsed.max_bytes,
                           representation=parsed.representation, output_mode=parsed.output_mode,authoritative_state=authoritative)
         from workflow_lib.context_checkpoints import checkpoint_read

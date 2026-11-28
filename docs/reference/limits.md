@@ -24,5 +24,29 @@ registry. The adapter reads the settings of the repository at the hook's `cwd`.
 Unreadable or uncommitted settings leave the defaults and run overrides, never a
 refusal.
 
+Hooks never block on settings. In the Claude adapter, the host hook and the
+lifecycle hooks, any settings failure (a malformed committed file, git missing
+or slower than its short per-call timeout) leaves the defaults and run
+overrides and adds an advisory that names the settings file and the field. CLI
+brief commands still refuse a malformed file (`SETTINGS_INVALID`). The adapter
+and the host hook read the settings of the attached run's specification-pair
+repository (the working directory's repository when no run is attached) and
+apply the run's overrides; the adapter's helper timeout shrinks to stay one
+second inside the `hooks.json` timeout. The lifecycle hooks apply committed
+`hook.wire_max_bytes`, `hook.wire_reserve_bytes` and `hook.worker_deadline_seconds`.
+
+An explicit `--max-bytes` on a brief command is checked: above the hard bound it
+fails with `LIMIT_ABOVE_HARD_BOUND`; above the effective limit it fails with
+`LIMIT_ABOVE_EFFECTIVE`, whose recovery is
+`run set-limit --limit context.brief_max_bytes --value N` (approval-gated). A value
+at or below the effective limit is accepted. Request-level `context_max_bytes`
+values are not yet checked this way.
+
+The `source` in a limit refusal is `default`, `project` (committed setting) or
+`run-override`, plus two more: `argument` when a caller passed an explicit value
+(or a hook was given its own bound) that matches none of those, and `hard-bound`
+when the refusal is against the registry's hard bound, as for adapter input
+over 1 MiB, which is rejected before the project is known.
+
 See [project limits](../setup-and-usage.md#project-limits-and-run-overrides) for
 the file format and commands, and the [example](../examples/devflow-settings.json).

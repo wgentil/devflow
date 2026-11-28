@@ -112,16 +112,24 @@ def project_settings_at(directory: Path, *, runner=None) -> dict:
     """Settings of the repository that contains ``directory``; none readable means ``unavailable``.
 
     ``runner`` replaces ``subprocess.run`` for the git calls, for a caller that owns its own process wrapper."""
+    top = repository_top(directory, runner=runner)
+    if isinstance(top, str):
+        return _unavailable(top)
+    return load_project_settings(top, runner=runner)
+
+
+def repository_top(directory: Path, *, runner=None):
+    """The repository root containing ``directory``, or the reason (a string) it cannot be found."""
     directory = Path(directory)
     if not directory.is_dir():
-        return _unavailable('the repository location is not a readable directory')
+        return 'the repository location is not a readable directory'
     try:
         top = _git(directory, 'rev-parse', '--show-toplevel', runner=runner)
     except OSError as exc:
-        return _unavailable(f'git could not run ({exc.__class__.__name__})')
+        return f'git could not run ({exc.__class__.__name__})'
     if top.returncode != 0 or not top.stdout.strip():
-        return _unavailable('the directory is not inside a Git repository')
-    return load_project_settings(Path(top.stdout.decode('utf-8', 'replace').strip()), runner=runner)
+        return 'the directory is not inside a Git repository'
+    return Path(top.stdout.decode('utf-8', 'replace').strip())
 
 
 def load_project_settings(repo: Path, *, runner=None) -> dict:
@@ -156,7 +164,7 @@ def load_project_settings(repo: Path, *, runner=None) -> dict:
     return settings
 
 
-def settings_for(data: dict) -> dict:
+def settings_for(data: dict, *, runner=None) -> dict:
     """Settings from the specification pair's repository, else none."""
     pair = data.get('spec_pair')
     repo_id = pair.get('repo_id') if isinstance(pair, dict) else None
@@ -165,7 +173,7 @@ def settings_for(data: dict) -> dict:
     location = (data.get('repositories') or {}).get(repo_id, {}).get('location')
     if not isinstance(location, str) or not location:
         return _unavailable(f'repository {repo_id!r} has no registered location')
-    return load_project_settings(Path(location))
+    return load_project_settings(Path(location), runner=runner)
 
 
 def effective_limit(name: str, *, settings: dict | None = None, run: dict | None = None) -> dict:
@@ -190,15 +198,50 @@ def limit_error(code: str, name: str, measured: int, effective: dict, message: s
                                          'source': effective['source'], 'setting': effective['setting']})
 
 
+def hook_settings(data: dict | None, *, runner=None) -> tuple[dict, str | None]:
+    """Project settings for a hook, which never blocks on them.
+
+    Any failure (a malformed committed file, git that cannot run or is too slow) returns no settings, so the
+    defaults and run overrides apply, plus an advisory that names the settings file and the field."""
+    try:
+        return (settings_for(data, runner=runner) if isinstance(data, dict) else {}), None
+    except WorkflowError as exc:
+        field = exc.details.get('field')
+        where = f' (field {field})' if field else ''
+        return {}, f'{SETTINGS_PATH} is ignored: {exc.message}{where}; defaults and run overrides apply.'
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {}, f'{SETTINGS_PATH} could not be read ({exc.__class__.__name__}); defaults and run overrides apply.'
+
+
 def resolve_brief_budget(max_bytes: int | None, *, data: dict | None = None, run: dict | None = None) -> int:
     """The byte budget for one brief: an explicit value, else the effective ``context.brief_max_bytes``.
 
-    Project settings that are unavailable or uncommitted fall back to the default and the run's overrides; a brief is
-    never refused because the settings file cannot be read."""
+    Settings that cannot be read, or are invalid, fall back to the default and the run's overrides here: hooks and
+    other internal paths never refuse a brief for that. A command entry point validates an explicit value with
+    ``explicit_brief_budget`` and refuses invalid settings itself."""
     if max_bytes is not None:
         return max_bytes
-    settings = settings_for(data) if isinstance(data, dict) else {}
+    settings, _ = hook_settings(data)
     return effective_limit('context.brief_max_bytes', settings=settings, run=run)['value']
+
+
+def explicit_brief_budget(max_bytes: int | None, *, data: dict | None = None, run: dict | None = None) -> int:
+    """Command entry point: validate an explicit budget, or resolve the effective one.
+
+    An explicit value must be within the hard bound and no larger than the effective limit; a larger one needs a
+    project setting or an approved run override (``run set-limit``)."""
+    name = 'context.brief_max_bytes'
+    settings = settings_for(data) if isinstance(data, dict) else {}
+    effective = effective_limit(name, settings=settings, run=run)
+    if max_bytes is None:
+        return effective['value']
+    validate_limit_value(name, max_bytes)
+    if max_bytes > effective['value']:
+        error = limit_error('LIMIT_ABOVE_EFFECTIVE', name, max_bytes, effective,
+                            f'{name} is {effective["value"]} {LIMITS[name].unit}; {max_bytes} needs a project setting or an approved override.')
+        error.details['recovery'] = f'run set-limit --limit {name} --value {max_bytes}'
+        raise error
+    return max_bytes
 
 
 def brief_limit_fields(max_bytes: int, measured: int, *, data: dict | None = None, run: dict | None = None) -> dict:

@@ -1,5 +1,6 @@
 """AUT-1: one registered brief budget on every brief path; the hook and the Claude adapter read the registry."""
 import argparse
+import contextlib
 import copy
 import importlib.util
 import inspect
@@ -8,6 +9,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -84,7 +86,7 @@ class BriefDefaultTests(unittest.TestCase):
         self.assertEqual(view['budget']['max_bytes'], effective_limit('context.brief_max_bytes')['value'])
 
 
-class RaisedSettingTests(unittest.TestCase):
+class LargeProject:
     def large_project(self, size, requirements=1):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -109,6 +111,8 @@ class RaisedSettingTests(unittest.TestCase):
         state = read_state(f['root'])
         return prepare_task_view(f['root'], state['data']['runs']['current'], {'run_id': 'current'}, ['W1'], state=state)
 
+
+class RaisedSettingTests(LargeProject, unittest.TestCase):
     def check_refusal_then_raise(self, f, call):
         with self.assertRaises(WorkflowError) as caught:
             call()
@@ -255,6 +259,223 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         fields = self.diagnostic_fields(result)
         self.assertEqual((fields['limit'], fields['effective'], fields['source']), ('claude_adapter.io_max_bytes', hard, 'hard-bound'))
+
+
+
+
+def malformed_settings(repo, content='{"schema_version": 1, "limits": {"nope": 1}}'):
+    path = Path(repo) / SETTINGS
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(content, encoding='utf-8')
+    _git(repo, 'add', SETTINGS)
+    _git(repo, 'commit', '-q', '-m', 'settings')
+
+
+class MalformedSettingsHookTests(unittest.TestCase):
+    """A hook never blocks on settings: every event keeps its outcome and gains an advisory."""
+    from test_claude_hooks import HookTests as _Hook
+    setUp = _Hook.setUp
+    call = _Hook.call
+    attach = _Hook.attach
+
+    def outcomes(self, malformed):
+        self.setUp()
+        self.attach()
+        if malformed:
+            malformed_settings(self.project)
+        rows = []
+        for event, task in (('SessionStart', 'task'), ('UserPromptSubmit', 'task'), ('TaskCompleted', 'task'),
+                            ('TaskCompleted', 'ordinary'), ('Stop', 'task')):
+            result = self.call(event=event, task=task)
+            rows.append((event, task, result.returncode, bool(result.stdout), 'ACTIVE_ATTEMPT' in result.stderr, result.stderr))
+        return rows
+
+    def test_every_event_keeps_its_outcome_and_names_the_settings_problem(self):
+        before = self.outcomes(False)
+        after = self.outcomes(True)
+        self.assertEqual([row[:5] for row in before], [row[:5] for row in after])
+        for event, task, code, out, active, stderr in after:
+            if event == 'Stop':
+                self.assertNotIn('advisory', stderr)
+                continue
+            self.assertIn('DevFlow advisory', stderr, (event, task, stderr))
+            self.assertIn('devflow-settings.json', stderr)
+            self.assertIn('limits.nope', stderr)
+        self.assertEqual(after[1][2], 0)
+        self.assertEqual(after[2][2], 2)
+
+    def test_adapter_fallbacks_for_missing_repository_and_uncommitted_file(self):
+        helper = AdapterTests()
+        helper.addCleanup = self.addCleanup
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        plain = Path(tmp.name).resolve()
+        raw = helper.payload(plain, padding=70000)
+        refused = helper.run_adapter(raw)
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        fields = helper.diagnostic_fields(refused)
+        self.assertEqual((fields['source'], fields['effective']), ('default', 65536))
+        self.assertIn('claude_adapter.io_max_bytes', refused.stderr)
+        ok = helper.run_adapter(helper.payload(plain, padding=40000))
+        self.assertNotIn('claude_adapter.io_max_bytes', ok.stderr)
+        repo = helper.project()
+        (repo / 'docs').mkdir()
+        (repo / SETTINGS).write_text(json.dumps({'schema_version': 1, 'limits': {'claude_adapter.io_max_bytes': 32768}}))
+        uncommitted = helper.run_adapter(helper.payload(repo, padding=40000))
+        self.assertNotIn('claude_adapter.io_max_bytes', uncommitted.stderr)
+        (repo / SETTINGS).unlink()
+        malformed_settings(repo)
+        invalid = helper.run_adapter(helper.payload(repo, padding=40000))
+        self.assertIn('DevFlow advisory', invalid.stderr)
+        self.assertNotIn('claude_adapter.io_max_bytes', invalid.stderr.replace('limits.nope', ''))
+
+
+class HookSettingsTests(LargeProject, unittest.TestCase):
+    def test_host_hook_keeps_its_decision_with_malformed_settings(self):
+        from workflow_lib.host_hook import evaluate
+        from workflow_lib.host_locators import write_locator
+        f = self.large_project(1000)
+        transact(f['root'], read_state(f['root'])['version'], 'bind', {'kind': 'fixture', 'payload': {'host_bindings': {'b1': {
+            'binding_id': 'b1', 'host': 'claude', 'session_id': 's1', 'actor_id': 'a1', 'role': 'implementer',
+            'run_id': 'current', 'project_dir': str(f['repo']), 'status': 'active', 'revision': 1, 'item_id': 'W1'}}}})
+        write_locator(f['repo'], 'claude', 's1', f['root'], 'b1')
+        malformed_settings(f['repo'])
+        decision = evaluate(str(f['repo']), 's1', 'SessionStart')
+        self.assertEqual(decision['status'], 'allow', decision)
+        self.assertIn('limits.nope', decision['advisory'])
+        self.assertIn('devflow-settings.json', decision['advisory'])
+
+    def test_single_43kb_requirement_passes_at_the_default_without_settings(self):
+        view = self.prepare(self.large_project(43000))
+        self.assertEqual(view['budget']['max_bytes'], 65536)
+
+    def test_build_task_view_honours_committed_settings(self):
+        from workflow_lib.context_preparation import prepare_context
+        from workflow_lib.task_views import build_task_view
+        f = self.large_project(1000)
+        state = read_state(f['root'])
+        prepared = prepare_context(f['root'], state['data']['runs']['current'], {'run_id': 'current'}, ['W1'], stage='implementation', state=state)
+        self.addCleanup(prepared.release)
+        p = prepared.payload
+        commit_settings(f['repo'], {'context.brief_max_bytes': 131072})
+        view = build_task_view(p['run'], p['envelope'], p['selection'], p['sources'], p['policy'], root=Path(p['root']),
+                               max_bytes=None, data=state['data'])
+        self.assertEqual(view['budget']['max_bytes'], 131072)
+
+    def test_adapter_and_host_hook_read_the_spec_pair_repository(self):
+        from workflow_lib.host_locators import write_locator
+        f = self.large_project(1000)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        cwd = Path(temp.name).resolve() / 'cwd'
+        cwd.mkdir()
+        _git(cwd, 'init', '-q')
+        (cwd / 'README.md').write_text('x\n')
+        _git(cwd, 'add', '.')
+        _git(cwd, 'commit', '-q', '-m', 'init')
+        transact(f['root'], read_state(f['root'])['version'], 'bind', {'kind': 'fixture', 'payload': {'host_bindings': {'b1': {
+            'binding_id': 'b1', 'host': 'claude', 'session_id': 's1', 'actor_id': 'a1', 'role': 'implementer',
+            'run_id': 'current', 'project_dir': str(cwd), 'status': 'active', 'revision': 1, 'item_id': 'W1'}}}})
+        write_locator(cwd, 'claude', 's1', f['root'], 'b1')
+        commit_settings(f['repo'], {'claude_adapter.io_max_bytes': 32768})
+        adapter = AdapterTests()
+        raw = adapter.payload(cwd, padding=40000)
+        refused = adapter.run_adapter(raw)
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        fields = adapter.diagnostic_fields(refused)
+        self.assertEqual((fields['effective'], fields['source']), (32768, 'project'))
+        other = adapter.run_adapter(raw.replace('"s1"', '"s2"'))
+        self.assertNotIn('claude_adapter.io_max_bytes', other.stderr)
+        state = read_state(f['root'])
+        runs = copy.deepcopy(state['data']['runs'])
+        runs['current']['limit_overrides'] = {'claude_adapter.io_max_bytes': 100000}
+        transact(f['root'], state['version'], 'override', {'kind': 'fixture', 'payload': {'runs': runs}})
+        allowed = adapter.run_adapter(raw)
+        self.assertNotIn('claude_adapter.io_max_bytes', allowed.stderr)
+
+
+class LifecycleLimitTests(LargeProject, unittest.TestCase):
+    def test_committed_wire_limit_and_deadline_change_the_lifecycle_hook(self):
+        from workflow_lib.lifecycle_hooks import _hook_limits, run_lifecycle_hook
+        f = self.large_project(1000)
+        request = {'root': str(f['root']), 'run_id': 'current', 'observed_sources': {}, 'policy_hash': 'x'}
+        self.assertEqual(_hook_limits(request)['wire'], 8192)
+        commit_settings(f['repo'], {'hook.wire_max_bytes': 4096, 'hook.worker_deadline_seconds': 3, 'hook.wire_reserve_bytes': 512})
+        limits = _hook_limits(request)
+        self.assertEqual((limits['wire'], limits['deadline'], limits['reserve'], limits['wire_source']), (4096, 3, 512, 'project'))
+        worker = Path(f['root']).parent / 'big.py'
+        output = json.dumps({'status': 'block', 'reason_code': 'WORKER_REFUSED', 'details': {'note': 'é' * 3000}})
+        worker.write_text('import sys\nsys.stdin.readline()\nprint(' + repr(output) + ')\n')
+        with patch('workflow_lib.lifecycle_hooks.WORKER_PATH', worker):
+            result = run_lifecycle_hook('invalidate-context', request, required=True)
+        self.assertEqual(result['reason_code'], 'HOOK_OUTPUT_OVERFLOW')
+        self.assertEqual((result['details']['effective'], result['details']['source']), (4096, 'project'))
+        self.assertEqual(result['limits'], {'deadline_seconds': 3, 'max_bytes': 4096})
+
+    def test_malformed_settings_leave_lifecycle_defaults(self):
+        from workflow_lib.lifecycle_hooks import _hook_limits
+        f = self.large_project(1000)
+        malformed_settings(f['repo'])
+        limits = _hook_limits({'root': str(f['root']), 'run_id': 'current'})
+        self.assertEqual((limits['wire'], limits['deadline'], limits['reserve']), (8192, 5, 768))
+
+
+class ExplicitBudgetTests(LargeProject, unittest.TestCase):
+    def brief(self, f, value):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = entry.main(['run', 'brief', '--root', str(f['root']), '--run-id', 'current', '--item', 'W1', '--max-bytes', str(value)])
+        return code, json.loads(out.getvalue())
+
+    def test_explicit_budget_is_checked_against_hard_bound_and_effective_limit(self):
+        f = self.large_project(1000)
+        code, value = self.brief(f, 50000)
+        self.assertEqual(code, 0, value)
+        code, value = self.brief(f, 70000)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(value['error'], 'LIMIT_ABOVE_EFFECTIVE')
+        details = value
+        self.assertEqual((details['limit'], details['measured'], details['effective'], details['source']),
+                         ('context.brief_max_bytes', 70000, 65536, 'default'))
+        self.assertEqual(details['recovery'], 'run set-limit --limit context.brief_max_bytes --value 70000')
+        code, value = self.brief(f, 2000000)
+        self.assertEqual(value['error'], 'LIMIT_ABOVE_HARD_BOUND')
+        commit_settings(f['repo'], {'context.brief_max_bytes': 131072})
+        code, value = self.brief(f, 100000)
+        self.assertEqual(code, 0, value)
+
+
+class SlowGitTests(AdapterTests):
+    def test_slow_git_falls_back_with_an_advisory_and_shrinks_the_helper_timeout(self):
+        spec = importlib.util.spec_from_file_location('slow_git_adapter', HOOK)
+        adapter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(adapter)
+        repo = self.project({'claude_adapter.io_max_bytes': 32768})
+        real_run = subprocess.run
+
+        def slow(argv, **kwargs):
+            time.sleep(0.7)
+            return real_run(argv, **kwargs)
+
+        adapter.GIT_RUN = slow
+        adapter.SETTINGS_BUDGET = 1.0
+        adapter.HOOK_TIMEOUT = 4
+        timeouts = []
+
+        def helper(argv, *args, **kwargs):
+            if 'hook-evaluate' not in argv:
+                return real_run(argv, *args, **kwargs)
+            timeouts.append(kwargs['timeout'])
+            return subprocess.CompletedProcess(argv, 0, stdout=b'{"status":"inactive"}', stderr=b'')
+
+        stdin = type('Stdin', (), {'buffer': io.BytesIO(self.payload(repo, 'SessionStart', padding=40000).encode())})()
+        err = io.StringIO()
+        with patch.object(adapter.sys, 'stdin', stdin), patch.object(adapter.subprocess, 'run', helper), \
+                contextlib.redirect_stderr(err):
+            self.assertEqual(adapter.main(), 0)
+        self.assertIn('DevFlow advisory', err.getvalue())
+        self.assertLess(timeouts[0], LIMITS['claude_adapter.helper_timeout_seconds'].default)
+        self.assertLessEqual(timeouts[0], 3 - 0.7)
 
 
 if __name__ == '__main__':
