@@ -54,7 +54,7 @@ class ReviewCorrectionTests(unittest.TestCase):
         input_=Path(self.tmp)/'request.json';input_.write_text('[]')
         for operation in ('start','replay-recovery-validate','replay-recovery-apply'):
             result=subprocess.run([sys.executable,str(entry),'issues',operation,'--root',str(self.root),
-                '--input',str(input_),'--operation-id','owned-recovery'],capture_output=True,text=True)
+                '--input',str(input_),'--operation-id','owned-recovery'],capture_output=True,encoding='utf-8')  # run.py writes UTF-8 JSON (write_utf8)
             self.assertEqual(result.returncode,2,result.stderr)
             self.assertEqual(json.loads(result.stdout)['error'],'INVALID_INPUT')
             self.assertNotIn('Traceback',result.stderr)
@@ -86,7 +86,7 @@ class ReviewCorrectionTests(unittest.TestCase):
         for value in ('null','7'):
             input_.write_text(value)
             result=subprocess.run([sys.executable,str(entry),'issues','replay-recovery-validate','--root',str(self.root),
-                '--input',str(input_),'--operation-id','owned-recovery'],capture_output=True,text=True)
+                '--input',str(input_),'--operation-id','owned-recovery'],capture_output=True,encoding='utf-8')  # run.py writes UTF-8 JSON (write_utf8)
             self.assertEqual(result.returncode,2,result.stderr)
             self.assertEqual(json.loads(result.stdout)['error'],'INVALID_INPUT')
 
