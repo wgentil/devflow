@@ -15,20 +15,23 @@ sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
 sys.path.insert(0, str(ROOT / 'tests'))
 from workflow_lib import recovery
 from workflow_lib.recovery import attach, human
-from workflow_lib.stop_taxonomy import HUMAN_APPROVALS, classify_stop, record_stop, safe_argv
-from workflow_lib.stop_taxonomy import acceptance_report as _acceptance_report
-
-
-def acceptance_report(root, run_id, **kwargs):
-    """The report over telemetry fixtures, which have no control-root state; the state checks are tested apart (FixRound3)."""
-    kwargs.setdefault('check_state', False)
-    return _acceptance_report(root, run_id, **kwargs)
+from workflow_lib.stop_taxonomy import HUMAN_APPROVALS, acceptance_report, classify_stop, record_stop, safe_argv
 
 FIXTURES = ROOT / 'tests/fixtures/autonomy'
 RUN = 'run-acc-1'
 SCRIPT = ROOT / 'scripts/autonomy_acceptance_report.py'
 STEPS = ['--root', '/control', '--run-id', RUN]
 _counter = [0]
+
+
+def seed_state(root, *runs):
+    """Give a fixture control root a readable state holding exactly these runs, through the real store. The report always
+    reads the state, and fails closed when it is unreadable or lacks the run."""
+    from control_store_fixtures import legacy_root
+    from workflow_lib.store import transact
+    root = legacy_root(root)
+    transact(root, 0, 'seed', {'kind': 'fixture', 'payload': {'runs': {run: {'status': 'active'} for run in runs}}})
+    return root
 
 
 def _op():
@@ -141,6 +144,7 @@ class Taxonomy(unittest.TestCase):
             stop = {'source': 'cli', 'operation_id': 'o1', 'run_id': RUN, 'work_item': 'W1', 'reason_code': 'ATTEMPT_LIMIT',
                     'result': 'error', 'ts': '2026-11-28T10:00:00.000000Z',
                     'recovery': [human('repair-limit-reached', ['repair', 'status'] + STEPS)]}
+            seed_state(Path(folder), RUN)
             record_stop(Path(folder), stop)
             report = acceptance_report(Path(folder), RUN, approval_limits={'W1': 5})
             self.assertEqual([s['reason_code'] for s in report['outside_spec_list']], ['ATTEMPT_LIMIT'])
@@ -158,6 +162,7 @@ class Taxonomy(unittest.TestCase):
         record = {'source': 'human-decision', 'decision': 'specification-approval', 'run_id': RUN}
         self.assertEqual(classify_stop(stale, [], earlier=[record])['deviation'], 'respecification-new-run')
         with tempfile.TemporaryDirectory() as folder:
+            seed_state(Path(folder), RUN)
             record_stop(Path(folder), {**stale, 'ts': '2026-11-28T10:05:00.000000Z'})
             record_stop(Path(folder), {'source': 'human-decision', 'decision': 'specification-approval', 'run_id': RUN,
                                        'operation_id': 'h1', 'ts': '2026-11-28T10:01:00.000000Z'})
@@ -243,14 +248,14 @@ class Taxonomy(unittest.TestCase):
 
 
 class Report(unittest.TestCase):
-    def fixture_root(self):
+    def fixture_root(self, run=RUN):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name) / 'control'
         root.mkdir()
         for name in ('offload.jsonl', 'stops.jsonl'):
             shutil.copy(FIXTURES / name, root / name)
-        return root
+        return seed_state(root, run)
 
     def test_report_lists_every_stop_with_class_and_code(self):
         report = acceptance_report(self.fixture_root(), RUN, approval_limits={'(run)': 3})
@@ -278,8 +283,8 @@ class Report(unittest.TestCase):
         report = acceptance_report(root, RUN, approval_limits={'(run)': 3})
         self.assertFalse(report['passed'])
         self.assertEqual([(d['defect_kind'], d['reason_code']) for d in report['defects']], [('fixed-limit', 'HOOK_OUTPUT_OVERFLOW')])
-        # Another run's records are not this run's stops.
-        other = acceptance_report(root, 'another-run', approval_limits={})
+        # Another run's records are not this run's stops: a root whose state holds that run, over the same telemetry.
+        other = acceptance_report(self.fixture_root('another-run'), 'another-run', approval_limits={})
         self.assertEqual((other['stops'], other['passed']), ([], True))
 
     def test_a_hook_stop_before_the_run_is_known_is_listed_as_unattributed(self):
@@ -301,11 +306,7 @@ class Report(unittest.TestCase):
         self.assertFalse(report['passed'])
 
     def test_script_writes_the_report_and_exits_by_the_verdict(self):
-        root = self.fixture_root()
-        from control_store_fixtures import legacy_root
-        from workflow_lib.store import transact
-        legacy_root(root)  # the script reads the root's state too: it holds this run
-        transact(root, 0, 'seed', {'kind': 'fixture', 'payload': {'runs': {RUN: {'status': 'active'}}}})
+        root = self.fixture_root()  # its state holds this run: the script reads the state too
         output = root.parent / 'report.json'
         argv = [sys.executable, '-B', str(SCRIPT), '--root', str(root), '--run-id', RUN, '--output', str(output)]
         passed = subprocess.run(argv + ['--approval-limits', json.dumps({'(run)': 3})], capture_output=True, text=True)
@@ -443,9 +444,13 @@ class FixRound1(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name).resolve()
-        self.root = self.base / 'control'
-        self.root.mkdir()
+        self.use_root('control', RUN)
         self.ts = 0
+
+    def use_root(self, name, *runs):
+        """Point the recording helpers at a fresh control root whose state holds exactly these runs."""
+        self.root = seed_state(self.base / name, *runs)
+        return self.root
 
     def stamp(self):
         self.ts += 1
@@ -500,8 +505,7 @@ class FixRound1(unittest.TestCase):
         report = acceptance_report(self.root, RUN, approval_limits={'*': 9})
         self.assertEqual([s['reason_code'] for s in report['unattributed']], ['GATE_RUNNER_CHANGED'])
         self.assertFalse(report['passed'])
-        human_root = self.base / 'human'
-        human_root.mkdir()
+        human_root = seed_state(self.base / 'human', RUN)
         record_stop(human_root, {'source': 'hook', 'reason_code': 'SPEC_NOT_APPROVED', 'recovery': [human('specification-approval', ['spec', 'approve'])]})
         report = acceptance_report(human_root, RUN, approval_limits={'*': 9})
         self.assertEqual([s['class'] for s in report['unattributed']], ['human-approval'])
@@ -530,14 +534,20 @@ class FixRound1(unittest.TestCase):
 
     # -- U4 --------------------------------------------------------------------------------------------------
     def test_starting_a_second_run_without_a_respecification_is_a_restart_defect(self):
+        self.use_root('restart', 'old-run', 'new-run')
         self.offload(['run', 'start', '--root', '/control', '--run-id', 'old-run'], run_id='old-run')
         self.offload(['run', 'start', '--root', '/control', '--run-id', 'new-run'], run_id='new-run')
         report = acceptance_report(self.root, 'new-run', approval_limits={'*': 9})
         self.assertEqual([(d['defect_kind'], d['reason_code']) for d in report['defects']], [('run-restart', 'RUN_RESTARTED')])
         self.assertFalse(report['passed'])
+        # The telemetry check is directional: the earlier start is not a restart. Same telemetry, state holding the old run only.
+        telemetry = self.root / 'offload.jsonl'
+        self.use_root('old-only', 'old-run')
+        shutil.copy(telemetry, self.root / 'offload.jsonl')
         self.assertTrue(acceptance_report(self.root, 'old-run', approval_limits={'*': 9})['passed'])
 
     def test_a_restart_after_a_human_specification_approval_is_a_listed_deviation(self):
+        self.use_root('respecified', 'old-run', 'new-run')
         self.offload(['run', 'start', '--root', '/control', '--run-id', 'old-run'], run_id='old-run')
         self.offload(['spec', 'approve', '--root', '/control', '--confirm-hash', 'h', '--actor-id', 'p'], run_id=None)
         self.offload(['run', 'start', '--root', '/control', '--run-id', 'new-run'], run_id='new-run')
@@ -703,11 +713,8 @@ class FixRound2(FixRound1):
         self.assertEqual(stop_subject({'error': 'X'}, ['run', 'next']), {})
 
     def test_a_run_in_state_but_not_in_telemetry_still_triggers_a_restart(self):
-        from control_store_fixtures import legacy_root
-        from workflow_lib.store import transact
-        control = legacy_root(self.base / 'stateful')
-        transact(control, 0, 'seed', {'kind': 'fixture', 'payload': {'runs': {'old-run': {'status': 'active'}, 'new-run': {'status': 'active'}}}})
-        report = _acceptance_report(control, 'new-run', approval_limits={'*': 9})
+        control = seed_state(self.base / 'stateful', 'old-run', 'new-run')
+        report = acceptance_report(control, 'new-run', approval_limits={'*': 9})
         self.assertEqual([(d['defect_kind'], d['reason_code']) for d in report['defects']], [('run-restart', 'RUN_RESTARTED')])
         self.assertFalse(report['passed'])
 
@@ -734,27 +741,23 @@ class FixRound3(unittest.TestCase):
         self.base = Path(self.temp.name).resolve()
 
     def state_root(self, runs):
-        from control_store_fixtures import legacy_root
-        from workflow_lib.store import transact
-        control = legacy_root(self.base / 'state')
-        transact(control, 0, 'seed', {'kind': 'fixture', 'payload': {'runs': {r: {'status': 'active'} for r in runs}}})
-        return control
+        return seed_state(self.base / 'state', *runs)
 
     def test_an_unreadable_state_or_an_absent_run_fails_the_report(self):
         control = self.state_root(['only-run'])
-        self.assertTrue(_acceptance_report(control, 'only-run', approval_limits={'*': 9})['passed'])
-        absent = _acceptance_report(control, 'other-run', approval_limits={'*': 9})
+        self.assertTrue(acceptance_report(control, 'only-run', approval_limits={'*': 9})['passed'])
+        absent = acceptance_report(control, 'other-run', approval_limits={'*': 9})
         self.assertEqual([(d['defect_kind'], d.get('detail')) for d in absent['defects']], [('run-restart', 'run-absent')])
         self.assertFalse(absent['passed'])
         for event in (control / 'events').glob('*.json'):
             event.write_text('{not json', encoding='utf-8')
-        broken = _acceptance_report(control, 'only-run', approval_limits={'*': 9})
+        broken = acceptance_report(control, 'only-run', approval_limits={'*': 9})
         self.assertEqual([(d['defect_kind'], d.get('detail')) for d in broken['defects']], [('run-restart', 'state-unreadable')])
         self.assertFalse(broken['passed'])
 
     def test_a_run_level_decision_counts_once_with_or_without_item(self):
         from workflow_lib.telemetry import record_offload
-        root = self.base / 'telemetry'
+        root = seed_state(self.base / 'telemetry', RUN)
         spec = [human('specification-approval', ['spec', 'approve', '--root', '/control'])]
         for n, extra in enumerate((['--item', 'W1'], [])):
             argv = ['run', 'next', '--root', '/control', '--run-id', RUN] + extra
@@ -779,7 +782,7 @@ class DeliveryApproval(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = seed_state(Path(self.temp.name), RUN)
         self.n = 0
 
     def row(self, argv, result='ok', **extra):
@@ -815,9 +818,7 @@ class DeliveryApproval(unittest.TestCase):
         self.row(self.RECORD)
         self.row(self.COMPLETE)
         self.assertEqual(self.report()['human_approvals_per_item'], {'(run)': 1})
-        again = self.root / 'second'
-        again.mkdir()
-        self.root = again
+        self.root = seed_state(self.root / 'second', RUN)
         self.row(self.COMPLETE)
         self.assertEqual(self.report()['human_approvals_per_item'], {'(run)': 1})
 

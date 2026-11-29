@@ -398,7 +398,7 @@ def _earlier_in_state(root: Path, run_id: str):
     return [other for other in ids if other != run_id], None
 
 
-def _restarts(root: Path, rows: list, run_id: str, check_state: bool = True) -> tuple:
+def _restarts(root: Path, rows: list, run_id: str) -> tuple:
     """(defects, deviations) for a run that is a restart: another run started earlier in this root, a discarded run."""
     defects, deviations = [], []
     starts = [(index, row) for index, row in enumerate(rows) if _is_start(row)]
@@ -413,20 +413,19 @@ def _restarts(root: Path, rows: list, run_id: str, check_state: bool = True) -> 
                                    'deviation': 'respecification-new-run'})
             else:
                 defects.append(entry)
-    if check_state:
-        earlier_in_state, problem = _earlier_in_state(root, run_id)
-        if problem:  # fail closed: a state that cannot be read or does not hold this run cannot show there was no restart
-            defects.append({'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': 'RUN_RESTARTED', 'detail': problem})
-        elif earlier_in_state and not defects and not deviations:  # a run the telemetry never saw start: a lost measurement must not hide a restart
-            defects.append({'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': 'RUN_RESTARTED',
-                            'earlier_runs': earlier_in_state})
+    earlier_in_state, problem = _earlier_in_state(root, run_id)
+    if problem:  # fail closed: a state that cannot be read or does not hold this run cannot show there was no restart
+        defects.append({'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': 'RUN_RESTARTED', 'detail': problem})
+    elif earlier_in_state and not defects and not deviations:  # a run the telemetry never saw start: a lost measurement must not hide a restart
+        defects.append({'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': 'RUN_RESTARTED',
+                        'earlier_runs': earlier_in_state})
     seen = set()
     for row in rows:
         if _succeeded(row) and _words(row.get('argv')) == ('run', 'discard'):
             seen.add(row.get('run_id'))
             defects.append({'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': 'RUN_DISCARDED',
                             'operation_id': row.get('operation_id'), 'ts': row.get('ts'), 'run_id': row.get('run_id')})
-    for discarded in (_discarded_in_state(root) if check_state else []):
+    for discarded in _discarded_in_state(root):
         if discarded not in seen:
             defects.append({'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': 'RUN_DISCARDED', 'run_id': discarded})
     return defects, deviations
@@ -464,7 +463,7 @@ def _subject(row: dict, entries: list, run_level: bool = False):
     return None
 
 
-def acceptance_report(root: Path, run_id: str, *, approval_limits: dict, check_state: bool = True) -> dict:
+def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict:
     """Every stop of the run with its class and code, the human approvals per item, the defects and the verdict.
 
     A stop that names no run is listed under ``unattributed`` and fails the report unless it is a human approval, so a
@@ -520,7 +519,7 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict, check_s
                  'work_item': None, 'ts': row.get('ts')}
         stops.append(entry)
         per_item['(run)'] = per_item.get('(run)', 0) + 1
-    more_defects, more_deviations = _restarts(root, rows, run_id, check_state)
+    more_defects, more_deviations = _restarts(root, rows, run_id)
     defects += more_defects
     deviations += more_deviations
     limits = approval_limits if isinstance(approval_limits, dict) else {}

@@ -48,3 +48,5 @@ limit. A hook stop recorded before its run was known is listed with `unattribute
 - The report reads the root's state: a state that cannot be read, or that does not hold the run, is a `run-restart` defect
   (`detail: state-unreadable` or `run-absent`). Run-level approvals ignore the item a refused command named, and the
   recorded subject keeps only scalar ids, never free text or recovery entries.
+- Task 27: run the acceptance report before any storage maintenance or compaction on the control root, because a run
+  compacted out of working state reports `run-absent`.
