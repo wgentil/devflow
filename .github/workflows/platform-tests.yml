@@ -1,7 +1,7 @@
 name: Platform tests
 on:
   push:
-    branches: [main, feat/windows-portability, fix/native-windows-compatibility, fix/bandpick-prompt-hook-latency, feat/archive-backed-control-state]
+    branches: [main, feat/windows-portability, fix/native-windows-compatibility, fix/bandpick-prompt-hook-latency, feat/archive-backed-control-state, feat/devflow-autonomy-release]
   pull_request:
 permissions:
   contents: read
