@@ -1,10 +1,9 @@
 """AUT-8: shipped same-harness reviewer mappings. Hosts are synthetic; no CLI or live model is started."""
 import json
 import sys
-import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
@@ -306,7 +305,6 @@ class ShippedReviewerMappingTests(unittest.TestCase):
         self.assert_entry_parses(entries[0])
 
     def test_proposal_reads_the_bindings_on_both_storage_layouts(self):
-        import tempfile
         from test_declared_effort_reviewers import claude_walkthrough
         from commands import review as review_command
         import argparse
@@ -342,6 +340,7 @@ class ShippedReviewerMappingTests(unittest.TestCase):
                 patch.object(walkthrough, 'claude_selection', shipped_selection), \
                 patch.object(auth, 'propose_authorization', propose_shipped):
             walk = walkthrough.claude_walkthrough(2)
+            self.addCleanup(walk['driver'].doCleanups)  # the discarded walkthrough's own temporary directory
             run = walk['run']
             self.assertEqual(walk['result']['next_action']['scope']['role'], 'branch', walk['result'])
             self.assertEqual(len(run['review_model_authorizations']), 1)
@@ -355,84 +354,6 @@ class ShippedReviewerMappingTests(unittest.TestCase):
                 self.assertEqual(receipt['review_authorization_hash'], key)
                 self.assertEqual(receipt['resolved']['model'], 'claude-opus-5-5')
                 self.assertEqual(receipt['observed']['model'], 'claude-opus-5-5')
-
-    def test_selection_is_a_pure_function_of_its_inputs(self):
-        run = subject()
-        shipped_mappings()
-        from workflow_lib import reviewer_selection
-
-        def touches_the_outside():
-            Path(ROOT / 'definitions/reviewer-mappings.json').read_text()
-
-        def guarded(call):
-            with patch('pathlib.Path.read_text', side_effect=AssertionError('read')), \
-                    patch('builtins.open', side_effect=AssertionError('open')), \
-                    patch('subprocess.run', side_effect=AssertionError('process')), \
-                    patch('subprocess.Popen', side_effect=AssertionError('process')):
-                return call()
-        with self.assertRaises(AssertionError):  # the guard can fail
-            guarded(touches_the_outside)
-        reviewer_selection._mappings.cache_clear()
-        reviewer_selection._mappings()  # the packaged definitions are the one allowed read, before the guard
-        args = (run, 'claude', 'claude-opus-5-5', ['claude-opus-5-5'])
-        first = guarded(lambda: select_reviewer(*args, require_different=False))
-        self.assertEqual(first, guarded(lambda: select_reviewer(*args, require_different=False)))
-        self.assertEqual(first['model'], 'claude-sonnet-5-5')
-
-    def test_implementer_model_is_the_latest_receipt_and_none_is_unknown(self):
-        run = run_with_receipts(('impl', 'claude-opus-5-5'), ('other', 'x'), ('impl', None))
-        self.assertIsNone(review_proposals.implementer_model(run, 'impl'))
-        run = run_with_receipts(('impl', 'older'), ('impl', 'claude-opus-5-5'))
-        self.assertEqual(review_proposals.implementer_model(run, 'impl'), 'claude-opus-5-5')
-
-    def test_backend_repin_receipts_are_not_the_implementer_model(self):
-        run = run_with_receipts(('impl', 'claude-opus-5-5'))
-        run['model_receipts']['repin'] = {'kind': 'backend-repin', 'scope': {'binding_id': 'impl'}, 'backend': {},
-                                          'observed': {'model': 'claude-sonnet-5-5'}}
-        self.assertEqual(review_proposals.implementer_model(run, 'impl'), 'claude-opus-5-5')
-
-    def test_shipped_claude_ids_pass_declared_admission_exactly(self):
-        from workflow_lib.model_policy import check_declared_receipt
-        for model in shipped_mappings()['hosts']['claude']['models']:
-            resolved = {'provider': 'anthropic', 'model': model, 'effort': 'high'}
-            receipt = {'status': 'allow', 'resolved': resolved, 'declared': dict(resolved), 'observation_source': 'declared',
-                       'observed': {'provider': 'anthropic', 'model': model, 'effort': None}}  # modelUsage key is the requested ID
-            self.assertEqual(check_declared_receipt(receipt)['status'], 'allow', model)
-            alias = {**receipt, 'observed': {'provider': 'anthropic', 'model': model.split('-')[1], 'effort': None}}
-            self.assertEqual(check_declared_receipt(alias)['reason_code'], 'MODEL_SUBSTITUTED')
-
-    def test_missing_binding_recovery_points_to_the_shipped_proposal_command(self):
-        run = run_with_receipts(('impl', 'claude-opus-5-5'))
-        with self.assertRaises(WorkflowError) as caught:
-            propose(run, data_for(binding('impl', 'claude')), available=[], binding_id=None)
-        entries = attach(caught.exception.code, caught.exception.details, CTX)['recovery']
-        self.assertEqual(entries[0]['kind'], 'command')
-        self.assertEqual(entries[0]['argv'][:2], ['review', 'model-proposal'])
-        self.assertNotIn('--binding-id', entries[0]['argv'])  # an input the agent fills, never an echoed value
-        self.assertIn('--binding-id', entries[0]['inputs'])
-        self.assertNotIn('then', entries[0])
-        self.assertNotEqual(entries[0].get('decision'), 'reviewer-authorization')
-        self.assert_entry_parses(entries[0])
-
-    def test_proposal_reads_the_bindings_on_both_storage_layouts(self):
-        import tempfile
-        from test_declared_effort_reviewers import claude_walkthrough
-        from commands import review as review_command
-        import argparse
-        for layout in (1, 2):
-            with self.subTest(layout=layout):
-                walk = claude_walkthrough(layout)
-                path = Path(walk['base']) / f'shipped-input-{layout}.json'
-                path.write_text((ROOT / 'docs/examples/review-model-authorization-shipped.json').read_text(encoding='utf-8'))
-                parsed = argparse.Namespace(review_command='model-proposal', root=str(walk['root']), run_id='run',
-                                            input=str(path), binding_id='writer')
-                with patch.object(review_proposals, 'available_models', return_value=[]), \
-                        patch('workflow_lib.limits.settings_for', return_value={}):
-                    proposal = review_command.dispatch(parsed)
-                self.assertEqual(proposal['selection']['host'], 'claude')
-                self.assertIn(proposal['selection']['model'], shipped_mappings()['hosts']['claude']['models'])
-                self.assertIn(proposal['reviewer_independence'], ('different-model', 'same-model'))
-                self.assertTrue(proposal['rationale'])
 
     def test_one_run_item_branch_acceptance_with_a_single_approval(self):
         # The orchestrator fixtures drive item review only; they stop at the branch step with no approval stop.
