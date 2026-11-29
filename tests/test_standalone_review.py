@@ -118,6 +118,9 @@ class StandaloneReviewTests(unittest.TestCase):
         command=shlex.quote(Path(sys.executable).as_posix())+' '+shlex.quote(script.as_posix())
         self.git(repo,'config','--file',str(config),'filter.fixture.clean',command)
         (repo/'.gitattributes').write_text('value.py filter=fixture\n')
+        # A worktree change git must read: an unchanged, stat-clean file is never cleaned, so whether the filter ran
+        # would depend on racy-git timing (the index entry is racy on one machine and not on another).
+        (repo/'value.py').write_text('value = 45\n')
         with patch.dict(os.environ,{'GIT_CONFIG_GLOBAL':str(config)}):
             self.git(repo,'diff','--','value.py')
             self.assertTrue(marker.exists(),'The fixture must contain an effective real filter.')
