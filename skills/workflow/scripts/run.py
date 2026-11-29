@@ -96,11 +96,11 @@ def _measure_cli(parsed, result: dict, result_code: str, started: float, stdout_
         except Exception as exc:
             warn_utf8('devflow: context measurement gap: ' + str(exc)[:200])
     stop = _stop_facts(parsed, result)
-    if parsed and parsed.command == "host" and not (stop or getattr(parsed, "host_command", None) == "backend-repin"):
-        return  # other host calls are not measured; a refused one, and the re-pin a recovery names, are (AUT-10)
     root_value = getattr(parsed, "root", None) if parsed else None
     if not root_value:
         return
+    if stop and not Path(root_value).is_dir():
+        return  # a refusal never creates the root it was refused for
     command_parts = [parsed.command]
     for key in ("context_command", "repo_command", "spec_command", "plan_command", "run_command", "review_command", "delivery_command", "host_command"):
         value = getattr(parsed, key, None)
@@ -114,7 +114,7 @@ def _measure_cli(parsed, result: dict, result_code: str, started: float, stdout_
     measurement = {
         "operation_id": getattr(parsed, "operation_id", None) or uuid4().hex,
         "operation": operation,
-        "run_id": getattr(parsed, "run_id", None) or result.get("run_id"),
+        "run_id": _resolve_run_id(parsed, result),
         "attempt_id": attempt_id,
         "work_item": work_item,
         "duration_ms": max(0, int((time.monotonic() - started) * 1000)),
@@ -127,6 +127,57 @@ def _measure_cli(parsed, result: dict, result_code: str, started: float, stdout_
     if stop:
         measurement.update(reason_code=stop["reason_code"], recovery=stop["recovery"])
     record_offload(Path(root_value), measurement)  # a refusal's row carries its code and recovery: that row is the stop
+
+
+def _nested_run_id(value, depth: int = 4):
+    """The first ``run_id`` string in a refusal's details (an attempt, a pinned backend, a blocker)."""
+    if depth < 0:
+        return None
+    if isinstance(value, dict):
+        if isinstance(value.get("run_id"), str) and value["run_id"]:
+            return value["run_id"]
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            found = _nested_run_id(item, depth - 1)
+            if found:
+                return found
+    return None
+
+
+def _resolve_run_id(parsed, result):
+    """The run a measurement belongs to: the argv, the result, a refusal's nested details, then (read-only) the run of the
+    binding or attempt named. None when none of them says, which the acceptance report lists as unattributed."""
+    value = getattr(parsed, "run_id", None)
+    if value:
+        return value
+    if isinstance(result, dict):
+        if isinstance(result.get("run_id"), str) and result["run_id"]:
+            return result["run_id"]
+        found = _nested_run_id(result) if _stop_facts(parsed, result) else None
+        if found:
+            return found
+    root = getattr(parsed, "root", None)
+    binding = (getattr(parsed, "mutation_binding_id", None) or getattr(parsed, "binding_id", None)
+               or (result.get("binding_id") if isinstance(result, dict) else None))
+    attempt = getattr(parsed, "attempt_id", None) or (result.get("attempt_id") if isinstance(result, dict) else None)
+    if not root or not (binding or attempt) or not Path(root).is_dir():
+        return None
+    try:
+        from workflow_lib.storage_access import read_current
+        from workflow_lib.store import read_state
+        if binding:
+            data = read_current(Path(root), binding_id=binding)["data"]
+            found = (data.get("host_bindings", {}).get(binding) or {}).get("run_id")
+            if found:
+                return found
+        if attempt:
+            for run_id, run in read_state(Path(root))["data"].get("runs", {}).items():
+                if any(a.get("attempt_id") == attempt for item in run.get("items", {}).values() for a in item.get("attempts", [])):
+                    return run_id
+    except Exception:
+        return None
+    return None
 
 
 def _stop_now() -> str:
@@ -148,6 +199,8 @@ def _stop_facts(parsed, result) -> dict | None:
         code = result["error"]
     elif "blocked" in (result.get("status"), result.get("kind")) and isinstance(result.get("reason_code"), str):
         code = result["reason_code"]
+    elif result.get("status") == "block":  # a host check or hook decision that blocks exits 0 and still refused
+        code = result["reason_code"] if isinstance(result.get("reason_code"), str) else "HOST_CHECK_FAILED"
     else:
         return None
     recovery = result.get("recovery")

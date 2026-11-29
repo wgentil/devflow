@@ -11,15 +11,19 @@ from .utf8_io import warn_utf8
 REQUIRED = {"operation_id", "operation", "duration_ms", "result", "input_bytes", "output_bytes"}
 
 
-def locked_append(root: Path, log_name: str, lock_name: str, entry: dict) -> dict:
-    """Append one JSON line under an exclusive lock; a repeated ``operation_id`` is not written twice."""
+def locked_append(root: Path, log_name: str, lock_name: str, entry: dict, *, keep_refusals: bool = True) -> dict:
+    """Append one JSON line under an exclusive lock. A repeated ``operation_id`` with the same outcome is not written twice.
+    A refusal (an entry with a ``reason_code``) is always written, and a success after a refusal is a different outcome:
+    both are evidence of what happened, whatever operation ID the caller reused (AUT-10)."""
     root.mkdir(parents=True, exist_ok=True)
     log_path = root / log_name
     lock_path = root / lock_name
     with lock_path.open("a+") as lock, exclusive_file(lock):
-        if log_path.exists() and entry.get("operation_id") is not None:
+        if log_path.exists() and entry.get("operation_id") is not None and not (keep_refusals and entry.get("reason_code")):
             for line in log_path.read_text(encoding="utf-8").splitlines():
-                if json.loads(line).get("operation_id") == entry["operation_id"]:
+                row = json.loads(line)
+                if (row.get("operation_id") == entry["operation_id"] and row.get("result") == entry.get("result")
+                        and (not keep_refusals or not row.get("reason_code"))):
                     return {"recorded": True, "duplicate": True}
         with log_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n")

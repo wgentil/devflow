@@ -87,10 +87,14 @@ def _dispatch(parsed):
         return prepare_delegation(Path(parsed.root), request)
     if parsed.host_command == 'hook-evaluate':
         from workflow_lib.host_hook import evaluate
+        from workflow_lib.host_hook import record_session_stop
         try:return evaluate(parsed.project_dir,parsed.session_id,parsed.event,parsed.task_id)
-        except (WorkflowError,OSError,ValueError):raise
+        except (WorkflowError,OSError,ValueError) as exc:
+            record_session_stop(parsed.project_dir,parsed.session_id,exc.code if isinstance(exc,WorkflowError) else type(exc).__name__.upper())
+            raise
         except Exception as exc:
             # The hook protocol needs a JSON decision even for an unexpected internal failure.
+            record_session_stop(parsed.project_dir,parsed.session_id,'HOOK_INTERNAL_ERROR')
             return {'status':'block','reason_code':'HOOK_INTERNAL_ERROR','message':'Internal hook error: '+type(exc).__name__+': '+str(exc)[:500]}
     if parsed.host_command == 'init':
         from workflow_lib.bootstrap import initialize_project

@@ -22,6 +22,23 @@ def evaluate(project_dir, session_id, event, task_id=None):
     return result
 
 
+def record_session_stop(project_dir, session_id, reason_code, recovery=None, *, kind=None):
+    """AUT-10: a hook block or advisory raised outside ``evaluate`` (the adapter's own limits, a helper that failed) is
+    recorded under the session's control root when one resolves. Nothing is ever created: no root, no record. Never raises."""
+    try:
+        from pathlib import Path
+        if not isinstance(project_dir,str) or not isinstance(session_id,str):return
+        project=discover_project(Path(project_dir))
+        locator=read_locator(project,'claude',session_id)
+        index=None if locator else read_task_index(project,'claude',session_id)
+        found=locator['control_root'] if locator else index['control_root'] if index else None
+        if not found or not Path(found).is_dir():return
+        from .stop_taxonomy import record_stop
+        record_stop(Path(found),{'source':'hook','reason_code':reason_code or 'HOST_CHECK_FAILED','kind':kind,
+            'binding_id':locator['binding_id'] if locator else None,'recovery':recovery if isinstance(recovery,list) else []})
+    except Exception:pass
+
+
 def _record_stops(result, context):
     """AUT-10: a block and an advisory append a stop record to the control root's stops log. Best effort: a hook never
     fails, blocks or waits on its own telemetry."""

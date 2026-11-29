@@ -21,3 +21,22 @@ exactly one class.
 `scripts/autonomy_acceptance_report.py --root R --run-id X --approval-limits <json> --output <json>` lists every stop
 with its class and code, counts human approvals per item, and passes only with zero defects and no item above its
 limit. A hook stop recorded before its run was known is listed with `unattributed: true`. An item with no limit entry (and no `"*"`) is allowed none; run-level approvals count under `(run)`.
+
+## Evidence rules
+
+- Every CLI invocation lands as its own measurement row. A refusal is never dropped on write, and a success that follows
+  a refusal under a reused operation ID is a separate row, so a recovery chain can complete. Repeated successes under
+  one ID are still written once.
+- A measurement names its run from `--run-id`, the result, the run in a refusal's details (for example an attempt),
+  then the run of the binding or attempt it names. A stop that still names no run is listed under `unattributed` and
+  fails the report unless it is a human approval. Use one control root per acceptance run.
+- Hook blocks and advisories are recorded under the session's control root, including the adapter's own limits and a
+  failing helper. Nothing is recorded, and no root created, when no root resolves: check transcripts for hook output.
+- A `settings-change` recovery inside a hard bound is the agent's own recovery: the rerun succeeding clears the stop.
+  A limit at its hard bound, or with only an override, stays a defect or a human approval.
+- A second run started in the root, a discarded run, and any restart without a human specification approval before it
+  are `run-restart` defects; with one they are listed under `deviations`.
+- Human approvals count per decision: refusals repeated before the decision is recorded are one approval. Run-level
+  decisions (specification, reviewer authorization, limit override, delivery) count under `(run)`.
+- Task 27 checks: pre-flight and argument-parse refusals are never recorded, so scan the transcript for them; the
+  approval limits need `"*"` and `"(run)"`.

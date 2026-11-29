@@ -162,6 +162,15 @@ def state_advisory(reason,decision,entries,limit):
     return wire(text)
 
 
+def note_stop(payload,code,entries=None,*,kind=None):
+    """AUT-10: record the adapter's own block or advisory under the session's control root. Never creates a root, never raises."""
+    try:
+        from workflow_lib.host_hook import record_session_stop
+        payload=payload if isinstance(payload,dict) else {}
+        record_session_stop(payload.get('cwd'),payload.get('session_id'),code,entries,kind=kind)
+    except Exception:pass
+
+
 def main():
     started=time.monotonic()
     event=None
@@ -196,6 +205,7 @@ def main():
         except (WorkflowError,ValueError) as exc:
             if event!='UserPromptSubmit':raise
             # A helper that returned unusable output cannot say the prompt is unsafe: continue and say why.
+            note_stop(payload,exc.code if isinstance(exc,WorkflowError) else 'HOOK_OUTPUT_INVALID',kind='advisory')
             write_utf8('DevFlow advisory: helper output unusable on a prompt ('+(exc.code if isinstance(exc,WorkflowError) else 'HOOK_OUTPUT_INVALID')
                 +'): '+str(exc)[:500]+'. Inspect attachment before starting workflow work.\n',stream=sys.stderr)
             return 0
@@ -246,9 +256,11 @@ def main():
         elif decision.get('message'):write_utf8('DevFlow: '+decision['message']+'\n',stream=sys.stderr)
         return 0
     except HookReferenceError as exc:
+        note_stop(locals().get('payload'),exc.code,recovery_data({},locals().get('payload') or {},code=exc.code)[1])
         write_utf8('DevFlow: '+exc.code+': '+exc.details.get('field','')+'\n',stream=sys.stderr)
         return 2
     except subprocess.TimeoutExpired:
+        note_stop(locals().get('payload'),'HOOK_DEADLINE_EXCEEDED',kind='advisory' if event != 'TaskCompleted' else None)
         if event == 'UserPromptSubmit':
             warn_utf8('DevFlow context refresh timed out; your prompt can continue. Check attachment and required context before starting workflow work.')
         else:
@@ -259,6 +271,8 @@ def main():
         fields={k:exc.details[k] for k in LIMIT_FIELDS if k in exc.details}
         try:steps=recovery_text(fields,locals().get('payload') or {},code=exc.code)
         except Exception:steps=''
+        note_stop(locals().get('payload'),exc.code,recovery_data(fields,locals().get('payload') or {},code=exc.code)[1],
+            kind='advisory' if exc.code=='HOOK_OUTPUT_OVERFLOW' and event=='UserPromptSubmit' else None)
         write_utf8('DevFlow hook diagnostic: '+exc.code+': '+str(exc)[:500]+' '+json.dumps(fields,sort_keys=True,separators=(',',':'))+'. Inspect attachment before completing mapped work.\n'
             +(steps+'\n' if steps else ''),stream=sys.stderr)
         if exc.code=='HOOK_OUTPUT_OVERFLOW':
@@ -274,6 +288,7 @@ def main():
             return 1 # unchanged: an overflow never blocked before limits named it
         return 2 if event in {'TaskCompleted', 'UserPromptSubmit'} else 0
     except (OSError,ValueError,TypeError) as exc:
+        note_stop(locals().get('payload'),'HOOK_INTERNAL_ERROR',kind='advisory' if event not in {'TaskCompleted','UserPromptSubmit'} else None)
         write_utf8('DevFlow hook diagnostic: '+str(exc)[:1000]+'. Inspect attachment before completing mapped work.\n',stream=sys.stderr)
         return 2 if event in {'TaskCompleted', 'UserPromptSubmit'} else 0
 

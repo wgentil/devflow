@@ -38,8 +38,14 @@ SPEC_FAMILY = {'document-approval': frozenset({'DOCUMENT_APPROVAL_REQUIRED'})}
 OUTSIDE_SPEC_LIST = frozenset({'restore-release-files', 'release-refresh-approval', 'repair-limit-reached'})
 READ_ONLY = frozenset({'status', 'inspect', 'list', 'show', 'verify'})
 # Commands that record a human's decision. A stop's own human-decision entries are added to these.
-HUMAN_COMMANDS = frozenset({('spec', 'approve'), ('run', 'approve'), ('review', 'authorize-model'), ('document', 'approve'),
-                            ('run', 'waive-finding'), ('run', 'resolve-finding'), ('enforcement', 'finding-disposition')})
+HUMAN_COMMANDS = frozenset({('spec', 'approve'), ('run', 'approve'), ('document', 'approve'),
+                            ('run', 'waive-finding'), ('run', 'resolve-finding')})
+HUMAN_COMMANDS_3 = frozenset({('build', 'test-change', 'approve')})
+APPROVAL_CODES = frozenset({'HUMAN_APPROVAL_REQUIRED', 'HUMAN_APPROVAL_INVALID'})
+SPECIFIC_CODES = frozenset().union(*HUMAN_APPROVALS.values()) - {'HUMAN_APPROVAL_REQUIRED'}
+# Decisions that belong to the run, not to one item; their approvals count under '(run)'.
+RUN_LEVEL = frozenset({'specification-approval', 'document-approval', 'reviewer-authorization', 'limit-override-approval',
+                       'delivery-approval', 'restore-release-files', 'release-refresh-approval', 'repair-limit-reached'})
 PLACEHOLDER = re.compile(r'^<[^<>\s]+>$')
 SECRET_FLAG = re.compile(r'(token|secret|password|passwd|credential|api-?key)', re.IGNORECASE)
 
@@ -51,18 +57,25 @@ def now() -> str:
     return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
 
 
+def _safe_value(flag: str, token: str) -> str:
+    if SECRET_FLAG.search(flag) and not token.startswith('--'):
+        return '<redacted>'
+    if token[:1] in ('{', '[') and token.rstrip()[-1:] in ('}', ']'):
+        return '<inline-json>'
+    return token
+
+
 def safe_argv(argv) -> list[str]:
     """The argv as given, minus what a log must not hold: inline JSON (a path to an input file stays) and the value of a
-    flag that names a secret."""
+    flag that names a secret. Both the `--flag value` and the `--flag=value` spelling are scanned."""
     given = [str(a) for a in argv]
     out = []
     for index, token in enumerate(given):
-        flag = given[index - 1] if index and given[index - 1].startswith('--') else ''
-        if SECRET_FLAG.search(flag) and not token.startswith('--'):
-            token = '<redacted>'
-        elif token[:1] in ('{', '[') and token.rstrip()[-1:] in ('}', ']'):
-            token = '<inline-json>'
-        out.append(token)
+        if token.startswith('--') and '=' in token:
+            flag, value = token.split('=', 1)
+            out.append(flag + '=' + _safe_value(flag, value))
+        else:
+            out.append(_safe_value(given[index - 1] if index and given[index - 1].startswith('--') else '', token))
     return out
 
 
@@ -73,7 +86,7 @@ def record_stop(root: Path, stop: dict) -> dict:
             return {'recorded': False, 'gap': 'invalid_stop'}
         entry = {key: value for key, value in stop.items() if value is not None}
         entry.setdefault('ts', now())
-        return locked_append(Path(root), 'stops.jsonl', '.stops.lock', entry)
+        return locked_append(Path(root), 'stops.jsonl', '.stops.lock', entry, keep_refusals=False)
     except Exception as exc:  # a stop record never masks the refusal it describes
         warn_utf8(f'devflow: warning: stop telemetry gap: {exc}')
         return {'recorded': False, 'gap': str(exc)}
@@ -109,7 +122,10 @@ def _is_human_decision(entry: dict, extra: frozenset = frozenset()) -> bool:
     if entry.get('source') == 'human-decision':
         return True
     argv = entry.get('argv')
-    return isinstance(argv, list) and _words(argv) in (HUMAN_COMMANDS | extra)
+    if not isinstance(argv, list):
+        return False
+    three = tuple(t for t in (str(a) for a in argv) if not t.startswith('-'))[:3]
+    return _words(argv) in (HUMAN_COMMANDS | extra) or three in HUMAN_COMMANDS_3
 
 
 def _succeeded(entry: dict) -> bool:
@@ -117,17 +133,22 @@ def _succeeded(entry: dict) -> bool:
 
 
 def _read_only(argv) -> bool:
+    if _words(argv)[:1] == ('build',):  # build verify records evidence
+        return False
     return any(word in READ_ONLY for word in [str(a) for a in (argv or [])[:4]] if not word.startswith('-'))
 
 
 def _chain(entry: dict) -> list:
     """The commands a printed command entry has the agent run, in order: its own, then each ``then`` step."""
+    then = entry.get('then')
+    if entry.get('kind') == 'settings-change':
+        # Within hard bounds a setting change is the agent's own recovery: the rerun succeeding is the evidence it took.
+        return [then] if isinstance(then, list) and then and all(isinstance(t, str) for t in then) else []
     if entry.get('kind') != 'command' or not isinstance(entry.get('argv'), list):
         return []
     if isinstance((entry.get('inputs') or {}).get('input'), dict):  # "make the input smaller": a re-run proves nothing
         return []
     steps = [entry['argv']]
-    then = entry.get('then')
     if isinstance(then, list) and then and all(isinstance(t, list) for t in then):
         more = then
     elif isinstance(then, list) and then and all(isinstance(t, str) for t in then):
@@ -193,7 +214,9 @@ def _human(stop: dict, entries: list):
             kind = APPROVAL_KINDS.get(decision)
             if kind and _approval_kind(stop, entry) != kind:
                 continue
-            if code in HUMAN_APPROVALS[decision] or decision == 'limit-override-approval':
+            if code in HUMAN_APPROVALS[decision] or (kind and code in APPROVAL_CODES):
+                return result
+            if decision == 'limit-override-approval' and code not in SPECIFIC_CODES:
                 return result  # a limit refusal recovered by a run-scoped override is the limit-override approval
         elif decision in SPEC_FAMILY and code in SPEC_FAMILY[decision]:
             return result
@@ -279,14 +302,11 @@ def _read_jsonl(path: Path) -> list:
     return rows
 
 
-def _telemetry(root: Path, run_id: str) -> list:
-    """The run's CLI measurements (a refused or blocked command's row carries its code and recovery: it is a stop) and the
-    hook and delivery stop records, in time order."""
-    # A hook that blocks before the binding is known has no run; its stop still belongs in the evidence, marked.
-    stops = [row if row.get('run_id') else {**row, 'unattributed': True} for row in _read_jsonl(root / 'stops.jsonl')
-             if row.get('run_id') in (run_id, None, '')]
-    calls = [{'source': 'cli', **row} for row in _read_jsonl(root / 'offload.jsonl') if row.get('run_id') == run_id]
-    merged = [(row.get('ts') or '', index, row) for index, row in enumerate(calls + stops)]
+def _all_rows(root: Path) -> list:
+    """Every CLI measurement and stop record in the control root, in time order. A refused or blocked command's row
+    carries its code and recovery: it is a stop."""
+    calls = [{'source': 'cli', **row} for row in _read_jsonl(root / 'offload.jsonl')]
+    merged = [(row.get('ts') or '', index, row) for index, row in enumerate(calls + _read_jsonl(root / 'stops.jsonl'))]
     return [row for _, _, row in sorted(merged, key=lambda item: item[:2])]
 
 
@@ -294,36 +314,111 @@ def _is_stop(row: dict) -> bool:
     return bool(row.get('reason_code')) and row.get('kind') != 'advisory' and row.get('source') != 'human-decision'
 
 
+def _is_start(row: dict) -> bool:
+    return _succeeded(row) and _words(row.get('argv')) == ('run', 'start')
+
+
+def _is_spec_approval(row: dict) -> bool:
+    return ((_succeeded(row) and _words(row.get('argv')) == ('spec', 'approve'))
+            or (row.get('source') == 'human-decision' and row.get('decision') == 'specification-approval'))
+
+
+def _discarded_in_state(root: Path) -> list:
+    """Runs the control root's own state records as discarded (read-only; a root without state has none)."""
+    try:
+        from .store import read_state
+        return [run_id for run_id, run in read_state(root).get('data', {}).get('runs', {}).items() if run.get('status') == 'discarded']
+    except Exception:
+        return []
+
+
+def _restarts(root: Path, rows: list, run_id: str) -> tuple:
+    """(defects, deviations) for a run that is a restart: another run started earlier in this root, a discarded run."""
+    defects, deviations = [], []
+    starts = [(index, row) for index, row in enumerate(rows) if _is_start(row)]
+    mine = [index for index, row in starts if row.get('run_id') == run_id]
+    if mine:
+        earlier = [index for index, row in starts if row.get('run_id') != run_id and index < mine[0]]
+        if earlier:
+            entry = {'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': 'RUN_RESTARTED',
+                     'operation_id': rows[mine[0]].get('operation_id'), 'ts': rows[mine[0]].get('ts')}
+            if any(_is_spec_approval(row) for row in rows[earlier[-1] + 1:mine[0]]):  # T3: a human re-specified first
+                deviations.append({**entry, 'class': 'human-approval', 'decision': 'specification-approval',
+                                   'deviation': 'respecification-new-run'})
+            else:
+                defects.append(entry)
+    seen = set()
+    for row in rows:
+        if _succeeded(row) and _words(row.get('argv')) == ('run', 'discard'):
+            seen.add(row.get('run_id'))
+            defects.append({'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': 'RUN_DISCARDED',
+                            'operation_id': row.get('operation_id'), 'ts': row.get('ts'), 'run_id': row.get('run_id')})
+    for discarded in _discarded_in_state(root):
+        if discarded not in seen:
+            defects.append({'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': 'RUN_DISCARDED', 'run_id': discarded})
+    return defects, deviations
+
+
+def _subject(row: dict, entries: list):
+    for entry in entries:
+        given = (entry.get('inputs') or {}).get('--input')
+        if entry.get('kind') == 'human-decision' and isinstance(given, dict) and given.get('subject_hash'):
+            return given['subject_hash']
+    return None
+
+
 def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict:
     """Every stop of the run with its class and code, the human approvals per item, the defects and the verdict.
 
-    ``passed`` means no defect, no human approval outside the AUT-10 list and no item with more human approvals than
-    ``approval_limits`` allows (its own entry, else ``'*'``; an item with neither is allowed none)."""
-    sequence = _telemetry(Path(root), run_id)
-    stops, per_item, defects, outside, deviations, advisories = [], {}, [], [], [], []
+    A stop that names no run is listed under ``unattributed`` and fails the report unless it is a human approval, so a
+    stop that cannot be placed never passes silently. ``passed`` means no defect, no human approval outside the AUT-10
+    list and no item with more human approvals than ``approval_limits`` allows (its own entry, else ``'*'``; an item
+    with neither is allowed none). Human approvals count per decision: refusals repeated before the decision is
+    recorded are one approval, and run-level decisions count under ``(run)``."""
+    root = Path(root)
+    rows = _all_rows(root)
+    # The run's rows, plus a human decision recorded with no run (spec approve has no --run-id): a decision between steps.
+    places = [position for position, row in enumerate(rows) if row.get('run_id') == run_id
+              or (not row.get('run_id') and not _is_stop(row) and (_is_human_decision(row) or _is_spec_approval(row)))]
+    sequence = [rows[position] for position in places]
+    stops, per_item, defects, outside, deviations, advisories, unattributed = [], {}, [], [], [], [], []
+    counted = {}
+
+    def record(row, classified, before, attributed):
+        entry = {**classified, 'operation_id': row.get('operation_id'), 'source': row.get('source'),
+                 'work_item': row.get('work_item'), 'ts': row.get('ts')}
+        if classified['class'] == 'human-approval':
+            decision = classified.get('decision')
+            item = '(run)' if decision in RUN_LEVEL or not row.get('work_item') else row['work_item']
+            key = (decision, item, _subject(row, _entries(row)))
+            words = frozenset(_words(e.get('argv')) for e in _entries(row) if e.get('kind') == 'human-decision')
+            last = counted.get(key)
+            if last is not None and not any(_succeeded(r) and _is_human_decision(r, words) for r in rows[last + 1:before]):
+                entry['counted'] = False
+            else:
+                counted[key] = before
+                per_item[item] = per_item.get(item, 0) + 1
+            if classified.get('outside_spec_list'):
+                outside.append(entry)
+            if classified.get('deviation'):
+                deviations.append(entry)
+        elif classified['class'] == 'defect':
+            defects.append(entry)
+        (stops if attributed else unattributed).append(entry)
+
     for index, row in enumerate(sequence):
         if row.get('kind') == 'advisory':
             advisories.append({key: row.get(key) for key in ('reason_code', 'ts', 'source')})
-        elif not _is_stop(row):
-            if _succeeded(row) and _words(row.get('argv')) == ('run', 'discard'):
-                defects.append({'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': 'RUN_DISCARDED',
-                                'operation_id': row.get('operation_id'), 'ts': row.get('ts')})
-        else:
-            classified = classify_stop(row, sequence[index + 1:], sequence[:index])
-            entry = {**classified, 'operation_id': row.get('operation_id'), 'source': row.get('source'),
-                     'work_item': row.get('work_item'), 'ts': row.get('ts'), **({'unattributed': True} if row.get('unattributed') else {})}
-            stops.append(entry)
-            if classified['class'] == 'human-approval':
-                item = row.get('work_item') or '(run)'
-                per_item[item] = per_item.get(item, 0) + 1
-                if classified.get('outside_spec_list'):
-                    outside.append(entry)
-                if classified.get('deviation'):
-                    deviations.append(entry)
-            elif classified['class'] == 'defect':
-                defects.append(entry)
+        elif _is_stop(row):
+            record(row, classify_stop(row, sequence[index + 1:], sequence[:index]), places[index], True)
+    for position, row in enumerate(rows):
+        if _is_stop(row) and row.get('kind') != 'advisory' and not row.get('run_id'):
+            record(row, classify_stop(row, rows[position + 1:], rows[:position]), position, False)
+    more_defects, more_deviations = _restarts(root, rows, run_id)
+    defects += more_defects
+    deviations += more_deviations
     limits = approval_limits if isinstance(approval_limits, dict) else {}
     excess = {item: count for item, count in per_item.items() if count > limits.get(item, limits.get('*', 0))}
-    return {'run_id': run_id, 'stops': stops, 'human_approvals_per_item': per_item, 'defects': defects,
-            'outside_spec_list': outside, 'deviations': deviations, 'advisories': advisories,
+    return {'run_id': run_id, 'stops': stops, 'unattributed': unattributed, 'human_approvals_per_item': per_item,
+            'defects': defects, 'outside_spec_list': outside, 'deviations': deviations, 'advisories': advisories,
             'approvals_over_limit': excess, 'passed': not defects and not outside and not excess}
