@@ -19,6 +19,13 @@ IDENTITY = {'path': '/opt/claude', 'sha256': 'a' * 64, 'version': '1.2.3'}
 # The resolved host for tests that double the CLI at the run_bounded boundary.
 FIXTURE_LAUNCH = patch('workflow_lib.native_models.resolve_backend',
                        lambda host, project, environment=None: {'argv': [abs_path('/fixture/' + host)], 'identity': {'path': abs_path('/fixture/' + host), 'sha256': '0' * 64}})
+
+
+def rule_path(path):
+    """A path as a Claude Code permission rule spells it after `//`: forward slashes on every OS (Windows too)."""
+    return os.path.realpath(path).replace('\\', '/').lstrip('/')
+
+
 HOSTILE = {'PATH': '/bin', 'HOME': '/home/x', 'LANG': 'C', 'GITHUB_TOKEN': 'secret', 'AWS_SECRET_ACCESS_KEY': 'x',
            'CLAUDE_CODE_EFFORT_LEVEL': 'low', 'CLAUDE_CODE_SUBAGENT_MODEL': 'm', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE': '1'}
 
@@ -42,7 +49,7 @@ class WorkerIsolationTests(unittest.TestCase):
         self.assertNotIn('--allowedTools', argv)
         rules = json.dumps(settings['permissions'])
         self.assertNotIn('./**', rules)
-        self.assertIn(os.path.realpath(tempfile.gettempdir()).lstrip('/'), rules)
+        self.assertIn(rule_path(tempfile.gettempdir()), rules)
         self.assertEqual(settings['permissions']['defaultMode'], 'dontAsk')
         self.assertEqual(settings['permissions']['additionalDirectories'], [])
         self.assertTrue(all(rule.startswith(('Read(//', 'Edit(//', 'Write(//')) for rule in settings['permissions']['allow']))
@@ -152,14 +159,14 @@ class WorkerIsolationTests(unittest.TestCase):
             runner, _ = launch('workspace-write', read_roots=[str(control / 'context-artifacts'), str(other)])
         argv = runner.call_args.args[0]
         allow = json.loads(argv[argv.index('--settings') + 1])['permissions']['allow']
-        control_root = os.path.realpath(control)
-        other_root = os.path.realpath(other)
-        project = os.path.realpath(tempfile.gettempdir())
-        self.assertIn('Read(//%s/context-artifacts/**)' % control_root.lstrip('/'), allow)
-        self.assertIn('Read(//%s/**)' % other_root.lstrip('/'), allow)
+        control_root = rule_path(control)
+        other_root = rule_path(other)
+        project = rule_path(tempfile.gettempdir())
+        self.assertIn('Read(//%s/context-artifacts/**)' % control_root, allow)
+        self.assertIn('Read(//%s/**)' % other_root, allow)
         writes = [rule for rule in allow if rule.startswith(('Edit(', 'Write('))]
-        self.assertEqual(sorted(writes), sorted(['Edit(//%s/**)' % project.lstrip('/'), 'Write(//%s/**)' % project.lstrip('/')]))
-        self.assertNotIn('Read(//%s/**)' % control_root.lstrip('/'), allow)
+        self.assertEqual(sorted(writes), sorted(['Edit(//%s/**)' % project, 'Write(//%s/**)' % project]))
+        self.assertNotIn('Read(//%s/**)' % control_root, allow)
 
     def test_probes_use_the_worker_environment(self):
         from workflow_lib import native_models
