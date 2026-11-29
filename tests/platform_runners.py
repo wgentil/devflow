@@ -37,7 +37,7 @@ def abs_path(posix: str) -> str:
 
 @contextlib.contextmanager
 def unreadable_to_others(path: Path):
-    """While inside, other processes cannot read `path`, which stays on disk where PATH lookup finds it.
+    """From entry (and, on POSIX, until the test's directory is removed), other processes cannot read `path`, which stays on disk where PATH lookup finds it.
 
     POSIX: mode 0o111 (execute only). Windows has no execute-only mode (chmod only toggles the read-only flag), so this
     process holds a mandatory byte-range lock over the whole file instead: another process's read of it fails with

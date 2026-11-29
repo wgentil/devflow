@@ -146,7 +146,7 @@ def _committed_by_eol_conversion(repo, name: str, worktree: bytes, row: dict) ->
             return False
         from .run_preflight import uncommitted_paths
         return not uncommitted_paths(Path(repo), [name])
-    except WorkflowError:
+    except (WorkflowError, OSError):
         return False
 
 

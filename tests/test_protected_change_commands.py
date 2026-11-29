@@ -210,8 +210,7 @@ class RedAfterCommitTests(CommandBase):
              'verification_proofs':{},'verifier_proofs':{}}
         store.transact(self.root,0,'seed',{'kind':'fixture','payload':{'runs':{'r':run},'repositories':run['repositories']}})
         (self.repo/'runner.py').write_text('import json,sys\nfrom pathlib import Path\nsrc=Path("app_w1.py").read_text()\nok="return 1" in src\n'
-            'print(json.dumps({"schema":"devflow-test-report-v2","tests":[{"id":"W1.target","outcome":"passed" if ok else "failed","failure_phase":None if ok else "test-assertion"}]}))\nsys.exit(0 if ok else 1)\n',
-            newline='\n')  # LF on every platform: Windows' default core.autocrlf would commit a CRLF file as LF
+            'print(json.dumps({"schema":"devflow-test-report-v2","tests":[{"id":"W1.target","outcome":"passed" if ok else "failed","failure_phase":None if ok else "test-assertion"}]}))\nsys.exit(0 if ok else 1)\n')  # the platform's native line endings: on Windows this exercises git's EOL conversion end to end
         self.cli('enforcement','propose-protected-change','--root',self.root,'--operation-id','proposal',
                  request={'run_id':'r','record':{'repo_id':'repo'}})
         observation_hash=next(iter(store.read_state(self.root)['data']['runs']['r']['protected_change_proposals']))
