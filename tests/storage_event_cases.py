@@ -95,6 +95,16 @@ def supplemental_domain_streams():
         {'binding_id':'b','revision':1,'host':'codex','path':'/fixture/bin/codex',
          'previous':{'version':'1.0.0','sha256':'a'*64},'current':{'version':'1.1.0','sha256':'b'*64},
          'identity':{'path':'/fixture/bin/codex','sha256':'b'*64,'version':'1.1.0'}})
+    # AUT-11: a configure that asks to keep the proofs of unchanged gates; a proof recorded without gate_config_hash is cleared.
+    gate = {'repo_id': 'r', 'command': ['check'], 'contract': {'kind': 'exit-status'},
+            'runner': {'which': '/fixture/bin/check', 'sha256': 'c' * 64}}
+    from workflow_lib.journal_domains import digest as gate_digest
+    yield pair('domain.harden.configure', {'repositories': {'r': {'location': '/fixture/repo'}}, 'runs': {'r': {
+        'id': 'r', 'status': 'active', 'plan': {'work_items': [{'id': 'w', 'repo_id': 'r'}]},
+        'hardening_config': {'g': gate, 'h': gate}, 'hardening_config_hash': 'earlier',
+        'hardening_proofs': {'g': {'passed': True, 'config_hash': 'earlier', 'gate_config_hash': gate_digest(gate)},
+                             'h': {'passed': True, 'config_hash': 'earlier'}}}}},
+        {'run_id': 'r', 'actor_id': 'fixture-user', 'retain_unchanged_proofs': True, 'gates': {'g': gate, 'h': gate}})
     yield pair('domain.enforcement.review-adopt', {'runs': {'r': {'id': 'r', 'state_version': 0,
         'status': 'active', 'active_attempt': None}}}, {'run_id': 'r', 'authorization': {
         'approved': True, 'actor_id': 'fixture-user', 'run_id': 'r', 'state_version': 0,

@@ -305,6 +305,7 @@ commands using `harden configure`; execute them with `harden gate`. Missing, fai
 or stale required proof blocks delivery. DevFlow enforces only declared/configured
 checks. The agent coordinates fixes; an explicit opted-in bounded repair command
 can launch one scoped native worker and rerun failed configured hardening gates.
+Running `harden configure` again keeps the proofs of gates whose whole configuration and the run's `interpreter_allow` are unchanged, and clears the others. After `GATE_RUNNER_CHANGED`, `harden configure --root R --reuse-run-config RUN_ID --operation-id N` re-records the run's own configuration with the current runners (it takes no `--input`); the refusal names the changed gates in `gate_ids`. A proof recorded without a `gate_config_hash` is always cleared.
 An omitted gate `contract` means `{"kind":"exit-status"}` and preserves the
 legacy command-only behavior. `{"kind":"json-report","version":1}` expects a
 top-level JSON object with a `findings` array of objects, each with a nonempty

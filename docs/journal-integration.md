@@ -74,7 +74,7 @@ participating `repo_id` and an argv `command`. `harden gate` takes `run_id` and
 `gate_id`, journals an attempt before executing the registered command, and records
 its result against repository and configuration fingerprints. Interrupted executions
 require a new operation ID for a fresh attempt. Replays never rerun the command.
-Missing, failed, or stale hardening evidence blocks the delivery gate.
+`harden configure` marks its request `retain_unchanged_proofs`: the journal reducer then keeps each proof whose gate configuration (including `runner`) is byte-equal to the `gate_config_hash` the proof recorded, and the run's `interpreter_allow` is unchanged, re-stamping it with the new configuration hash; a request without the field clears every proof, so earlier journals replay unchanged. Missing, failed, or stale hardening evidence blocks the delivery gate.
 
 ## Usage, prices, reports, and compatibility
 

@@ -16,7 +16,9 @@ from workflow_lib.subprocess_env import gate_env, is_noop_command, minimal_env, 
 def register_commands(parser):
     command = parser.add_parser('harden')
     command.add_argument('operation', choices=['configure','gate','schedule'])
-    command.add_argument('--input', required=True)
+    command.add_argument('--input')
+    # AUT-11: configure again from the configuration the run already holds, recording the runners as they are now.
+    command.add_argument('--reuse-run-config', metavar='RUN_ID')
     # Auto-repair's channel for env_allow values: a JSON object on stdin, never this process's environment.
     command.add_argument('--gate-env-stdin', action='store_true')
     add_journal_options(command)
@@ -121,7 +123,9 @@ def _configure_runners(parsed, request, recorded=None):
         bare = {**stored, 'gates': {k: {f: v for f, v in c.items()
                                         if f != 'runner' and not (f == 'timeout_seconds' and 'timeout_seconds' not in given.get(k, {}))}
                                     for k, c in stored.get('gates', {}).items()}}
-        if bare == request:
+        # A configure recorded before the retain flag existed compares without it.
+        comparable = request if 'retain_unchanged_proofs' in stored else {k: v for k, v in request.items() if k != 'retain_unchanged_proofs'}
+        if bare == comparable:
             return stored
     repositories = state['data'].get('repositories', {})
     if previous is None:
@@ -146,11 +150,59 @@ def _configure_runners(parsed, request, recorded=None):
     return {**request, 'gates': gates}
 
 
+def _reuse_run_config_request(parsed):
+    """The configure request rebuilt from the configuration the run already holds, with every runner stripped.
+
+    ``_configure_runners`` then records the runners as they resolve now, so a changed runner is accepted and a gate whose
+    runner and configuration are unchanged keeps its proof. A run with no recorded configuration is refused."""
+    run_id = parsed.reuse_run_config
+    state = read_command(Path(parsed.root), parsed, family='harden', request={'run_id': run_id}) if parsed.root else None
+    run = (state['data'].get('runs', {}).get(run_id) or {}) if state else {}
+    config = run.get('hardening_config')
+    if not isinstance(config, dict) or not config:
+        raise WorkflowError('REUSE_RUN_CONFIG_UNAVAILABLE',
+                            f'Run {run_id} has no recorded hardening configuration to reuse; record one with harden configure --input.',
+                            {'run_id': run_id})
+    request = {'run_id': run_id, 'actor_id': 'reuse-run-config',
+               'gates': {identifier: {k: v for k, v in gate.items() if k != 'runner'} for identifier, gate in config.items()}}
+    if run.get('verify_interpreter_allow') is not None:
+        request['interpreter_allow'] = list(run['verify_interpreter_allow'])
+    return request
+
+
+def _gate_runner_refusal(exc, state, run_id, gates, resolve_other):
+    """GATE_RUNNER_CHANGED naming every gate of the run whose runner changed, the run and the state it was read at."""
+    if exc.code != 'GATE_RUNNER_CHANGED':
+        return exc
+    changed = set(exc.details.get('gate_ids') or [])
+    for identifier, config in gates.items():
+        if identifier in changed:
+            continue
+        try:
+            resolve_other(identifier, config)
+        except WorkflowError as other:
+            if other.code == 'GATE_RUNNER_CHANGED':
+                changed.add(identifier)
+        except Exception:  # an unreadable runner is reported when that gate runs
+            pass
+    exc.details = {**exc.details, 'gate_ids': sorted(changed), 'run_id': run_id, 'state_version': state['version']}
+    return exc
+
+
 def _dispatch(parsed):
-    request = cli_json_file(parsed.input)
+    parsed.reuse_run_config = getattr(parsed, 'reuse_run_config', None)  # a namespace built without the option
+    if parsed.operation != 'configure' and parsed.reuse_run_config is not None:
+        raise WorkflowError('INVALID_ARGUMENTS', '--reuse-run-config belongs to harden configure')
+    if parsed.operation == 'configure':
+        if (getattr(parsed, 'input', None) is None) == (parsed.reuse_run_config is None):
+            raise WorkflowError('INVALID_ARGUMENTS', 'harden configure takes exactly one of --input and --reuse-run-config')
+    elif getattr(parsed, 'input', None) is None:
+        raise WorkflowError('INVALID_ARGUMENTS', f'harden {parsed.operation} requires --input')
+    request = _reuse_run_config_request(parsed) if parsed.reuse_run_config is not None else cli_json_file(parsed.input)
     if parsed.operation == 'schedule':
         return repository_schedule(request['plan'], request['repositories'])
     if parsed.operation == 'configure':
+        request['retain_unchanged_proofs'] = True
         request['gates'] = {identifier: {**config, 'contract': normalize_contract(config)}
                             for identifier, config in request['gates'].items()}
         return commit(parsed, 'domain.harden.configure', _configure_runners(parsed, request, _gate_timeouts(parsed, request)))
@@ -189,7 +241,13 @@ def _dispatch(parsed):
     contract = normalize_contract(config)
     contract_hash = digest(contract)
     # The gate's only lookup; verify_gate executes, hashes and records this argv without resolving the name again.
-    argv = resolve_gate_runner(repo, config['command'], config.get('env_allow'), config.get('runner'), supplied)
+    def other_gate(identifier, other):
+        location = Path(state['data']['repositories'][other['repo_id']]['location'])
+        resolve_gate_runner(location, other['command'], other.get('env_allow'), other.get('runner'), None, gate_id=identifier)
+    try:
+        argv = resolve_gate_runner(repo, config['command'], config.get('env_allow'), config.get('runner'), supplied, gate_id=request['gate_id'])
+    except WorkflowError as exc:
+        raise _gate_runner_refusal(exc, state, request['run_id'], run.get('hardening_config', {}), other_gate)
     # Resolved before the start record, so settings that cannot be read refuse here and strand nothing.
     timeout_seconds = config.get('timeout_seconds')
     if timeout_seconds is None:
@@ -204,8 +262,13 @@ def _dispatch(parsed):
                     'repository_fingerprint': fingerprint})
     if started['replayed']:
         raise WorkflowError('EXECUTION_INTERRUPTED', 'another process reserved this gate execution')
-    proof = verify_gate(repo, request['run_id'], request['gate_id'], config['command'], contract, artifacts_root=Path(parsed.root), timeout_seconds=timeout_seconds, env_allow=config.get('env_allow'), expected_runner=config.get('runner'), resolved=argv, env_values=supplied)
+    try:
+        proof = verify_gate(repo, request['run_id'], request['gate_id'], config['command'], contract, artifacts_root=Path(parsed.root), timeout_seconds=timeout_seconds, env_allow=config.get('env_allow'), expected_runner=config.get('runner'), resolved=argv, env_values=supplied)
+    except WorkflowError as exc:
+        raise _gate_runner_refusal(exc, state, request['run_id'], run.get('hardening_config', {}), other_gate)
     proof['argv'] = config['command']
+    # AUT-11: harden configure keeps this proof only while the gate's whole configuration is still this one.
+    proof['gate_config_hash'] = digest(config)
     proof['contract_hash'] = contract_hash
     if review_version(run)==1:
         from workflow_lib.tool_execution import proof_context

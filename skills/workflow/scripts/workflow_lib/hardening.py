@@ -11,12 +11,12 @@ from .gate_reports import parse_gate_report
 
 RESOLVE=object()  # verify_gate's default: look the command up itself (exactly once)
 
-def check_gate_runner(argv:list[str],expected:dict|None,executable:str|None=None)->dict|None:
+def check_gate_runner(argv:list[str],expected:dict|None,executable:str|None=None,*,gate_id:str|None=None)->dict|None:
  """Hash the already-resolved runner (never looked up again) and refuse GATE_RUNNER_CHANGED when it is not the configured one.
 
  `executable` is the file that will be launched (argv[0]'s realpath by default); its bytes are hashed while the identity's
  path stays argv[0], as harden configure recorded it. Returns that identity (path, sha256), or None when it cannot be
- read. A missing or empty expected runner (a configuration recorded before runner identities existed) is never compared.
+ read. A refusal names the gate in `gate_ids` when `gate_id` is given. A missing or empty expected runner (a configuration recorded before runner identities existed) is never compared.
  """
  try:identity=selected_runner(argv,executable or launch_executable(argv))
  except OSError:identity=None
@@ -24,17 +24,17 @@ def check_gate_runner(argv:list[str],expected:dict|None,executable:str|None=None
  if which and sha and (identity is None or identity['path']!=which or identity['sha256']!=sha):
   now=identity or {'path':argv[0],'sha256':None}
   raise WorkflowError('GATE_RUNNER_CHANGED','The gate runner is not the one recorded by harden configure: configured '+which+' sha256 '+sha+', current '+now['path']+' sha256 '+str(now['sha256'])+'. Re-run harden configure to record the current runner.',
-   {'configured':{'path':which,'sha256':sha},'current':now})
+   {'gate_ids':[gate_id] if gate_id else [],'configured':{'path':which,'sha256':sha},'current':now})
  return identity
 
-def resolve_gate_runner(root:Path,command:list[str],env_allow:list[str]|None,expected:dict|None,env_values:dict|None=None)->list[str]|None:
+def resolve_gate_runner(root:Path,command:list[str],env_allow:list[str]|None,expected:dict|None,env_values:dict|None=None,*,gate_id:str|None=None)->list[str]|None:
  """The gate's single lookup: the argv execution will use (None when unavailable), already checked against the configured runner.
 
  Pass the result to verify_gate(resolved=...) so the executed, hashed and recorded runner is this exact path.
  """
  if not command:return None
  argv=resolve_command(command,literal_repo_path(root),gate_env(env_allow,env_values))
- if argv is not None:check_gate_runner(argv,expected)
+ if argv is not None:check_gate_runner(argv,expected,gate_id=gate_id)
  return argv
 
 def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict|None=None,*,artifacts_root:Path|None=None,timeout_seconds:int|None=None,env_allow:list[str]|None=None,expected_runner:dict|None=None,resolved=RESOLVE,env_values:dict|None=None)->dict:
@@ -79,7 +79,7 @@ def verify_gate(root:Path,run_id:str,gate_id:str,command:list[str],contract:dict
   return details
  # Hash and compare after the `before` fingerprint, just before launch: a swap before the fingerprint is refused here,
  # one after it is STALE_CONFIGURATION.
- identity=check_gate_runner(argv,expected_runner,executable)
+ identity=check_gate_runner(argv,expected_runner,executable,gate_id=gate_id)
  runner_fields={'runner':identity} if identity else {}
  try:
   started();result=subprocess.run(argv,cwd=root,capture_output=True,timeout=timeout,check=False,env=env,stdin=subprocess.DEVNULL);ended()

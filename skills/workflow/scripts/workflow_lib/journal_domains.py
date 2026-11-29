@@ -54,6 +54,25 @@ def reduce_event(data, kind, payload, version, *, metrics_source_hash=None):
         raise WorkflowError('INVALID_EVENT', str(exc)) from exc
 
 
+def _retained_gate_proofs(retain, previous_config, previous_proofs, previous_allow, gates, allow, config_hash):
+    """AUT-11: the proofs a new gate configuration keeps. Nothing is read but the request and the prior run state.
+
+    A proof stays only when the request asks for it, the interpreter allow-list is unchanged, and its gate's whole
+    configuration (runner path and sha256, argv, timeout, every other field) is byte-equal to what it was proved
+    under. A proof without a ``gate_config_hash`` (recorded before this release) is cleared. Kept proofs take the new
+    configuration hash."""
+    if not retain or previous_allow != (list(allow) if allow is not None else None):
+        return {}
+    kept = {}
+    for identifier, proof in previous_proofs.items():
+        config = gates.get(identifier)
+        recorded = proof.get('gate_config_hash') if isinstance(proof, dict) else None
+        if (config is not None and isinstance(recorded, str) and previous_config.get(identifier) == config
+                and recorded == digest(config)):
+            kept[identifier] = {**deepcopy(proof), 'config_hash': config_hash}
+    return kept
+
+
 def _reduce(data, kind, req, version, *, metrics_source_hash=None):
     if kind.startswith('domain.enforcement.') and kind not in {'domain.enforcement.adopt','domain.enforcement.review-adopt'}:
         from .enforcement_events import apply_enforcement
@@ -678,6 +697,9 @@ def _reduce(data, kind, req, version, *, metrics_source_hash=None):
         allow = req.get('interpreter_allow')
         if allow is not None:
             validate_interpreter_allow(allow)
+        previous_config = run.get('hardening_config') or {}
+        previous_proofs = run.get('hardening_proofs') or {}
+        previous_allow = run.get('verify_interpreter_allow')
         run['hardening_config'] = deepcopy(gates)
         # The allow-list joins the hash only when given, so earlier configurations keep their hash.
         run['hardening_config_hash'] = digest(gates) if allow is None else digest({'gates': gates, 'interpreter_allow': allow})
@@ -686,7 +708,9 @@ def _reduce(data, kind, req, version, *, metrics_source_hash=None):
         else:
             run['verify_interpreter_allow'] = list(allow)
         run['required_hardening_gates'] = sorted(gates)
-        run['hardening_proofs'] = {}
+        run['hardening_proofs'] = _retained_gate_proofs(
+            req.get('retain_unchanged_proofs') is True, previous_config, previous_proofs, previous_allow, gates, allow,
+            run['hardening_config_hash'])
         for config in gates.values():
             run.setdefault('repositories', {})[config['repo_id']] = deepcopy(data['repositories'][config['repo_id']])
         return {'config_hash': run['hardening_config_hash'], 'gate_ids': sorted(gates)}
@@ -722,6 +746,7 @@ def _reduce(data, kind, req, version, *, metrics_source_hash=None):
                     'gate report contract mismatch')
         else:
             require(proof.get('contract_hash') is None, 'legacy gate report contract mismatch')
+        require(proof.get('gate_config_hash') in [None, digest(config)], 'gate proof names another gate configuration')
         proof = {**deepcopy(proof), 'config_hash': req['config_hash'], 'repo_id': config['repo_id'],
                  'repository_fingerprint': attempt['repository_fingerprint']}
         attempt['status'] = 'passed' if proof['passed'] else 'failed'

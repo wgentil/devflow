@@ -347,9 +347,21 @@ def _protected_change(details, context):
 
 
 def _gate_runner(details, context):
-    ctx = _Ctx(context)
-    return [command(['harden', 'configure', '--root', ctx.root, '--input', '<harden-configure.json>', '--operation-id', ctx.op('harden')],
-                    {'--input': {'schema': 'harden-configure', 'run_id': ctx.run_id}})]
+    """AUT-11: re-record the run's own configuration with today's runners; gates whose runner and configuration are
+    unchanged keep their proofs. `harden configure` is neither approval-gated nor guarded on enforced runs, so the
+    agent runs this command itself."""
+    run_id = details.get('run_id') if isinstance(details.get('run_id'), str) and details.get('run_id') else None
+    version = details.get('state_version') if type(details.get('state_version')) is int else None
+    ctx = _Ctx({**(context if isinstance(context, dict) else {}), **({'run_id': run_id} if run_id else {}),
+                **({'state_version': version} if version is not None else {})})
+    ids = details.get('gate_ids') if isinstance(details.get('gate_ids'), list) else []
+    named = ', '.join(sorted(str(g) for g in ids))
+    note = (f'The runner of gate {named} changed since harden configure recorded it. ' if named else
+            'A gate runner changed since harden configure recorded it. ')
+    return [command(['harden', 'configure', '--root', ctx.root, '--reuse-run-config', ctx.run_id,
+                     '--operation-id', ctx.op('harden-reconfigure')], {},
+                    note=note + 'This records the current runners and keeps the proofs of gates whose runner and '
+                                'configuration are unchanged; only the changed gates need new proof.')]
 
 
 def _review_authorization(details, context):
@@ -565,6 +577,7 @@ RECOVERY = {
     'NATIVE_CONTEXT_OVERFLOW': _limit_setting('review.reviewer_prompt_max_bytes'),
     'VERIFICATION_DECLARATION_MISSING': _declaration_missing, 'VERIFY_ARGV_UNBOUND': _argv_unbound,
     'VERIFY_INTERPRETER_FORBIDDEN': _interpreter_forbidden, 'ENV_ALLOW_INVALID': _env_allow_invalid,
+    'REUSE_RUN_CONFIG_UNAVAILABLE': _gate_configure('This run has no recorded hardening configuration to reuse: record one.'),
     'GATE_RUNNER_UNRESOLVED': _gate_configure('Make the gate command resolvable (install it, fix the repository path, PATH or env_allow), then record it.'),
     'GATE_RUNNER_HASH_DIFFERS': _gate_configure('Re-run harden configure to record the current runner, or restore the configured one.'),
     'PROTECTED_PATHS_UNCOMMITTED': _protected_uncommitted, 'RUNNER_REPORT_UNSTRUCTURED': _runner_report,
