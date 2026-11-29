@@ -46,6 +46,14 @@ class VerifyArgvTests(unittest.TestCase):
         return capture_evidence(self.root, "run-1", "attempt-1", phase, command, list(test_paths),
                                 ["test_target"], 30, **kwargs)
 
+    def describe(self, result):
+        # Diagnostic only: the result plus the captured output it references, so a CI failure names its cause.
+        streams = {}
+        for field in ("stdout_ref", "stderr_ref"):
+            if result.get(field):
+                streams[field] = (self.root / result[field]).read_bytes()[:4000].decode("utf-8", "replace")
+        return json.dumps({"result": result, "streams": streams}, indent=1, default=str)
+
     def commit(self, message="fixture"):
         subprocess.run(["git", "add", "."], cwd=self.repo, check=True)
         subprocess.run(["git", "commit", "-qm", message], cwd=self.repo, check=True)
@@ -283,7 +291,8 @@ class VerifyArgvTests(unittest.TestCase):
         # env -S reads backslashes as escape sequences (a Windows path's `\h` is "invalid sequence"); single quotes keep
         # each path literal on every platform.
         split = f"'{sys.executable}' '{self.reporter}' failed"
-        self.assertTrue(self.capture("RED", ["env", "-S", split, "test_target.py"])["passed"])
+        split_result = self.capture("RED", ["env", "-S", split, "test_target.py"])
+        self.assertTrue(split_result["passed"], self.describe(split_result))
         from workflow_lib.subprocess_env import validate_interpreter_allow
         self.assertEqual(validate_interpreter_allow(["env -S", "uv run --mystery", "python -c"]), ["env -S", "uv run --mystery", "python -c"])
         with self.assertRaises(WorkflowError):
