@@ -655,6 +655,67 @@ class FixRound1(unittest.TestCase):
         self.assertFalse(gone.exists())
 
 
+class FixRound2(FixRound1):
+    """V1-V4. Inherits the helpers only; the round-1 tests are collected once, from FixRound1."""
+
+    for _name in [n for n in dir(FixRound1) if n.startswith('test_')]:
+        locals()[_name] = None
+    del _name
+
+    def test_an_unattributed_stop_fails_the_report_even_when_it_looks_recovered(self):
+        stop = refusal('WORKER_BACKEND_CHANGED', BACKEND)
+        self.offload(stop['argv'], 'error', run_id=None, reason_code='WORKER_BACKEND_CHANGED', recovery=stop['recovery'])
+        self.offload(ABANDON, run_id=None)
+        self.offload(RETRY, run_id=None)
+        report = acceptance_report(self.root, RUN, approval_limits={'*': 9})
+        self.assertEqual([(s['reason_code'], s['class']) for s in report['unattributed']], [('WORKER_BACKEND_CHANGED', 'agent-recovered')])
+        self.assertEqual([d['reason_code'] for d in report['defects']], ['WORKER_BACKEND_CHANGED'])
+        self.assertFalse(report['passed'])
+
+    def finding_stop(self, finding):
+        entry = human('external-finding-decision', ['enforcement', 'finding-disposition', '--root', '/control'])
+        self.offload(['repair', 'next', '--root', '/control', '--run-id', RUN], 'ok', reason_code='EXTERNAL_FINDING_HUMAN_DECISION',
+                     recovery=[entry], work_item='W1', subject={'finding_ids': [finding]})
+
+    def test_distinct_findings_in_one_item_count_separately_and_repeats_collapse(self):
+        self.finding_stop('f1')
+        self.finding_stop('f1')
+        self.finding_stop('f2')
+        report = acceptance_report(self.root, RUN, approval_limits={'W1': 2})
+        self.assertEqual(report['human_approvals_per_item'], {'W1': 2})
+        self.assertEqual([s.get('counted', True) for s in report['stops']], [True, False, True])
+
+    def test_the_subject_is_read_from_the_refusal_and_its_command(self):
+        from workflow_lib.stop_taxonomy import stop_subject
+        self.assertEqual(stop_subject({'error': 'X', 'details': {'finding_ids': ['a']}}, ['run', 'next']), {'finding_ids': ['a']})
+        self.assertEqual(stop_subject({'error': 'X'}, ['run', 'waive-finding', '--finding-id', 'f7', '--root', '/c']), {'finding-id': 'f7'})
+        self.assertEqual(stop_subject({'error': 'X'}, ['run', 'next']), {})
+
+    def test_a_run_in_state_but_not_in_telemetry_still_triggers_a_restart(self):
+        from control_store_fixtures import legacy_root
+        from workflow_lib.store import transact
+        control = legacy_root(self.base / 'stateful')
+        transact(control, 0, 'seed', {'kind': 'fixture', 'payload': {'runs': {'old-run': {'status': 'active'}, 'new-run': {'status': 'active'}}}})
+        report = acceptance_report(control, 'new-run', approval_limits={'*': 9})
+        self.assertEqual([(d['defect_kind'], d['reason_code']) for d in report['defects']], [('run-restart', 'RUN_RESTARTED')])
+        self.assertFalse(report['passed'])
+
+    def test_repeated_successes_stay_deduplicated_and_usage_rows_gain_only_attribution_fields(self):
+        from workflow_lib.telemetry import record_offload
+        row = {'operation_id': 'same-ok', 'operation': 'context.set', 'duration_ms': 1, 'result': 'ok', 'input_bytes': 3, 'output_bytes': 4}
+        for _ in range(2):
+            record_offload(self.root, row)
+        written = _rows(self.root / 'offload.jsonl')
+        self.assertEqual(written, [row])
+
+    def test_a_budget_refusal_recovered_through_a_used_limit_override_is_a_human_approval(self):
+        entry = human('limit-override-approval', ['run', 'approve', '--root', '/control', '--run-id', RUN, '--input', '<approval.json>'],
+                      inputs={'--input': {'kind': 'limit-override', 'subject': {'limit': 'context.brief_max_bytes'}}})
+        stop = {'run_id': RUN, 'reason_code': 'CONTEXT_BUDGET_EXCEEDED', 'result': 'error', 'recovery': [entry]}
+        self.assertEqual(classify_stop(stop, []), {'class': 'human-approval', 'decision': 'limit-override-approval',
+                                                   'reason_code': 'CONTEXT_BUDGET_EXCEEDED'})
+
+
 class DeliveryApproval(unittest.TestCase):
     """U8: the report derives delivery approvals from the run's successful delivery record; delivery itself is unchanged."""
 

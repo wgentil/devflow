@@ -29,7 +29,7 @@ limit. A hook stop recorded before its run was known is listed with `unattribute
   one ID are still written once.
 - A measurement names its run from `--run-id`, the result, the run in a refusal's details (for example an attempt),
   then the run of the binding or attempt it names. A stop that still names no run is listed under `unattributed` and
-  fails the report unless it is a human approval. Use one control root per acceptance run.
+  fails the report unless it is a human approval. Use one control root per acceptance run: any other run in the root's state also counts as a restart.
 - Hook blocks and advisories are recorded under the session's control root, including the adapter's own limits and a
   failing helper. Nothing is recorded, and no root created, when no root resolves: check transcripts for hook output.
 - A `settings-change` recovery inside a hard bound is the agent's own recovery: the rerun succeeding clears the stop.
@@ -43,3 +43,5 @@ limit. A hook stop recorded before its run was known is listed with `unattribute
 - Delivery approvals are derived, not recorded: each successful `delivery record` (else `pr complete`, never both for one
   outcome) is one `delivery-approval` under `(run)`, marked `evidence: derived-from-delivery-record`, never a defect.
   The operator confirms in the transcript that a person chose the delivery outcome before that call.
+- An unattributed stop fails the report even if it looks recovered. Repeated refusals collapse into one approval only
+  for the same decision, code and subject (finding, proposal, limit or item); distinct subjects count separately.

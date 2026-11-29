@@ -28,7 +28,7 @@ HUMAN_APPROVALS: dict[str, frozenset[str]] = {
     'protected-change-approval': frozenset({'PROTECTED_CHANGE_BLOCKED'}),
     'limit-override-approval': frozenset({'HUMAN_APPROVAL_REQUIRED'}),
     'amend-item-approval': frozenset({'HUMAN_APPROVAL_REQUIRED'}),
-    # Delivery has no refusal: a person confirms it, and the delivery step records that as a stop with this code.
+    # Delivery has no refusal: acceptance_report derives this approval from the run's successful delivery record.
     'delivery-approval': frozenset({'DELIVERY_CONFIRMATION'}),
 }
 APPROVAL_KINDS = {'limit-override-approval': 'limit-override', 'amend-item-approval': 'amend-item'}
@@ -77,6 +77,40 @@ def safe_argv(argv) -> list[str]:
         else:
             out.append(_safe_value(given[index - 1] if index and given[index - 1].startswith('--') else '', token))
     return out
+
+
+SUBJECT_KEYS = ('finding_id', 'finding_ids', 'waiver_id', 'proposal_id', 'limit', 'subject_hash', 'observation_hash', 'item_id')
+SUBJECT_FLAGS = ('--finding-id', '--proposal-id', '--limit', '--item')
+
+
+def _find(value, key, depth):
+    if depth < 0:
+        return None
+    if isinstance(value, dict):
+        if key in value and isinstance(value[key], (str, int, list)):
+            return value[key]
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            found = _find(item, key, depth - 1)
+            if found is not None:
+                return found
+    return None
+
+
+def stop_subject(result, argv) -> dict:
+    """What a refusal is about: the finding, waiver, proposal, limit or item it names, in its details or in the command
+    that was refused. Two refusals for different subjects are two approvals; repeats of one are a single approval."""
+    subject = {}
+    for key in SUBJECT_KEYS:
+        found = _find(result, key, 3)
+        if found not in (None, '', []):
+            subject[key] = found
+    tokens = [str(a) for a in argv or []]
+    for flag in SUBJECT_FLAGS:
+        if flag in tokens[:-1]:
+            subject[flag[2:]] = tokens[tokens.index(flag) + 1]
+    return subject
 
 
 def record_stop(root: Path, stop: dict) -> dict:
@@ -332,6 +366,17 @@ def _discarded_in_state(root: Path) -> list:
         return []
 
 
+def _earlier_in_state(root: Path, run_id: str) -> list:
+    """Other runs the control root's state holds (read-only; none when the state or this run is absent). State keeps runs
+    in key order, not start order, so any other run counts: one control root per acceptance run."""
+    try:
+        from .store import read_state
+        ids = list(read_state(root).get('data', {}).get('runs', {}))
+        return [other for other in ids if other != run_id] if run_id in ids else []
+    except Exception:
+        return []
+
+
 def _restarts(root: Path, rows: list, run_id: str) -> tuple:
     """(defects, deviations) for a run that is a restart: another run started earlier in this root, a discarded run."""
     defects, deviations = [], []
@@ -347,6 +392,11 @@ def _restarts(root: Path, rows: list, run_id: str) -> tuple:
                                    'deviation': 'respecification-new-run'})
             else:
                 defects.append(entry)
+    if not defects and not deviations:
+        earlier_in_state = _earlier_in_state(root, run_id)
+        if earlier_in_state:  # a run the telemetry never saw start: a lost measurement must not hide a restart
+            defects.append({'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': 'RUN_RESTARTED',
+                            'earlier_runs': earlier_in_state})
     seen = set()
     for row in rows:
         if _succeeded(row) and _words(row.get('argv')) == ('run', 'discard'):
@@ -377,6 +427,9 @@ DELIVERY_NOTE = ('Delivery approvals are derived from each successful delivery r
 
 
 def _subject(row: dict, entries: list):
+    """The identity a repeated refusal is collapsed on: the recorded subject, else the approval's subject hash."""
+    if isinstance(row.get('subject'), dict) and row['subject']:
+        return json.dumps(row['subject'], sort_keys=True)
     for entry in entries:
         given = (entry.get('inputs') or {}).get('--input')
         if entry.get('kind') == 'human-decision' and isinstance(given, dict) and given.get('subject_hash'):
@@ -407,7 +460,7 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
         if classified['class'] == 'human-approval':
             decision = classified.get('decision')
             item = '(run)' if decision in RUN_LEVEL or not row.get('work_item') else row['work_item']
-            key = (decision, item, _subject(row, _entries(row)))
+            key = (decision, row.get('reason_code'), item, _subject(row, _entries(row)))
             words = frozenset(_words(e.get('argv')) for e in _entries(row) if e.get('kind') == 'human-decision')
             last = counted.get(key)
             if last is not None and not any(_succeeded(r) and _is_human_decision(r, words) for r in rows[last + 1:before]):
@@ -421,6 +474,9 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
                 deviations.append(entry)
         elif classified['class'] == 'defect':
             defects.append(entry)
+        if not attributed and classified['class'] != 'human-approval' and classified['class'] != 'defect':
+            # A stop that cannot be placed in a run fails the report even when it looks recovered.
+            defects.append({**entry, 'class': 'defect', 'defect_kind': 'opaque-error', 'unattributed': True})
         (stops if attributed else unattributed).append(entry)
 
     for index, row in enumerate(sequence):

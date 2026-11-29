@@ -126,6 +126,10 @@ def _measure_cli(parsed, result: dict, result_code: str, started: float, stdout_
     measurement["ts"] = _stop_now()
     if stop:
         measurement.update(reason_code=stop["reason_code"], recovery=stop["recovery"])
+        from workflow_lib.stop_taxonomy import stop_subject
+        subject = stop_subject(result, measurement["argv"])
+        if subject:
+            measurement["subject"] = subject
     record_offload(Path(root_value), measurement)  # a refusal's row carries its code and recovery: that row is the stop
 
 

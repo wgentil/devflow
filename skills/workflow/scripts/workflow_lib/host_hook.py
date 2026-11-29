@@ -49,8 +49,9 @@ def _record_stops(result, context):
         base={'source':'hook','run_id':context.get('run_id'),'binding_id':context.get('binding_id')}
         if result.get('status')=='block':
             recovery=result.get('recovery')
+            from .stop_taxonomy import stop_subject
             record_stop(Path(context['root']),{**base,'reason_code':result.get('reason_code') or 'HOST_CHECK_FAILED',
-                'recovery':recovery if isinstance(recovery,list) else []})
+                'recovery':recovery if isinstance(recovery,list) else [],'subject':stop_subject(result,[]) or None})
         if result.get('advisory'):
             record_stop(Path(context['root']),{**base,'kind':'advisory','reason_code':'SETTINGS_ADVISORY','recovery':[]})
     except Exception:pass
