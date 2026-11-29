@@ -26,6 +26,16 @@ def rule_path(path):
     return os.path.realpath(path).replace('\\', '/').lstrip('/')
 
 
+def documented_rule_path(path):
+    """Claude Code's documented Windows form after `//` (`C:\\Users\\a` -> `c/Users/a`), or None off Windows.
+
+    The exact spelling is pinned by literal strings in test_documented_windows_form_is_added_for_drive_paths."""
+    drive, rest = os.path.splitdrive(os.path.realpath(path))
+    if os.name != 'nt' or len(drive) != 2:
+        return None
+    return drive[0].lower() + rest.replace('\\', '/').rstrip('/')
+
+
 HOSTILE = {'PATH': '/bin', 'HOME': '/home/x', 'LANG': 'C', 'GITHUB_TOKEN': 'secret', 'AWS_SECRET_ACCESS_KEY': 'x',
            'CLAUDE_CODE_EFFORT_LEVEL': 'low', 'CLAUDE_CODE_SUBAGENT_MODEL': 'm', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE': '1'}
 
@@ -50,6 +60,9 @@ class WorkerIsolationTests(unittest.TestCase):
         rules = json.dumps(settings['permissions'])
         self.assertNotIn('./**', rules)
         self.assertIn(rule_path(tempfile.gettempdir()), rules)
+        if documented_rule_path(tempfile.gettempdir()):   # Windows: Claude Code's documented POSIX-normalised form too
+            for tool in ('Read', 'Edit', 'Write'):
+                self.assertIn('%s(//%s/**)' % (tool, documented_rule_path(tempfile.gettempdir())), settings['permissions']['allow'])
         self.assertEqual(settings['permissions']['defaultMode'], 'dontAsk')
         self.assertEqual(settings['permissions']['additionalDirectories'], [])
         self.assertTrue(all(rule.startswith(('Read(//', 'Edit(//', 'Write(//')) for rule in settings['permissions']['allow']))
@@ -165,8 +178,29 @@ class WorkerIsolationTests(unittest.TestCase):
         self.assertIn('Read(//%s/context-artifacts/**)' % control_root, allow)
         self.assertIn('Read(//%s/**)' % other_root, allow)
         writes = [rule for rule in allow if rule.startswith(('Edit(', 'Write('))]
-        self.assertEqual(sorted(writes), sorted(['Edit(//%s/**)' % project, 'Write(//%s/**)' % project]))
+        expected = ['Edit(//%s/**)' % project, 'Write(//%s/**)' % project]
+        documented = {name: documented_rule_path(path) for name, path in
+                      (('control', control), ('other', other), ('project', tempfile.gettempdir()))}
+        if documented['project']:   # Windows: each rule also in Claude Code's documented POSIX-normalised form
+            expected += ['Edit(//%s/**)' % documented['project'], 'Write(//%s/**)' % documented['project']]
+            self.assertIn('Read(//%s/context-artifacts/**)' % documented['control'], allow)
+            self.assertIn('Read(//%s/**)' % documented['other'], allow)
+            self.assertNotIn('Read(//%s/**)' % documented['control'], allow)
+        self.assertEqual(sorted(writes), sorted(expected))
         self.assertNotIn('Read(//%s/**)' % control_root, allow)
+
+    def test_documented_windows_form_is_added_for_drive_paths(self):
+        # Claude Code matches Windows paths in POSIX form: C:\Users\alice becomes /c/Users/alice (rules use //c/...).
+        from workflow_lib.native_models import _path_rules_for
+        self.assertEqual(_path_rules_for('Read', 'C:\\Users\\a\\Temp'),
+                         ['Read(//C:/Users/a/Temp/**)', 'Read(//c/Users/a/Temp/**)'])
+        self.assertEqual(_path_rules_for('Edit', 'D:\\Work'), ['Edit(//D:/Work/**)', 'Edit(//d/Work/**)'])
+        self.assertEqual(_path_rules_for('Read', 'C:\\'), ['Read(//C://**)', 'Read(//c/**)'])
+        # A POSIX path: exactly the one rule it always had.
+        self.assertEqual(_path_rules_for('Read', '/tmp/project'), ['Read(//tmp/project/**)'])
+        self.assertEqual(_path_rules_for('Write', '/c/Users/a'), ['Write(//c/Users/a/**)'])
+        # A UNC path has no drive letter: only the existing form.
+        self.assertEqual(_path_rules_for('Read', '\\\\server\\share\\dir'), ['Read(//server/share/dir/**)'])
 
     def test_probes_use_the_worker_environment(self):
         from workflow_lib import native_models

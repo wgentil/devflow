@@ -3,6 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 import hashlib
 import json
+import ntpath
 import os
 import re
 from pathlib import Path
@@ -259,7 +260,24 @@ class _PinnedHost:
 
 
 def _path_rule(tool,path):
-    return tool+'(//'+os.path.realpath(path).replace('\\','/').lstrip('/')+'/**)'
+    """The permission rules for `path` (realpath'd here); see _path_rules_for."""
+    return _path_rules_for(tool,os.path.realpath(path))
+
+
+def _path_rules_for(tool,resolved):
+    """Claude Code permission rules for an already resolved path: `Tool(//<path>/**)` with forward slashes, as before.
+
+    A drive-letter path (`C:\\Users\\a`) also gets Claude Code's documented form, which matches Windows paths after
+    normalising them to POSIX form (`/c/Users/a`, drive lower-cased): `Tool(//c/Users/a/**)`. A UNC path
+    (`\\\\server\\share`) has no drive letter and gets only the first rule. A POSIX path (which never starts with a
+    drive) gets exactly the one rule it always did."""
+    rules=[tool+'(//'+resolved.replace('\\','/').lstrip('/')+'/**)']
+    drive,rest=ntpath.splitdrive(resolved)
+    # Only `X:` drives: a UNC drive (\\server\share) gets no extra rule, as its normalised form is not documented.
+    if len(drive)==2 and drive[1]==':' and drive[0].isascii() and drive[0].isalpha():
+        tail=rest.replace('\\','/').strip('/')
+        rules.append(tool+'(//'+drive[0].lower()+('/'+tail if tail else '')+'/**)')
+    return rules
 
 
 def worker_environment(environment=None):
@@ -582,7 +600,7 @@ class ClaudeBackend(_PinnedHost):
         agents=rendered['agents'];agents[name]['prompt']='You are the scoped DevFlow actor '+actor+'. Preserve work identity. '+agents[name]['prompt']
         bash=[str(rule) for rule in bash_allowlist] if access=='workspace-write' else []
         tools='' if access=='none' else 'Read,Glob,Grep' if access=='read-only' else 'Read,Glob,Grep,Edit,Write'+(',Bash' if bash else '')
-        permissions={'defaultMode':'dontAsk','additionalDirectories':[],'allow':[_path_rule('Read',self.project)]+[_path_rule('Read',r) for r in read_roots]+([_path_rule('Edit',self.project),_path_rule('Write',self.project)] if access=='workspace-write' else [])}
+        permissions={'defaultMode':'dontAsk','additionalDirectories':[],'allow':[rule for rules in [_path_rule('Read',self.project),*(_path_rule('Read',r) for r in read_roots),*([_path_rule('Edit',self.project),_path_rule('Write',self.project)] if access=='workspace-write' else [])] for rule in rules]}
         settings={'disableAllHooks':True,'permissions':permissions}
         argv=[*self.launch()['argv'],'-p','--setting-sources','','--settings',json.dumps(settings,separators=(',',':')),'--agents',json.dumps(agents,separators=(',',':')),'--agent',name,'--model',resolved['model'],'--effort',resolved['effort'],'--output-format','json','--tools',tools,'--permission-mode','dontAsk','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--no-session-persistence','--disable-slash-commands']
         if bash:argv.extend(['--allowedTools',','.join(f'Bash({rule})' for rule in bash)])
