@@ -19,7 +19,7 @@ from workflow_lib import hardening
 import run as entry
 from commands import harden as harden_command
 import test_subprocess_env_hardening as subprocess_env_tests
-from platform_runners import bare, make_runner
+from platform_runners import bare, make_runner, unreadable_to_others
 
 
 def sha(path):
@@ -107,21 +107,22 @@ class GateRunnerIdentityTests(unittest.TestCase):
         self.seed_repo()
         base = {**os.environ}
         unreadable = self.script(Path(self.temp.name) / 'locked', 'devflow-locked-check', stdout='locked\n')
-        unreadable.chmod(0o111)
-        cases = {'unhashable': (['devflow-locked-check'], f'{unreadable.parent}{os.pathsep}{base["PATH"]}'),
-                 'missing': (['devflow-h1-check'], base['PATH'])}
-        for name, (command, path) in cases.items():
-            with self.subTest(name):
-                self.input.write_text(json.dumps({'run_id': 'run', 'actor_id': 'human',
-                                      'gates': {'security': {'repo_id': 'r', 'command': command}}}))
-                configured = subprocess.run([sys.executable, str(ENTRY), 'harden', 'configure', '--root', str(self.root),
-                                             '--input', str(self.input), '--operation-id', 'config-' + name],
-                                            capture_output=True, text=True, env={**base, 'PATH': path})
-                result = json.loads(configured.stdout)
-                self.assertEqual(result.get('error'), 'GATE_RUNNER_UNRESOLVED', result)
-                self.assertIn('harden configure', result['message'])
-                self.assertIn('resolvable', result['message'])
-                self.assertNotIn('hardening_config', read_state(self.root)['data']['runs']['run'])
+        # chmod 0o111 on POSIX; a byte-range lock on Windows, where chmod cannot take read access away.
+        with unreadable_to_others(unreadable):
+            cases = {'unhashable': (['devflow-locked-check'], f'{unreadable.parent}{os.pathsep}{base["PATH"]}'),
+                     'missing': (['devflow-h1-check'], base['PATH'])}
+            for name, (command, path) in cases.items():
+                with self.subTest(name):
+                    self.input.write_text(json.dumps({'run_id': 'run', 'actor_id': 'human',
+                                          'gates': {'security': {'repo_id': 'r', 'command': command}}}))
+                    configured = subprocess.run([sys.executable, str(ENTRY), 'harden', 'configure', '--root', str(self.root),
+                                                 '--input', str(self.input), '--operation-id', 'config-' + name],
+                                                capture_output=True, text=True, env={**base, 'PATH': path})
+                    result = json.loads(configured.stdout)
+                    self.assertEqual(result.get('error'), 'GATE_RUNNER_UNRESOLVED', result)
+                    self.assertIn('harden configure', result['message'])
+                    self.assertIn('resolvable', result['message'])
+                    self.assertNotIn('hardening_config', read_state(self.root)['data']['runs']['run'])
         later = self.script(Path(self.temp.name) / 'later', 'devflow-h1-check', stdout='other\n')
         result = self.gate(env={**base, 'PATH': f'{later.parent}{os.pathsep}{base["PATH"]}'})
         self.assertNotIn('proof', result)

@@ -4,6 +4,7 @@ POSIX gets a `#!/bin/sh` script. Windows cannot execute one (WinError 193), so i
 launcher pip ships in `pip._vendor.distlib`, followed by a shebang naming the running interpreter and a zip archive
 holding `__main__.py`. This is the layout distlib's `ScriptMaker._write_script` writes for console-script executables.
 """
+import contextlib
 import io
 import os
 import shlex
@@ -32,6 +33,29 @@ def abs_path(posix: str) -> str:
     if os.name != 'nt':
         return posix
     return os.path.join(os.environ.get('SystemDrive', 'C:') + os.sep, *posix.strip('/').split('/'))
+
+
+@contextlib.contextmanager
+def unreadable_to_others(path: Path):
+    """While inside, other processes cannot read `path`, which stays on disk where PATH lookup finds it.
+
+    POSIX: mode 0o111 (execute only). Windows has no execute-only mode (chmod only toggles the read-only flag), so this
+    process holds a mandatory byte-range lock over the whole file instead: another process's read of it fails with
+    ERROR_LOCK_VIOLATION (an OSError). The lock is released on exit so the directory can be removed.
+    """
+    if os.name != 'nt':
+        path.chmod(0o111)
+        yield path
+        return
+    import msvcrt
+    size = max(path.stat().st_size, 1)
+    with open(path, 'rb') as handle:
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, size)
+        try:
+            yield path
+        finally:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, size)
 
 
 def launcher_name() -> str:
@@ -84,9 +108,13 @@ def make_runner(directory: Path, name: str, *, exit_code: int = 0, stdout: str =
     argv0_to: write the path the runner was launched as (argv[0]) to this file.
     touch: create this file when the runner runs.
     salt: vary the bytes without changing behaviour, to model a swapped runner.
+    On Windows a `name` already ending in `.exe` (a path this function returned) names the same file, so passing
+    `runner.name` back rewrites that runner rather than creating `<name>.exe.exe` beside it.
     """
     directory.mkdir(parents=True, exist_ok=True)
     if os.name == 'nt':
+        if name.lower().endswith('.exe'):
+            name = name[:-len('.exe')]
         body = _python_body(exit_code, stdout, passthrough, argv0_to, touch, salt)
         return _build_windows_runner(directory, name, read_launcher(), body)
     lines = ['#!/bin/sh']
