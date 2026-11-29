@@ -365,7 +365,7 @@ class ReleaseDiagnosticsTests(unittest.TestCase):
         text = json.dumps(result['recovery'])
         self.assertNotIn('<rerun>', text)
         self.assertNotIn('<root>', text)
-        self.assertIn(str(root), text)
+        self.assertIn(json.dumps(str(root))[1:-1], text)   # the root as it appears in JSON (Windows escapes its backslashes)
 
 
 if __name__ == '__main__':

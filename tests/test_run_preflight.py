@@ -458,7 +458,8 @@ class PreflightFixRoundTests(PreflightCase):
 
         def receipts():
             return make_receipts(subject(), protection_observations(subject()), live=False)
-        (self.repo / 'tests' / 'test_a.py').write_text('x = 4\n')
+        # LF on every platform: Windows' default core.autocrlf would commit a CRLF file as LF.
+        (self.repo / 'tests' / 'test_a.py').write_text('x = 4\n', newline='\n')
         self.cli('enforcement', 'propose-protected-change', '--root', self.control, '--operation-id', 'proposal',
                  request={'run_id': 'r1', 'record': {'repo_id': 'app'}})
         observation_hash = next(iter(subject()['protected_change_proposals']))

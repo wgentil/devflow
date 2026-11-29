@@ -218,7 +218,7 @@ class ReadLimitRefusalTests(SiteCase):
 
     def test_context_source_over_limit_names_limit(self):
         repo = self.repo({'repository.read_max_bytes': 5000})
-        (repo / 'big.md').write_text('# Big\n' + 'x' * 5000)
+        (repo / 'big.md').write_bytes(b'# Big\n' + b'x' * 5000)   # 5006 bytes on every platform (no CRLF)
         git(repo, 'add', 'big.md')
         git(repo, 'commit', '-q', '-m', 'big')
         from workflow_lib.document_units import select_document_units
