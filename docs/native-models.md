@@ -285,17 +285,22 @@ proposal: GATE-8's single human approval of the exact `proposal_hash` is unchang
 and an agent cannot approve it. That one approval covers item, branch and
 acceptance review, with no further reviewer approval per review.
 
-The reviewer defaults to the implementer's host. It is the first shipped model
-that the binding's cached discovery lists and that differs from the implementer's
-observed model (`different-model`). With no such model it is the implementer's
-model (`same-model`), which is also the fallback when discovery lists nothing;
-Codex ships one model, so same-model applies there until a second one is added.
-If the implementer's model is unknown too, the proposal is refused with a
-`host model-discover --refresh` recovery. A model that discovery did not list is
-never chosen. The proposal and review evidence record `reviewer_independence`
+The reviewer defaults to the implementer's host. Claude's discovery lists no
+models before launch, so its available set is the shipped models (`opus`,
+`sonnet`): an `opus` implementer gets a `sonnet` reviewer and the reverse,
+recorded `different-model`. Where discovery lists models (Codex), the available
+set is the shipped models that discovery also lists. The reviewer is the first
+available model that differs from the implementer's observed model; with none it
+is the implementer's model (`same-model`), which is also the Codex fallback when
+discovery lists nothing. Codex ships one model, so same-model applies there until
+a second one is added. A model that is neither shipped nor discovered is never
+chosen. If the implementer's model is unknown, the selection is recorded
+`same-model` with the rationale "implementer model unknown" (with no available
+model on a listing host, the proposal is refused with a
+`host model-discover --refresh` recovery). The proposal and review evidence record `reviewer_independence`
 (`different-model`, `same-model` or `cross-harness`) and a `rationale`.
 `review.require_different_model` (`docs/devflow-settings.json`, default `false`)
-refuses the same-model case with a recovery that names the setting. Naming a
+refuses the same-model case, and an unknown implementer model, with a recovery that names the setting. Naming a
 `host` that differs from the implementer's is an explicit opt-in and is recorded
 `cross-harness`; it needs a binding on that host already in the run.
 

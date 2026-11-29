@@ -88,9 +88,24 @@ class ShippedReviewerMappingTests(unittest.TestCase):
 
     def test_different_model_recorded_with_rationale(self):
         run = run_with_receipts(('impl', 'older'), ('impl', 'opus'))
-        reviewer, proposal = propose(run, data_for(binding('impl', 'claude')), available=['opus', 'sonnet'])
+        reviewer, proposal = propose(run, data_for(binding('impl', 'claude')), available=[])  # Claude lists no models
         self.assertEqual((reviewer['model'], reviewer['independence']), ('sonnet', 'different-model'))
         self.assertIn('opus', reviewer['rationale'])
+        for implementer, expected in (('sonnet', 'opus'), ('claude-opus-fixture-1', 'sonnet'), ('claude-sonnet-fixture-1', 'opus')):
+            with self.subTest(implementer=implementer):
+                got = select_reviewer(run, 'claude', implementer, [], require_different=False)
+                self.assertEqual((got['model'], got['independence']), (expected, 'different-model'))
+        # Codex lists models: the available set is the shipped models that discovery also lists.
+        two = {'schema_version': 1, 'effort': 'high', 'profile': 'deep-reasoning', 'hosts': {
+            'claude': {'provider': 'anthropic', 'models': ['opus', 'sonnet']},
+            'codex': {'provider': 'openai', 'models': ['gpt-6.1-sol', 'gpt-fixture-2']}}}
+        with patch('workflow_lib.reviewer_selection._mappings', return_value=two):
+            got = select_reviewer(run, 'codex', 'gpt-6.1-sol', ['gpt-6.1-sol', 'gpt-fixture-2'], require_different=False)
+            self.assertEqual((got['model'], got['independence']), ('gpt-fixture-2', 'different-model'))
+            got = select_reviewer(run, 'codex', 'gpt-6.1-sol', ['gpt-6.1-sol'], require_different=False)  # second not discovered
+            self.assertEqual((got['model'], got['independence']), ('gpt-6.1-sol', 'same-model'))
+            got = select_reviewer(run, 'codex', 'gpt-6.1-sol', ['gpt-6.1-sol', 'unshipped'], require_different=False)
+            self.assertEqual(got['model'], 'gpt-6.1-sol')
         self.assertEqual(proposal['reviewer_independence'], 'different-model')
         self.assertEqual(proposal['rationale'], reviewer['rationale'])
         run = auth.record_authorization(run, {'proposal': proposal, 'confirmed_hash': proposal['proposal_hash'], **HUMAN})
@@ -123,7 +138,12 @@ class ShippedReviewerMappingTests(unittest.TestCase):
         self.assertEqual((reviewer['model'], reviewer['independence']), ('gpt-6.1-sol', 'same-model'))
         self.assertEqual(proposal['reviewer_independence'], 'same-model')
         self.assertEqual((reviewer['effort'], reviewer['profile']), ('high', 'deep-reasoning'))
-        # Empty or unavailable discovery: the implementer's own model, never an unlisted one.
+        one = {'schema_version': 1, 'effort': 'high', 'profile': 'deep-reasoning', 'hosts': {
+            'claude': {'provider': 'anthropic', 'models': ['opus']}, 'codex': {'provider': 'openai', 'models': ['gpt-6.1-sol']}}}
+        with patch('workflow_lib.reviewer_selection._mappings', return_value=one):  # a single shipped Claude model
+            got = select_reviewer(run, 'claude', 'opus', [], require_different=False)
+            self.assertEqual((got['model'], got['independence']), ('opus', 'same-model'))
+        # Empty or unavailable Codex discovery: the implementer's own model, never an unlisted one.
         reviewer, _ = propose(run, data, available=[])
         self.assertEqual((reviewer['model'], reviewer['independence']), ('gpt-6.1-sol', 'same-model'))
         self.assertIn('Discovery listed no models', reviewer['rationale'])
@@ -133,7 +153,7 @@ class ShippedReviewerMappingTests(unittest.TestCase):
     def test_unknown_implementer_model_and_empty_discovery_refuses_with_parseable_recovery(self):
         run = run_with_receipts()
         with self.assertRaises(WorkflowError) as caught:
-            propose(run, data_for(binding('impl', 'claude')), available=[])
+            propose(run, data_for(binding('impl', 'codex')), available=[])
         exc = caught.exception
         self.assertEqual(exc.code, 'REVIEW_AUTHORIZATION_BLOCKED')
         self.assertEqual((exc.details['binding_id'], exc.details['revision']), ('impl', 1))
@@ -143,7 +163,21 @@ class ShippedReviewerMappingTests(unittest.TestCase):
         self.assertIn('--refresh', entry['argv'])
         self.assert_entry_parses(entry)
         with self.assertRaises(WorkflowError):  # never a model discovery did not list
-            select_reviewer(run, 'claude', 'opus', ['other-model'], require_different=False)
+            select_reviewer(run, 'codex', 'gpt-6.1-sol', ['other-model'], require_different=False)
+
+    def test_unknown_implementer_model_is_recorded_and_refused_when_different_required(self):
+        run = run_with_receipts()
+        reviewer, proposal = propose(run, data_for(binding('impl', 'claude')), available=[])
+        self.assertEqual(reviewer['independence'], 'same-model')
+        self.assertIn('implementer model unknown', reviewer['rationale'])
+        self.assertEqual(proposal['rationale'], reviewer['rationale'])
+        with self.assertRaises(WorkflowError) as caught:
+            propose(run, data_for(binding('impl', 'claude')), available=[], require=True)
+        self.assertEqual(caught.exception.code, 'REVIEW_AUTHORIZATION_BLOCKED')
+        self.assertEqual(caught.exception.details['setting'], 'review.require_different_model')
+        entry = attach(caught.exception.code, caught.exception.details, CTX)['recovery'][0]
+        self.assertEqual(entry['key'], 'review.require_different_model')
+        self.assert_entry_parses(entry)
 
     def test_require_different_setting_refuses_naming_setting(self):
         run = run_with_receipts(('impl', 'gpt-6.1-sol'))

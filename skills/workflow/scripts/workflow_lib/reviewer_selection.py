@@ -7,6 +7,7 @@ from .releases import PACKAGE_ROOT
 from .store import WorkflowError
 
 SETTING = 'review.require_different_model'
+PRELAUNCH_UNLISTED_HOSTS = {'claude'}  # discovery lists no models before launch
 
 
 @lru_cache(maxsize=1)
@@ -33,37 +34,48 @@ def select_reviewer(run: dict, host: str, implementer_model: str | None, availab
     entry = mapping['hosts'].get(host)
     if not isinstance(run, dict) or entry is None:
         _refuse('No shipped reviewer mapping exists for host ' + repr(host) + '.', host=host)
+    # A host that lists no models before launch (Claude) offers its shipped models; any other host offers the
+    # shipped models its discovery also lists. A model that is neither shipped nor discovered is never chosen.
+    prelaunch = host in PRELAUNCH_UNLISTED_HOSTS
     listed = [m for m in (available or []) if isinstance(m, str)]
-    candidates = [m for m in entry['models'] if m in listed]
+    candidates = list(entry['models']) if prelaunch else [m for m in entry['models'] if m in listed]
     base = {'host': host, 'provider': entry['provider'], 'effort': mapping['effort'], 'profile': mapping['profile']}
     cross = implementer_host is not None and implementer_host != host
 
     def result(model, independence, rationale):
         return {**base, 'model': model, 'independence': independence, 'rationale': rationale}
 
+    def same(model):
+        # Claude reports a concrete model ID for an alias (claude-opus-...): the alias is the implementer's model.
+        return implementer_model is not None and (model == implementer_model
+                                                  or prelaunch and model in implementer_model.lower())
+
     if cross:
         if not candidates:
             _refuse('Discovery lists no shipped model for host ' + host + '; refresh discovery before selecting it.',
                     host=host, discovery='unavailable')
         return result(candidates[0], 'cross-harness',
-                      f'Reviewer host {host} differs from implementer host {implementer_host}; first listed shipped model.')
-    if implementer_model is None and not candidates:
-        _refuse('No listed reviewer model and the implementer model is unknown; refresh host discovery.',
-                host=host, discovery='unavailable')
-    different = [m for m in candidates if m != implementer_model]
-    if different and implementer_model is not None:
-        return result(different[0], 'different-model',
-                      f'{different[0]} is the first listed shipped model that differs from implementer model {implementer_model}.')
+                      f'Reviewer host {host} differs from implementer host {implementer_host}; first available shipped model.')
     if implementer_model is None:
+        if not candidates:
+            _refuse('No listed reviewer model and the implementer model is unknown; refresh host discovery.',
+                    host=host, discovery='unavailable')
+        if require_different:
+            _refuse('The implementer model is unknown, so a different reviewer model cannot be established and '
+                    + SETTING + ' requires one.', setting=SETTING, host=host, blocker_ids=['setting:' + SETTING])
         return result(candidates[0], 'same-model',
-                      'The implementer model is unknown, so independence of model is not established; first listed shipped model.')
-    if available and implementer_model not in listed:
+                      'The implementer model unknown, so independence of model is not established; first available shipped model.')
+    different = [m for m in candidates if not same(m)]
+    if different:
+        return result(different[0], 'different-model',
+                      f'{different[0]} is the first available shipped model that differs from implementer model {implementer_model}.')
+    if not prelaunch and listed and implementer_model not in listed:
         _refuse('Discovery does not list the implementer model or a shipped model for host ' + host + '.',
                 host=host, discovery='unavailable')
     if require_different:
         _refuse('Only one capable model is available and ' + SETTING + ' requires a different one.',
                 setting=SETTING, host=host, blocker_ids=['setting:' + SETTING])
-    why = ('Discovery listed no models, so ' if not listed else 'No other shipped model is listed, so ')
+    why = ('Discovery listed no models, so ' if not listed and not prelaunch else 'No other shipped model is available, so ')
     return result(implementer_model, 'same-model', why + 'the reviewer uses the implementer model ' + implementer_model + ' at the required effort.')
 
 
