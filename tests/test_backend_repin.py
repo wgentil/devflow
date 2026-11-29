@@ -385,7 +385,25 @@ class BackendRepinTests(unittest.TestCase):
                    'current': {'version': '1.1.0', 'sha256': 'c' * 64}, 'identity': {k: new[k] for k in ('path', 'sha256', 'version')}}
         with self.assertRaises(WorkflowError) as caught:
             apply_host_event(state, 'backend-repin', request)
-        self.assertNotEqual(caught.exception.code, 'STALE_STATE')   # the journal retries STALE_STATE; this is not a race
+        self.assertEqual(caught.exception.code, 'BACKEND_PIN_SUPERSEDED')   # not STALE_STATE, which the journal retries
+
+    def test_active_attempt_assesses_the_host_before_refusing(self):
+        self.seed(active=True)
+        self.assertEqual(self.repin_cli()['status'], 'unchanged')                       # nothing changed: the no-op answer
+        write_host(self.codex, '1.0.0', salt='swapped')                                  # a same-version swap: its own refusal
+        native_models._BACKEND_CACHE.clear()
+        with patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spy:
+            error = self.repin_cli(ok=False)
+        self.assertEqual(launched(spy, self.codex), [])
+        self.assertEqual(error['error'], 'ATTEMPT_ACTIVE')                               # same-path sha change: still a candidate
+        self.assertEqual(error['recovery'][0]['argv'][:2], ['run', 'abandon'])
+        other = write_host(self.base / 'elsewhere/codex', '1.1.0')                       # a changed path: terminal
+        self.codex.unlink()
+        native_models._BACKEND_CACHE.clear()
+        with patch.dict(os.environ, {'PATH': str(other.parent) + SYSTEM}):
+            self.env = {**os.environ}
+            error = self.repin_cli(ok=False)
+        self.assert_no_repin_offered(error)
 
     def test_stale_revision_is_refused(self):
         self.seed()
@@ -583,16 +601,61 @@ class AttemptRepinTests(unittest.TestCase):
         self.assertEqual(launched(spy, self.codex), [])
         self.assertNotIn('backend-repin:1', self.receipts())
 
-    def test_next_never_fails_because_a_host_cannot_be_resolved_or_changed_otherwise(self):
+    def assert_terminal_refusal(self, error):
+        self.assertEqual(error['error'], 'WORKER_BACKEND_CHANGED')
+        self.assertIs(error['repinnable'], False)
+        self.assertEqual([entry['argv'][:2] for entry in error['recovery']], [['run', 'start']])
+        for entry in error['recovery']:
+            self.assertNotIn('backend-repin', entry['argv'])
+            self.assertNotIn('abandon', entry['argv'])
+            self.assertNotIn('retry', entry.get('then') or [])
+
+    def test_retry_and_next_refuse_over_a_pin_that_cannot_be_repinned(self):
         token = self.first_attempt()
         self.abandon(token)
-        write_host(self.codex, '1.0.0', broken=True)   # no longer reports a version: not re-pinnable
+        cases = {'same-version swap': lambda: write_host(self.codex, '1.0.0', salt='swapped'),
+                 'unreadable version': lambda: write_host(self.codex, '', broken=True)}
+        for name, change in cases.items():
+            change(); native_models._BACKEND_CACHE.clear()
+            for command in ('retry', 'next'):
+                with self.subTest(case=name, command=command):
+                    error = self.cli('run', command, '--root', self.control, '--run-id', 'flow', '--item', 'W1', ok=False)
+                    self.assert_terminal_refusal(error)
+                    run = self.run_state()['data']['runs']['flow']
+                    self.assertIsNone(run.get('active_attempt'))
+                    self.assertEqual(len(run['items']['W1']['attempts']), 1)
+                    self.assertNotIn('backend-repin:1', self.receipts())
+            self.update_host('1.0.0')
+
+    @unittest.skipIf(os.name == 'nt', 'Windows has no `#!` script or shell-wrapper hosts; its host is a native .exe')
+    def test_next_still_issues_when_the_host_fails_an_identity_check(self):
+        token = self.first_attempt()
+        self.abandon(token)
+        self.codex.write_text('#!/bin/sh\nexec /bin/true "$@"\n', encoding='utf-8'); self.codex.chmod(0o755)   # a wrapper
         native_models._BACKEND_CACHE.clear()
         with patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spy:
-            retry = self.first_attempt('retry')
+            retry = self.first_attempt('retry')   # the invocation refuses NATIVE_UNAVAILABLE; the attempt is not blocked
         self.assertNotEqual(retry, token)
-        self.assertEqual([argv[1:] for argv in launched(spy, self.codex)], [['--version']])
+        self.assertEqual(launched(spy, self.codex), [])
         self.assertNotIn('backend-repin:1', self.receipts())
+
+    def test_a_same_version_swap_mid_attempt_ends_at_a_terminal_refusal(self):
+        from workflow_lib.native_runtime import pin_backend, protected_roots
+        from workflow_lib.recovery import attach
+        token = self.first_attempt()
+        write_host(self.codex, '1.0.0', salt='swapped'); native_models._BACKEND_CACHE.clear()
+        data = self.run_state()['data']
+        run = data['runs']['flow']
+        refused = refusal_code(lambda: pin_backend(native_models.CodexBackend(str(self.repo)), run, 'codex',
+                                                   protected_roots(self.control, data, run)))
+        entries = attach('WORKER_BACKEND_CHANGED', refused.details, {'root': str(self.control), 'run_id': 'flow'})['recovery']
+        abandon, = entries                                  # the refusal before any process cannot tell a swap from an update
+        self.main(*abandon['argv'])
+        error = self.cli(*abandon['then'], ok=False)        # run retry: assessed, refused, no new attempt
+        self.assert_terminal_refusal(error)
+        run = self.run_state()['data']['runs']['flow']
+        self.assertIsNone(run.get('active_attempt'))
+        self.assertEqual([a['token'] for a in run['items']['W1']['attempts']], [token])
 
     def test_mid_attempt_change_recovers_by_abandon_then_retry_with_the_new_identity(self):
         from workflow_lib.native_runtime import pin_backend, protected_roots

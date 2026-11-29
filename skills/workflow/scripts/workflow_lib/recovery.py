@@ -389,6 +389,14 @@ def _worker_backend(details, context):
                     {'--run-id': {'new': True, 'why': 'the native host executable changed within this run'}})]
 
 
+def _pin_superseded(details, context):
+    """Another process re-pinned the host first: the same command re-reads the pin and answers unchanged or re-pins."""
+    ctx = _Ctx(context)
+    return [command(['host', 'backend-repin', '--root', ctx.root, '--binding-id', ctx.binding_id, '--revision', ctx.revision], {},
+                    note='Another process changed the run\'s host pin first; this re-reads the current pin and answers '
+                         '`unchanged` or re-pins what is still an update. Use `host status` for the binding\'s current revision.')]
+
+
 def _run_status(details, context):
     ctx = _Ctx(context)
     return [command(['run', 'status', '--root', ctx.root, '--run-id', ctx.run_id], {})]
@@ -541,7 +549,7 @@ RECOVERY = {
     'PROTECTED_CHANGE_BLOCKED': _protected_change,
     'GATE_RUNNER_CHANGED': _gate_runner,
     'REVIEW_AUTHORIZATION_BLOCKED': _review_authorization,
-    'WORKER_BACKEND_CHANGED': _worker_backend,
+    'WORKER_BACKEND_CHANGED': _worker_backend, 'BACKEND_PIN_SUPERSEDED': _pin_superseded,
     'TEST_EXTENSION_BLOCKED': _extension_blocked,
     'HUMAN_APPROVAL_REQUIRED': _approval_required,
     'HUMAN_APPROVAL_INVALID': _approval_invalid,
@@ -573,7 +581,7 @@ RECOVERY = {
 SCOPES = {'SPEC_NOT_APPROVED': 'spec', 'SPEC_APPROVAL_STALE': 'spec', 'PLAN_STALE': 'plan', 'BINDING_DETACHED': 'binding',
           'TEST_INTEGRITY_BLOCKED': 'test-integrity', 'PROTECTED_CHANGE_BLOCKED': 'protected-change',
           'GATE_RUNNER_CHANGED': 'gate-runner', 'REVIEW_AUTHORIZATION_BLOCKED': 'review-authorization',
-          'WORKER_BACKEND_CHANGED': 'worker-backend', 'SETTINGS_UNAVAILABLE': 'settings'}
+          'WORKER_BACKEND_CHANGED': 'worker-backend', 'BACKEND_PIN_SUPERSEDED': 'worker-backend', 'SETTINGS_UNAVAILABLE': 'settings'}
 
 
 def blocker_ids_for(code, details):

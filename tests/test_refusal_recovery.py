@@ -33,7 +33,7 @@ SAMPLES = {
     'HOOK_INPUT_OVER_LIMIT': {'limit': 'claude_adapter.io_max_bytes', 'measured': 70000, 'source': 'default'},
     'HOOK_OUTPUT_OVER_LIMIT': {'limit': 'claude_adapter.io_max_bytes', 'measured': 70000, 'source': 'default'},
     'TEST_INTEGRITY_BLOCKED': {}, 'PROTECTED_CHANGE_BLOCKED': {}, 'GATE_RUNNER_CHANGED': {},
-    'REVIEW_AUTHORIZATION_BLOCKED': {}, 'WORKER_BACKEND_CHANGED': {},
+    'REVIEW_AUTHORIZATION_BLOCKED': {}, 'WORKER_BACKEND_CHANGED': {}, 'BACKEND_PIN_SUPERSEDED': {},
     'HUMAN_APPROVAL_REQUIRED': {'approval_kind': 'limit-override', 'subject_hash': 'a' * 64},
     'HUMAN_APPROVAL_INVALID': {'approval_kind': 'amend-item', 'subject_hash': 'b' * 64, 'reason': 'ACTOR_MISSING'},
     'TEST_EXTENSION_BLOCKED': {'reason': 'ACTOR_MISSING'},

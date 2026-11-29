@@ -712,10 +712,10 @@ def _shape(identity):
             'shim':[(identity.get('shim') or {}).get('kind'),((identity.get('shim') or {}).get('target') or {}).get('path')]}
 
 
-def assess_repin(root,data,binding):
+def assess_repin(root,data,binding,probe=True):
     """Decide whether the host's executable is an in-place update of the run's pin. Starts no process but the probe.
 
-    Returns {'status': 'unpinned' | 'unchanged' | 'refused' | 'repin', ...}. Resolution (project, control root and
+    Returns {'status': 'unpinned' | 'unchanged' | 'refused' | 'repin' | 'candidate', ...} ('candidate' only with probe=False). Resolution (project, control root and
     registered-repository refusal, wrapper refusal, interpreter rules) and hashing run first and raise their
     NativeError unchanged; the version probe runs only for the same path with a different sha256.
     """
@@ -734,6 +734,7 @@ def assess_repin(root,data,binding):
             return {'status':'refused','details':{**refusal_details(host,pinned,found),'repinnable':False}}
         if identity.get('path')!=pinned.get('path') or identity.get('sha256')==pinned.get('sha256'):return refuse(identity)
         if any(k in pinned and _shape(pinned).get(k)!=_shape(identity).get(k) for k in ('launch','shim')):return refuse(identity)
+        if not probe:return {'status':'candidate','identity':identity}   # same path, new sha256: only the probe can tell more
         version=backend.host_version()  # the pinned backend's own bounded probe, on the argv it resolved
         identity['version']=version
         if not isinstance(version,str) or not isinstance(pinned.get('version'),str) or version==pinned['version']:return refuse(identity)
@@ -743,6 +744,13 @@ def assess_repin(root,data,binding):
                'previous_identity':pair(pinned)}
         return {'status':'repin','event':event}
     finally:backend.close()
+
+
+def repin_refusal(details):
+    """WORKER_BACKEND_CHANGED for a change the re-pin step adjudicated as not re-pinnable (never offers a re-pin)."""
+    return WorkflowError('WORKER_BACKEND_CHANGED','Native host executable changed within this run and is not an update of the pinned '
+        +('one (same version, different sha256, or an unreadable version); ' if details.get('same_path') else 'one (a different path); ')
+        +'start a new run to use it.',details)
 
 
 def repin_backend(root,data,binding):
@@ -796,12 +804,14 @@ def repin_run_backends(root,run_id,run=None):
         if binding['host'] in seen:continue
         seen.add(binding['host'])
         try:
-            event=repin_backend(root,data,binding)
-            if event:done.append(commit_repin(root,event,binding))
-        except NativeError:continue   # an unresolvable or refused host is the next invocation's refusal to report
-        except OSError:continue
+            assessed=assess_repin(root,data,binding)
+            if assessed['status']=='refused':raise repin_refusal(assessed['details'])   # never issue an attempt over it
+            if assessed['status']=='repin':done.append(commit_repin(root,assessed['event'],binding))
         except WorkflowError as exc:
-            if exc.code not in EXPECTED_REPIN_REFUSALS:raise
+            if exc.code=='WORKER_BACKEND_CHANGED':raise
+            if isinstance(exc,NativeError) or exc.code in EXPECTED_REPIN_REFUSALS:continue   # the next invocation reports it
+            raise
+        except OSError:continue
     return done
 
 
@@ -819,21 +829,16 @@ def backend_repin(root,binding_id,revision):
     if parity['status']!='allow':raise WorkflowError('RELEASE_MISMATCH',parity['message'],parity)
     run=data['runs'][binding['run_id']]
     attempt=run.get('active_attempt')
-    if isinstance(attempt,dict) and attempt.get('token'):
-        from .backend_pin import pinned_backend
-        from .recovery import _worker_backend
-        pinned=pinned_backend(run,binding['host']) or {}
-        details={'repinnable':True,'path':pinned.get('path'),'attempt':{'attempt_id':attempt['token'],'item_id':attempt.get('item_id'),'run_id':run.get('id')}}
-        raise WorkflowError('ATTEMPT_ACTIVE','A host is re-pinned between attempts, not inside one; abandon the active attempt, then retry.',
-            {**details,'recovery':_worker_backend(details,{'root':str(root),'run_id':run.get('id'),'binding_id':binding['binding_id'],'revision':binding['revision']})})
-    assessed=assess_repin(root,data,binding)
+    active=isinstance(attempt,dict) and bool(attempt.get('token'))
+    assessed=assess_repin(root,data,binding,probe=not active)   # inside an attempt: path and hash only, no probe
     status=assessed['status']
     if status in {'unpinned','unchanged'}:
         return {'status':status,'host':binding['host'],'binding_id':binding['binding_id'],
                 **({'path':assessed['identity']['path'],'sha256':assessed['identity']['sha256']} if status=='unchanged' else {})}
-    if status=='refused':
-        details=assessed['details']
-        raise WorkflowError('WORKER_BACKEND_CHANGED','Native host executable changed within this run and is not an update of the pinned '
-            +('one (same version, different sha256, or an unknown version); '
-               if details['same_path'] else 'one (a different path); ')+'start a new run to use it.',details)
+    if status=='refused':raise repin_refusal(assessed['details'])
+    if active:   # a possible update: it is re-pinned between attempts, which `run retry` does
+        from .recovery import _worker_backend
+        details={'repinnable':True,'path':assessed['identity']['path'],'attempt':{'attempt_id':attempt['token'],'item_id':attempt.get('item_id'),'run_id':run.get('id')}}
+        raise WorkflowError('ATTEMPT_ACTIVE','A host is re-pinned between attempts, not inside one; abandon the active attempt, then retry.',
+            {**details,'recovery':_worker_backend(details,{'root':str(root),'run_id':run.get('id'),'binding_id':binding['binding_id'],'revision':binding['revision']})})
     return commit_repin(root,assessed['event'],binding)

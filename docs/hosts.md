@@ -207,8 +207,11 @@ only against that receipt and those after it, per host. Never re-pinned, each re
 launch chain, a host inside a protected tree, a wrapper, a bad interpreter, a same-version executable with a different
 sha256 (a swap, not an update) and a version that cannot be read. The refusal that precedes any host process cannot
 learn the version, so it offers `host backend-repin` for a same-path sha256 change; the command itself probes, and
-every refusal it returns offers no re-pin. While an attempt is active the recovery is `run abandon`, then `run retry`
-(which re-pins before it issues the new attempt), and `host backend-repin` refuses with `ATTEMPT_ACTIVE`. Runs
+every refusal it returns offers no re-pin, and `run next` and `run retry` refuse such a change with the same
+`WORKER_BACKEND_CHANGED` instead of issuing an attempt, so a recovery never loops. While an attempt is active the recovery
+is `run abandon`, then `run retry` (which re-pins before it issues the new attempt); `host backend-repin` assesses the
+host first (path and hash, no probe) and refuses a possible update with `ATTEMPT_ACTIVE`. If another process re-pins
+first, the command refuses with `BACKEND_PIN_SUPERSEDED`: run it again. Runs
 recorded before this release replay unchanged: their receipts are all invocation receipts, and the pin is the first.
 
 The Codex app-server gets the minimal environment plus, when set, CODEX_HOME,

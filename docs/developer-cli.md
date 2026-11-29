@@ -541,7 +541,8 @@ host process before the host passes the project, control-root, repository, wrapp
 that fails one raises `NATIVE_UNAVAILABLE`); then it runs the bounded `--version` probe and journals a `backend-repin`
 event and the run receipt `backend-repin:<n>`. It answers `unchanged` or `unpinned` when there is nothing to do, refuses
 with `ATTEMPT_ACTIVE` while an attempt is active (recovery: `run abandon`, then `run retry`), and refuses any other
-change with `WORKER_BACKEND_CHANGED` and no re-pin recovery. `run next` and `run retry` run it for the run's active
+change with `WORKER_BACKEND_CHANGED` and no re-pin recovery. `BACKEND_PIN_SUPERSEDED` means another process re-pinned the host first;
+run the command again. `run next` and `run retry` run it for the run's active
 bindings before issuing an attempt.
 
 `host check --root <control> --binding-id <id> --task-id <actual-host-task-id>`
