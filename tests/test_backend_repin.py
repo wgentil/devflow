@@ -332,7 +332,10 @@ class BackendRepinTests(unittest.TestCase):
 
     def test_changed_launch_shape_refusal_never_offers_the_repin(self):
         prior = self.pinned()
-        shaped = {**prior, 'launch': [{'path': '/another/interpreter', 'sha256': 'e' * 64}, *prior['launch'][1:]]}
+        # POSIX pins a `#!` host as [interpreter, script]; Windows pins a native .exe with no `launch` at all. Either
+        # way the prior then names a launch shape the current identity does not have.
+        launch = prior.get('launch') or []
+        shaped = {**prior, 'launch': [{'path': '/another/interpreter', 'sha256': 'e' * 64}, *launch[1:]]}
         self.seed(prior=shaped)
         self.install('1.1.0')
         self.assert_no_repin_offered(self.repin_cli(ok=False))
