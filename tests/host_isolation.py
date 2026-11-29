@@ -45,9 +45,23 @@ def _resolved(candidate, env):
 
 def _under(path, directory):
     try:
-        return os.path.commonpath([os.path.realpath(path), os.path.realpath(directory)]) == os.path.realpath(directory)
+        directory = os.path.realpath(directory)
+        common = os.path.commonpath([os.path.realpath(path), directory])
+        return os.path.normcase(common) == os.path.normcase(directory)   # Windows paths compare case-insensitively
     except ValueError:
         return False
+
+
+def _first_argument(argv):
+    """argv[0]. On Windows `subprocess.Popen` audits the command line as one string (list2cmdline joined it), and the
+    program CreateProcess starts is its first token: a quoted run up to the closing quote, else up to the first space."""
+    if not isinstance(argv, (str, bytes)):
+        return argv[0]
+    text = os.fsdecode(argv).lstrip()
+    if text.startswith('"'):
+        end = text.find('"', 1)
+        return text[1:end] if end != -1 else text[1:]
+    return text.split(None, 1)[0] if text else ''
 
 
 def _audit(event, args):
@@ -59,7 +73,7 @@ def _audit(event, args):
         env = env if isinstance(env, dict) else None
         names = [executable] if executable else []
         if argv:
-            names.append(argv[0])
+            names.append(_first_argument(argv))
         for name in names:
             if _stem(name) not in HOSTS:
                 continue
