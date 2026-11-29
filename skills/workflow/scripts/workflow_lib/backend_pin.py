@@ -54,3 +54,12 @@ def refusal_details(host, prior, identity):
     return {'host': host, 'path': identity.get('path'), 'same_path': same_path, 'version_same': version_same,
             'repinnable': bool(same_path and sha_differs and not version_same),
             'previous': pair(prior), 'current': pair(identity)}
+
+
+def next_receipt_id(run):
+    """The first `backend-repin:<n>` id no receipt holds, counting from the re-pins already recorded."""
+    receipts = (run or {}).get('model_receipts', {})
+    number = repin_count(run) + 1
+    while '%s:%d' % (REPIN, number) in receipts:
+        number += 1
+    return '%s:%d' % (REPIN, number)

@@ -536,11 +536,13 @@ not caller model claims; file receipt names invocation_id and stage.
 run attempts. All three mutations require explicit operation IDs.
 
 `host backend-repin --root <control> --binding-id <id> --revision <n>` re-pins the run's pin for the binding's host
-when its executable was updated in place (same resolved path, new sha256 and version). It starts no host process before
-the host passes the project, control-root, repository, wrapper and interpreter checks; then it runs the bounded
-`--version` probe and journals a `backend-repin` event and the run receipt `backend-repin:<n>`. It answers
-`unchanged` or `unpinned` when there is nothing to do, and refuses with `WORKER_BACKEND_CHANGED` for any other change.
-`run next` and `run retry` run it for the run's active bindings before issuing an attempt.
+when its executable was updated in place (same resolved path, new sha256 and version), between attempts. It starts no
+host process before the host passes the project, control-root, repository, wrapper and interpreter checks (a host
+that fails one raises `NATIVE_UNAVAILABLE`); then it runs the bounded `--version` probe and journals a `backend-repin`
+event and the run receipt `backend-repin:<n>`. It answers `unchanged` or `unpinned` when there is nothing to do, refuses
+with `ATTEMPT_ACTIVE` while an attempt is active (recovery: `run abandon`, then `run retry`), and refuses any other
+change with `WORKER_BACKEND_CHANGED` and no re-pin recovery. `run next` and `run retry` run it for the run's active
+bindings before issuing an attempt.
 
 `host check --root <control> --binding-id <id> --task-id <actual-host-task-id>`
 returns allow/block/inactive with compact reason codes and evidence references.

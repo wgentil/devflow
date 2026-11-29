@@ -256,6 +256,20 @@ class RefusalRecoveryTests(RecoveryBase):
             for entry in entries:
                 self.assert_entry_parses(entry)
 
+    def test_worker_backend_recovery_inside_an_attempt_is_abandon_then_retry(self):
+        details = {'host': 'codex', 'path': '/opt/host/bin/codex', 'same_path': True, 'version_same': False, 'repinnable': True,
+                   'previous': {'version': '1.0.0', 'sha256': 'a' * 64}, 'current': {'sha256': 'b' * 64},
+                   'attempt': {'attempt_id': 'tok', 'item_id': 'W1', 'run_id': 'run'}}
+        entries = recovery_for('WORKER_BACKEND_CHANGED', details, CTX)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]['argv'][:2], ['run', 'abandon'])
+        self.assertEqual(entries[0]['then'][:2], ['run', 'retry'])
+        self.assertNotIn('backend-repin', entries[0]['argv'] + entries[0]['then'])
+        self.assert_entry_parses(entries[0])
+        # A refusal that is not re-pinnable never gets it, active attempt or not.
+        entries = recovery_for('WORKER_BACKEND_CHANGED', {**details, 'repinnable': False}, CTX)
+        self.assertEqual(entries[0]['argv'][:2], ['run', 'start'])
+
     def test_limit_recovery_shapes(self):
         above = recovery_for('LIMIT_ABOVE_EFFECTIVE', SAMPLES['LIMIT_ABOVE_EFFECTIVE'], CTX)
         self.assertEqual([e['kind'] for e in above], ['human-decision', 'command'])

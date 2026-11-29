@@ -112,6 +112,9 @@ def require_stable_backend(run,host,identity):
         keys=[k for k in ('path','sha256','version') if k in identity or k!='version']+[k for k in ('launch','shim') if k in prior]
         if any(prior.get(k)!=identity.get(k) for k in keys):
             details=refusal_details(host,prior,identity)
+            attempt=run.get('active_attempt') if isinstance(run,dict) else None
+            if isinstance(attempt,dict) and attempt.get('token'):
+                details['attempt']={'attempt_id':attempt['token'],'item_id':attempt.get('item_id'),'run_id':run.get('id')}
             raise WorkflowError('WORKER_BACKEND_CHANGED','Native host executable changed within this run; '
                 +('re-pin it with `host backend-repin`' if details['repinnable'] else 'start a new run')+' to use it.',details)
 
@@ -726,13 +729,14 @@ def assess_repin(root,data,binding):
         launch=backend.launch();identity=dict(launch['identity'])
         keys=['path','sha256']+[k for k in ('launch','shim') if k in pinned]
         if all(pinned.get(k)==identity.get(k) for k in keys):return {'status':'unchanged','identity':identity}
-        refused={'status':'refused','details':refusal_details(host,pinned,identity)}
-        if identity.get('path')!=pinned.get('path') or identity.get('sha256')==pinned.get('sha256'):return refused
-        if any(k in pinned and _shape(pinned).get(k)!=_shape(identity).get(k) for k in ('launch','shim')):return refused
+        def refuse(found):
+            # The step has adjudicated: whatever it refuses is never offered the re-pin again (no recovery loop).
+            return {'status':'refused','details':{**refusal_details(host,pinned,found),'repinnable':False}}
+        if identity.get('path')!=pinned.get('path') or identity.get('sha256')==pinned.get('sha256'):return refuse(identity)
+        if any(k in pinned and _shape(pinned).get(k)!=_shape(identity).get(k) for k in ('launch','shim')):return refuse(identity)
         version=backend.host_version()  # the pinned backend's own bounded probe, on the argv it resolved
         identity['version']=version
-        refused['details']=refusal_details(host,pinned,identity)
-        if not isinstance(version,str) or not isinstance(pinned.get('version'),str) or version==pinned['version']:return refused
+        if not isinstance(version,str) or not isinstance(pinned.get('version'),str) or version==pinned['version']:return refuse(identity)
         event={'binding_id':binding['binding_id'],'revision':binding['revision'],'host':host,'path':identity['path'],
                'previous':{'version':pinned['version'],'sha256':pinned['sha256']},
                'current':{'version':version,'sha256':identity['sha256']},'identity':identity,
@@ -754,13 +758,22 @@ def repin_backend(root,data,binding):
 
 
 def commit_repin(root,event,binding):
-    """Record one re-pin event; the operation ID names the pin it replaces, so a repeated re-pin replays."""
-    from .backend_pin import repin_count
+    """Record one re-pin event under the next free `backend-repin:<n>` receipt id.
+
+    The operation ID names the pin it replaces, so a repeated re-pin replays; the receipt id reported is the one
+    the reducer committed.
+    """
+    from .backend_pin import next_receipt_id
     state=read_host(root,binding_id=binding['binding_id'])
-    count=repin_count(state['data']['runs'][binding['run_id']])+1
-    identifier='backend-repin:%s:%d:%s'%(binding['binding_id'],count,event['current']['sha256'][:16])
+    receipt_id=next_receipt_id(state['data']['runs'][binding['run_id']])
+    event={**event,'receipt_id':receipt_id}
+    identifier='backend-repin:%s:%s:%s'%(binding['binding_id'],receipt_id.rpartition(':')[2],event['current']['sha256'][:16])
     receipt=_commit(root,identifier,'backend-repin',event,binding)
-    return {'status':'repinned','operation_id':identifier,'receipt_id':'backend-repin:%d'%count,'event':event,'receipt':receipt}
+    return {'status':'repinned','operation_id':identifier,'receipt_id':receipt['receipt_id'],'event':event,'receipt':receipt}
+
+
+# Refusals of the re-pin itself that leave the run as it was: another process re-pinned first, or a worker is active.
+EXPECTED_REPIN_REFUSALS={'BACKEND_PIN_SUPERSEDED','NATIVE_INVOCATION_ACTIVE','ATTEMPT_ACTIVE'}
 
 
 def repin_run_backends(root,run_id,run=None):
@@ -785,7 +798,10 @@ def repin_run_backends(root,run_id,run=None):
         try:
             event=repin_backend(root,data,binding)
             if event:done.append(commit_repin(root,event,binding))
-        except (NativeError,WorkflowError,OSError):continue
+        except NativeError:continue   # an unresolvable or refused host is the next invocation's refusal to report
+        except OSError:continue
+        except WorkflowError as exc:
+            if exc.code not in EXPECTED_REPIN_REFUSALS:raise
     return done
 
 
@@ -801,6 +817,15 @@ def backend_repin(root,binding_id,revision):
     binding=validate_binding(data,binding_id,revision)
     parity=check_release(binding['release'],release_descriptor(),1,binding=binding)
     if parity['status']!='allow':raise WorkflowError('RELEASE_MISMATCH',parity['message'],parity)
+    run=data['runs'][binding['run_id']]
+    attempt=run.get('active_attempt')
+    if isinstance(attempt,dict) and attempt.get('token'):
+        from .backend_pin import pinned_backend
+        from .recovery import _worker_backend
+        pinned=pinned_backend(run,binding['host']) or {}
+        details={'repinnable':True,'path':pinned.get('path'),'attempt':{'attempt_id':attempt['token'],'item_id':attempt.get('item_id'),'run_id':run.get('id')}}
+        raise WorkflowError('ATTEMPT_ACTIVE','A host is re-pinned between attempts, not inside one; abandon the active attempt, then retry.',
+            {**details,'recovery':_worker_backend(details,{'root':str(root),'run_id':run.get('id'),'binding_id':binding['binding_id'],'revision':binding['revision']})})
     assessed=assess_repin(root,data,binding)
     status=assessed['status']
     if status in {'unpinned','unchanged'}:

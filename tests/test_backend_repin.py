@@ -86,13 +86,16 @@ class BackendRepinTests(unittest.TestCase):
             native_models._BACKEND_CACHE.clear()
         return self._pinned
 
-    def seed(self, prior=None, role='implementer', extra_bindings=()):
+    def seed(self, prior=None, role='implementer', extra_bindings=(), active=False, receipts=None):
         state = host_state(str(self.project))
         apply_host_event(state, 'attach', attachment(str(self.project), role=role) if role == 'implementer' else attachment(str(self.project)))
         for binding in extra_bindings:
             apply_host_event(state, 'attach', binding)
         run = state['runs']['run']
-        run.setdefault('model_receipts', {})['earlier'] = {'backend': prior or self.pinned(), 'scope': {}}
+        if not active:
+            run['active_attempt'] = None   # a re-pin happens between attempts
+        run.setdefault('model_receipts', {}).update(receipts or {})
+        run['model_receipts']['earlier'] = {'backend': prior or self.pinned(), 'scope': {}}
         transact(self.root, 0, 'seed', {'kind': 'fixture', 'payload': state})
         return state
 
@@ -162,7 +165,7 @@ class BackendRepinTests(unittest.TestCase):
         run = self.data()['runs']['run']
         self.assertEqual(list(self.data()['runs']), ['run'])
         self.assertEqual(run['status'], before['runs']['run']['status'])
-        self.assertEqual(run['active_attempt'], before['runs']['run']['active_attempt'])
+        self.assertIsNone(run['active_attempt'])
         self.assertEqual(run['items'], before['runs']['run']['items'])
         self.assertIn('earlier', run['model_receipts'])    # nothing rewritten; the re-pin is one added receipt
         self.assertEqual(self.pin()['version'], '1.1.0')
@@ -189,6 +192,7 @@ class BackendRepinTests(unittest.TestCase):
     def test_reviewer_binding_can_repin_its_host(self):
         state = host_state(str(self.project))
         state['runs']['run']['review_packages'] = {'pkg': {'role': 'item', 'package_hash': 'pkg'}}
+        state['runs']['run']['active_attempt'] = None
         apply_host_event(state, 'attach', attachment(str(self.project)))
         apply_host_event(state, 'attach', attachment(str(self.project), binding_id='review', session_id='rs', actor_id='reviewer',
                                                       role='item-reviewer', item_id='W1', package_hash='pkg'))
@@ -213,14 +217,15 @@ class BackendRepinTests(unittest.TestCase):
     def test_changed_path_project_host_wrapper_or_bad_interpreter_not_repinned(self):
         self.seed()
         usr = SYSTEM
-        cases = {}
+        cases, spied = {}, {}
 
         def attempt(name, path, expected):
             native_models._BACKEND_CACHE.clear()
-            with patch.dict(os.environ, {'PATH': path}):
+            with patch.dict(os.environ, {'PATH': path}), patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spy:
                 repinned = self.repin_attempt()
                 refusal = refusal_code(self.pin)
             cases[name] = (repinned, refusal.code if refusal else None, expected)
+            spied[name] = launched(spy, self.codex)
 
         other = self.install('1.1.0', self.base / 'elsewhere/codex')              # a different resolved path
         self.codex.unlink()
@@ -239,6 +244,7 @@ class BackendRepinTests(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertIsNone(repinned)
                 self.assertEqual(code, expected)
+                self.assertEqual(spied[name], [], 'no host process starts for a case that is not re-pinned')
         self.assertNotIn('backend-repin:1', self.receipts())
 
     @unittest.skipIf(os.name == 'nt', 'Windows has no `#!` script or shell-wrapper hosts; its host is a native .exe')
@@ -251,9 +257,10 @@ class BackendRepinTests(unittest.TestCase):
                 script.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8'); script.chmod(0o755)
                 self.codex.write_text('#!%s\nprint("codex-cli 1.1.0")\n' % script, encoding='utf-8')
             native_models._BACKEND_CACHE.clear()
-            with self.subTest(case=name):
+            with self.subTest(case=name), patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spy:
                 self.assertIsNone(self.repin_attempt())
                 self.assertEqual(refusal_code(self.pin).code, 'NATIVE_UNAVAILABLE')
+                self.assertEqual(launched(spy, self.codex), [])
         self.assertNotIn('backend-repin:1', self.receipts())
 
     def repin_attempt(self):
@@ -304,6 +311,140 @@ class BackendRepinTests(unittest.TestCase):
         write_host(self.codex, '', broken=True)
         native_models._BACKEND_CACHE.clear()
         self.assertIsNone(self.repin_attempt())
+
+    # -- fix round 1 ---------------------------------------------------------------------------------------------------
+
+    def assert_no_repin_offered(self, error):
+        self.assertEqual(error['error'], 'WORKER_BACKEND_CHANGED')
+        self.assertIs(error['repinnable'], False)
+        self.assertTrue(error['recovery'])
+        for entry in error['recovery']:
+            self.assertNotIn('backend-repin', entry['argv'])
+            self.assertNotIn('backend-repin', entry.get('then') or [])
+        self.assertNotIn('backend-repin:1', self.receipts())
+
+    def test_unreadable_new_version_refusal_never_offers_the_repin(self):
+        self.seed()
+        write_host(self.codex, '', broken=True)     # the probe cannot read a version
+        native_models._BACKEND_CACHE.clear()
+        self.assertTrue(refusal_code(self.pin).details['repinnable'])   # the pre-process refusal cannot know
+        self.assert_no_repin_offered(self.repin_cli(ok=False))
+
+    def test_changed_launch_shape_refusal_never_offers_the_repin(self):
+        prior = self.pinned()
+        shaped = {**prior, 'launch': [{'path': '/another/interpreter', 'sha256': 'e' * 64}, *prior['launch'][1:]]}
+        self.seed(prior=shaped)
+        self.install('1.1.0')
+        self.assert_no_repin_offered(self.repin_cli(ok=False))
+
+    def test_unreadable_pinned_version_refusal_never_offers_the_repin(self):
+        prior = {k: v for k, v in self.pinned().items() if k != 'version'}
+        self.seed(prior=prior)
+        self.install('1.1.0')
+        self.assert_no_repin_offered(self.repin_cli(ok=False))
+
+    def test_repin_never_overwrites_an_occupied_receipt_id(self):
+        taken = {'invocation_id': 'backend-repin:1', 'status': 'completed', 'scope': {}}
+        state = self.seed(receipts={'backend-repin:1': taken})
+        new = {**self.pinned(), 'sha256': 'c' * 64, 'version': '1.1.0'}
+        request = {'binding_id': 'b1', 'revision': 1, 'host': 'codex', 'path': new['path'], 'receipt_id': 'backend-repin:1',
+                   'previous': {'version': '1.0.0', 'sha256': self.pinned()['sha256']},
+                   'current': {'version': '1.1.0', 'sha256': 'c' * 64}, 'identity': {k: new[k] for k in ('path', 'sha256', 'version')}}
+        with self.assertRaises(WorkflowError):
+            apply_host_event(state, 'backend-repin', request)
+        self.assertEqual(state['runs']['run']['model_receipts']['backend-repin:1'], taken)
+        # Without a named id the reducer takes the next free one and still never reuses an occupied one.
+        apply_host_event(state, 'backend-repin', {k: v for k, v in request.items() if k != 'receipt_id'})
+        receipts = state['runs']['run']['model_receipts']
+        self.assertEqual(receipts['backend-repin:1'], taken)
+        self.assertEqual(receipts['backend-repin:2']['kind'], 'backend-repin')
+
+    def test_command_picks_the_next_free_receipt_id(self):
+        taken = {'invocation_id': 'backend-repin:1', 'status': 'completed', 'scope': {}}
+        self.seed(receipts={'backend-repin:1': taken})
+        self.install('1.1.0')
+        result = self.repin_cli()
+        self.assertEqual(result['receipt_id'], 'backend-repin:2')
+        receipts = self.receipts()
+        self.assertEqual(receipts['backend-repin:1'], taken)
+        self.assertEqual(receipts['backend-repin:2']['kind'], 'backend-repin')
+        self.assertEqual(self.pin()['version'], '1.1.0')
+
+    def test_model_receipt_refuses_the_reserved_repin_prefix(self):
+        state = self.seed(active=True)
+        with self.assertRaises(WorkflowError):
+            apply_host_event(state, 'model-receipt', {'binding_id': 'b1', 'revision': 1, 'receipt': {
+                'invocation_id': 'backend-repin:9', 'stage': 'implementation'}})
+        self.assertNotIn('backend-repin:9', state['runs']['run']['model_receipts'])
+
+    def test_superseded_repin_is_refused_without_retries(self):
+        state = self.seed()
+        new = {**self.pinned(), 'sha256': 'c' * 64, 'version': '1.1.0'}
+        request = {'binding_id': 'b1', 'revision': 1, 'host': 'codex', 'path': new['path'],
+                   'previous': {'version': '0.9.0', 'sha256': 'd' * 64},
+                   'current': {'version': '1.1.0', 'sha256': 'c' * 64}, 'identity': {k: new[k] for k in ('path', 'sha256', 'version')}}
+        with self.assertRaises(WorkflowError) as caught:
+            apply_host_event(state, 'backend-repin', request)
+        self.assertNotEqual(caught.exception.code, 'STALE_STATE')   # the journal retries STALE_STATE; this is not a race
+
+    def test_stale_revision_is_refused(self):
+        self.seed()
+        self.install('1.1.0')
+        error = self.cli('host', 'backend-repin', '--root', self.root, '--binding-id', 'b1', '--revision', 2, ok=False)
+        self.assertEqual(error['error'], 'STALE_BINDING')
+        self.assertNotIn('backend-repin:1', self.receipts())
+
+    def test_a_codex_repin_leaves_the_claude_pin_alone(self):
+        from workflow_lib.backend_pin import pinned_backend
+        from workflow_lib.native_runtime import require_stable_backend
+        claude = {'path': '/fixture/bin/claude', 'sha256': 'f' * 64, 'version': '2.0.0', 'host': 'claude'}
+        self.seed(receipts={'earlier-claude': {'backend': claude, 'scope': {}}})
+        self.install('1.1.0')
+        self.repin_cli()
+        run = self.data()['runs']['run']
+        self.assertEqual(pinned_backend(run, 'claude'), claude)
+        self.assertEqual(pinned_backend(run, 'codex')['version'], '1.1.0')
+        require_stable_backend(run, 'claude', {k: claude[k] for k in ('path', 'sha256')})
+        with self.assertRaises(WorkflowError):
+            require_stable_backend(run, 'claude', {'path': claude['path'], 'sha256': '0' * 64})
+
+    def test_earlier_journal_replays_unchanged_through_the_reducers(self):
+        # A pre-release journal (invocation receipts only) replays to the same state, and its pin is still the first.
+        from workflow_lib import store
+        from workflow_lib.native_runtime import require_stable_backend
+        seeded = host_state(str(self.project))
+        apply_host_event(seeded, 'attach', attachment(str(self.project)))
+        seeded['runs']['run']['model_receipts'] = {'first': {'backend': self.pinned(), 'scope': {}},
+                                                   'second': {'backend': self.pinned(), 'scope': {}}}
+        events = [{'id': 'seed', 'kind': 'fixture', 'payload': seeded}]
+        states = []
+        for _ in range(2):
+            state = store._empty()
+            for event in events:
+                store._apply_event(state, event)
+            states.append(state)
+        self.assertEqual(states[0]['data'], states[1]['data'])
+        run = states[0]['data']['runs']['run']
+        self.assertEqual(list(run['model_receipts']), ['first', 'second'])
+        current = {k: v for k, v in self.pinned().items() if k not in ('version', 'host')}
+        require_stable_backend(run, 'codex', current)
+        with self.assertRaises(WorkflowError):
+            require_stable_backend(run, 'codex', {**current, 'sha256': '0' * 64})
+
+    def test_active_attempt_blocks_the_repin_and_recovery_is_abandon_then_retry(self):
+        self.seed(active=True)
+        self.install('1.1.0')
+        error = self.repin_cli(ok=False)
+        self.assertEqual(error['error'], 'ATTEMPT_ACTIVE')
+        self.assertNotIn('backend-repin:1', self.receipts())
+        abandon, = error['recovery']
+        self.assertEqual(abandon['argv'][:2], ['run', 'abandon'])
+        self.assertEqual(abandon['then'][:2], ['run', 'retry'])
+        self.assertEqual(abandon['argv'][abandon['argv'].index('--attempt-id') + 1], 't')
+        self.assertEqual(abandon['then'][abandon['then'].index('--item') + 1], 'W1')
+        parser = __import__('run').build_parser()
+        for argv in (abandon['argv'], abandon['then']):
+            parser.parse_args(argv)
 
     # -- reducer and readers ---------------------------------------------------------------------------------------------
 
@@ -394,14 +535,34 @@ class AttemptRepinTests(unittest.TestCase):
         write_host(self.codex, version)
         native_models._BACKEND_CACHE.clear()
 
+    def main(self, *args):
+        """The CLI in this process, so a Popen spy sees every host the command starts."""
+        import contextlib
+        import io
+        import run as devflow_run
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            devflow_run.main([str(a) for a in args])
+        return json.loads(out.getvalue())
+
+    def first_attempt(self, command='next'):
+        return self.main('run', command, '--root', self.control, '--run-id', 'flow', '--item', 'W1')['attempt_id']
+
+    def abandon(self, token):
+        self.main('run', 'abandon', '--root', self.control, '--run-id', 'flow', '--attempt-id', token)
+
+    def receipts(self):
+        return self.run_state()['data']['runs']['flow']['model_receipts']
+
     def test_retry_repins_an_updated_host_before_issuing_the_attempt(self):
-        token = self.cli('run', 'next', '--root', self.control, '--run-id', 'flow', '--item', 'W1')['attempt_id']
-        self.cli('run', 'abandon', '--root', self.control, '--run-id', 'flow', '--attempt-id', token)
+        token = self.first_attempt()
+        self.abandon(token)
         old_sha = sha(self.codex)
         self.update_host()
-        with patch.object(subprocess, 'Popen', wraps=subprocess.Popen):
-            retry = self.cli('run', 'retry', '--root', self.control, '--run-id', 'flow', '--item', 'W1')
-        self.assertNotEqual(retry['attempt_id'], token)
+        with patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spy:
+            retry = self.first_attempt('retry')
+        self.assertNotEqual(retry, token)
+        self.assertEqual([argv[1:] for argv in launched(spy, self.codex)], [['--version']])   # the one bounded probe
         state = self.run_state()
         receipt = state['data']['runs']['flow']['model_receipts']['backend-repin:1']
         self.assertEqual((receipt['previous']['version'], receipt['backend']['version']), ('1.0.0', '1.1.0'))
@@ -409,20 +570,64 @@ class AttemptRepinTests(unittest.TestCase):
         order = [event['kind'] for _, event in sorted(state['operations'].items(), key=lambda row: row[1]['sequence'])]
         self.assertLess(order.index('domain.host.backend-repin'), len(order) - 1 - order[::-1].index('run.attempt.issued'))
 
+    def test_next_repins_an_updated_host_before_issuing_the_attempt(self):
+        self.update_host()
+        token = self.first_attempt('next')
+        self.assertTrue(token)
+        self.assertEqual(self.receipts()['backend-repin:1']['backend']['version'], '1.1.0')
+
     def test_next_with_an_unchanged_host_records_no_repin_and_starts_no_host(self):
         with patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spy:
-            token = self.cli('run', 'next', '--root', self.control, '--run-id', 'flow', '--item', 'W1')['attempt_id']
+            token = self.first_attempt()
         self.assertTrue(token)
-        self.assertNotIn('backend-repin:1', self.run_state()['data']['runs']['flow']['model_receipts'])
+        self.assertEqual(launched(spy, self.codex), [])
+        self.assertNotIn('backend-repin:1', self.receipts())
 
     def test_next_never_fails_because_a_host_cannot_be_resolved_or_changed_otherwise(self):
-        token = self.cli('run', 'next', '--root', self.control, '--run-id', 'flow', '--item', 'W1')['attempt_id']
-        self.cli('run', 'abandon', '--root', self.control, '--run-id', 'flow', '--attempt-id', token)
+        token = self.first_attempt()
+        self.abandon(token)
         write_host(self.codex, '1.0.0', broken=True)   # no longer reports a version: not re-pinnable
         native_models._BACKEND_CACHE.clear()
-        retry = self.cli('run', 'retry', '--root', self.control, '--run-id', 'flow', '--item', 'W1')
-        self.assertNotEqual(retry['attempt_id'], token)
-        self.assertNotIn('backend-repin:1', self.run_state()['data']['runs']['flow']['model_receipts'])
+        with patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spy:
+            retry = self.first_attempt('retry')
+        self.assertNotEqual(retry, token)
+        self.assertEqual([argv[1:] for argv in launched(spy, self.codex)], [['--version']])
+        self.assertNotIn('backend-repin:1', self.receipts())
+
+    def test_mid_attempt_change_recovers_by_abandon_then_retry_with_the_new_identity(self):
+        from workflow_lib.native_runtime import pin_backend, protected_roots
+        from workflow_lib.recovery import attach
+        token = self.first_attempt()
+        self.update_host()
+        data = self.run_state()['data']
+        run = data['runs']['flow']
+        refused = refusal_code(lambda: pin_backend(native_models.CodexBackend(str(self.repo)), run, 'codex',
+                                                   protected_roots(self.control, data, run)))
+        self.assertEqual(refused.code, 'WORKER_BACKEND_CHANGED')
+        context = {'root': str(self.control), 'run_id': 'flow', 'binding_id': 'b1', 'revision': 1}
+        entries = attach('WORKER_BACKEND_CHANGED', refused.details, context)['recovery']
+        abandon, = entries
+        self.assertEqual(abandon['argv'][:2], ['run', 'abandon'])
+        self.assertEqual(abandon['argv'][abandon['argv'].index('--attempt-id') + 1], token)
+        self.assertEqual(abandon['then'][:2], ['run', 'retry'])
+        import run as devflow_run
+        parser = devflow_run.build_parser()
+        for argv in (abandon['argv'], abandon['then']):
+            parser.parse_args(argv)
+        # The command refuses inside the attempt with the same sequence.
+        error = self.cli('host', 'backend-repin', '--root', self.control, '--binding-id', 'b1', '--revision', 1, ok=False)
+        self.assertEqual(error['error'], 'ATTEMPT_ACTIVE')
+        self.assertEqual([entry['argv'] for entry in error['recovery']], [abandon['argv']])
+        self.assertNotIn('backend-repin:1', self.receipts())
+        # Follow it: abandon, then retry is admitted with the new identity.
+        self.main(*abandon['argv'])
+        retried = self.main(*abandon['then'])
+        self.assertNotEqual(retried['attempt_id'], token)
+        self.assertEqual(self.receipts()['backend-repin:1']['backend']['version'], '1.1.0')
+        data = self.run_state()['data']
+        run = data['runs']['flow']
+        identity = pin_backend(native_models.CodexBackend(str(self.repo)), run, 'codex', protected_roots(self.control, data, run))
+        self.assertEqual(identity['version'], '1.1.0')
 
 
 if __name__ == '__main__':

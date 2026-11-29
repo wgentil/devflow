@@ -110,6 +110,7 @@ def apply_host_event(state: dict, kind: str, request: dict) -> dict:
         elif kind == 'model-receipt':
             record = deepcopy(req['receipt'])
             require(isinstance(record,dict) and isinstance(record.get('invocation_id'),str) and record['invocation_id'], 'Invocation ID required.')
+            require(not record['invocation_id'].startswith('backend-repin:'), 'The backend-repin: receipt prefix is reserved for host re-pins.')
             require('routing' not in record, 'Portable CLI cannot mint routed invocation receipts.')
             require(not {'review_authorization_hash', 'eligibility'} & set(record),
                     'Portable CLI cannot mint authorized native reviewer receipts.')
@@ -466,7 +467,8 @@ def apply_backend_repin(state,req):
     A reducer only records. It reads no settings, resolves no host, hashes nothing and starts no process; it checks
     that the event was built against the pin the run still holds, so a stale or replayed re-pin is refused.
     """
-    from .backend_pin import REPIN,pair,pinned_backend,repin_count
+    import re
+    from .backend_pin import REPIN,next_receipt_id,pair,pinned_backend
     binding=validate_binding(state,req.get('binding_id'),req.get('revision'))
     run=state['runs'][binding['run_id']]
     host=req.get('host')
@@ -482,11 +484,15 @@ def apply_backend_repin(state,req):
             'Re-pin needs a different version and sha256.')
     require(not any(row.get('status')=='running' for row in run.get('native_invocations',{}).values()),
             'Native worker is active; wait for its result or reconcile a stopped invocation.','NATIVE_INVOCATION_ACTIVE')
+    require(not run.get('active_attempt'),'A host is re-pinned between attempts, not inside one.','ATTEMPT_ACTIVE')
     held=pinned_backend(run,host)
     require(held is not None and held.get('path')==req['path'] and held.get('sha256')==previous['sha256']
-            and held.get('version')==previous['version'],'Host pin changed before this re-pin; resolve it again.','STALE_STATE')
+            and held.get('version')==previous['version'],'Host pin changed before this re-pin; resolve it again.','BACKEND_PIN_SUPERSEDED')
+    receipts=run.setdefault('model_receipts',{})
+    identifier=req.get('receipt_id') or next_receipt_id(run)
+    require(re.fullmatch(r'%s:[1-9][0-9]*'%REPIN,identifier) is not None,'Re-pin receipt id must be backend-repin:<n>.')
+    require(identifier not in receipts,'Receipt id is already recorded; a re-pin never replaces a receipt.')
     receipt={'kind':REPIN,'backend':{**deepcopy(identity),'host':host},'previous':pair(held),
              'scope':{'binding_id':binding['binding_id'],'revision':binding['revision']}}
-    identifier='%s:%d'%(REPIN,repin_count(run)+1)
-    run.setdefault('model_receipts',{})[identifier]=receipt
+    receipts[identifier]=receipt
     return {**deepcopy(receipt),'receipt_id':identifier}

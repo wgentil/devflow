@@ -363,6 +363,15 @@ def _review_authorization(details, context):
 def _worker_backend(details, context):
     """A same-path update is re-pinned in place (AUT-11); any other change, and a same-version swap, needs a new run."""
     ctx = _Ctx(context)
+    attempt = details.get('attempt') if isinstance(details.get('attempt'), dict) else None
+    if details.get('repinnable') is True and attempt and attempt.get('attempt_id'):
+        # A host is re-pinned between attempts, never inside one: `run retry` re-pins before it issues the new attempt.
+        run_id = attempt.get('run_id') or ctx.run_id
+        retry = ['run', 'retry', '--root', ctx.root, '--run-id', run_id] + (['--item', attempt['item_id']] if attempt.get('item_id') else [])
+        return [command(['run', 'abandon', '--root', ctx.root, '--run-id', run_id, '--attempt-id', attempt['attempt_id']], {},
+                        then=retry,
+                        note='A host update is re-pinned between attempts, not inside one: abandon the active attempt, then retry; '
+                             '`run retry` re-pins an updated host (same path, new version) before it issues the new attempt.')]
     if details.get('repinnable') is True and details.get('same_path') is True and details.get('version_same') is not True:
         previous = details.get('previous') if isinstance(details.get('previous'), dict) else {}
         current = details.get('current') if isinstance(details.get('current'), dict) else {}
