@@ -1131,7 +1131,7 @@ def _guard_transaction(state: dict, event: dict) -> None:
         from .review_evidence import event_request
         request = event_request(event)
         if binding['role'] != 'implementer':
-            require(event['kind'] in {'review.package.prepared','review.recorded','domain.host.detach','domain.host.task-bind','domain.host.model-receipt','domain.host.model-interrupt','domain.host.native-start','domain.host.native-finish','domain.host.native-reconcile','domain.host.native-abort','domain.enforcement.claim','domain.enforcement.probe-transition'}, 'Reviewer binding cannot mutate implementation.')
+            require(event['kind'] in {'review.package.prepared','review.recorded','domain.host.detach','domain.host.task-bind','domain.host.model-receipt','domain.host.model-interrupt','domain.host.native-start','domain.host.native-finish','domain.host.native-reconcile','domain.host.native-abort','domain.host.backend-repin','domain.enforcement.claim','domain.enforcement.probe-transition'}, 'Reviewer binding cannot mutate implementation.')
             if event['kind'] == 'domain.enforcement.claim':
                 from .effect_dispatch import binding_owner
                 record = request.get('record', {})

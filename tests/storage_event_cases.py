@@ -86,6 +86,15 @@ def supplemental_domain_streams():
             'owner_binding':binding_owner(abort_binding)}},'native_invocations':{}}}},
         {'binding_id':'b','revision':1,'invocation_id':'e','stage':'review','now_ms':20,'request_hash':'fixture-request',
             'review_request_hash':'fixture-review-request','operation_id':'fixture-abort'})
+    # AUT-11: the re-pin only records the pin the command layer resolved, hashed and probed.
+    repin_binding={'binding_id':'b','revision':1,'role':'implementer','run_id':'r','actor_id':'fixture-author',
+        'host':'codex','session_id':'fixture-session','status':'active'}
+    held={'path':'/fixture/bin/codex','sha256':'a'*64,'version':'1.0.0','host':'codex'}
+    yield pair('domain.host.backend-repin',{'host_bindings':{'b':repin_binding},'runs':{'r':{'id':'r','status':'active',
+        'model_receipts':{'earlier':{'backend':held}},'native_invocations':{}}}},
+        {'binding_id':'b','revision':1,'host':'codex','path':'/fixture/bin/codex',
+         'previous':{'version':'1.0.0','sha256':'a'*64},'current':{'version':'1.1.0','sha256':'b'*64},
+         'identity':{'path':'/fixture/bin/codex','sha256':'b'*64,'version':'1.1.0'}})
     yield pair('domain.enforcement.review-adopt', {'runs': {'r': {'id': 'r', 'state_version': 0,
         'status': 'active', 'active_attempt': None}}}, {'run_id': 'r', 'authorization': {
         'approved': True, 'actor_id': 'fixture-user', 'run_id': 'r', 'state_version': 0,

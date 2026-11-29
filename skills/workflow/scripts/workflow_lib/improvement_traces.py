@@ -16,7 +16,8 @@ def project_run_trace(state: dict, run_id: str, include_usage: bool) -> dict:
     stage = gate_status(run, live=False)
     from .review_authorizations import EVIDENCE_CLASSES, evidence_class
     observations = []
-    receipts = sorted(run.get('model_receipts', {}).items())
+    from .backend_pin import is_repin
+    receipts = sorted((key, row) for key, row in run.get('model_receipts', {}).items() if not is_repin(row))  # a re-pin is no invocation
     # Runs without declared receipts keep their exact historical trace (and journaled trace hashes).
     labelled = any(evidence_class(row) == 'declared' for _, row in receipts)
     counts = dict.fromkeys(EVIDENCE_CLASSES, 0)

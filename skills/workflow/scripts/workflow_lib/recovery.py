@@ -361,7 +361,21 @@ def _review_authorization(details, context):
 
 
 def _worker_backend(details, context):
+    """A same-path update is re-pinned in place (AUT-11); any other change, and a same-version swap, needs a new run."""
     ctx = _Ctx(context)
+    if details.get('repinnable') is True and details.get('same_path') is True and details.get('version_same') is not True:
+        previous = details.get('previous') if isinstance(details.get('previous'), dict) else {}
+        current = details.get('current') if isinstance(details.get('current'), dict) else {}
+        path = details.get('path') or current.get('path') or previous.get('path')
+
+        def seen(pair):
+            sha = pair.get('sha256')
+            return f"{pair.get('version') or 'unknown version'} (sha256 {sha[:12] if isinstance(sha, str) else 'unknown'})"
+        return [command(['host', 'backend-repin', '--root', ctx.root, '--binding-id', ctx.binding_id, '--revision', ctx.revision],
+                        {}, then=ctx.rerun(),
+                        note=f'Use this only if the host was genuinely updated: the host at {path} changed from {seen(previous)} to '
+                             f'{seen(current)}. The command re-pins a different version at the same path and refuses a same-version '
+                             'swap; it records both pairs for run inspect.')]
     return [command(['run', 'start', '--root', ctx.root, '--run-id', '<new-run-id>', '--operation-id', ctx.op('new-run')],
                     {'--run-id': {'new': True, 'why': 'the native host executable changed within this run'}})]
 

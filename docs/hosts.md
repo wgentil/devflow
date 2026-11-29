@@ -190,6 +190,20 @@ it starts any host process, the Codex app-server, auth status, `--help` and `--v
 invocation, run model probe, `host model-discover`, handoff and repair discovery, and session reviews and
 repairs. A session's own artifact and lease stores and its repositories count as protected trees; session
 receipts recorded before this release have no `backend` and constrain nothing.
+
+An updated host is re-pinned in place within a run, between attempts. When the executable at the same resolved path
+has a different sha256 and reports a different version (for example after a Claude Code auto-update), the next
+`run next` or `run retry` runs the re-pin step before it issues the attempt, and
+`host backend-repin --root <control> --binding-id <id> --revision <n>` runs the same step by hand. The step resolves
+the host with every check above (project, control root and registered repository, wrapper, interpreter), hashes it,
+and only then runs the bounded `--version` probe. It journals one `backend-repin` event naming the path and the old
+and new version and sha256, and records it as the run receipt `backend-repin:<n>`; `run inspect` shows both pairs.
+Later invocations compare only against that receipt and those after it. A changed path, a host inside a protected
+tree, a wrapper, a bad interpreter, a same-version executable with a different sha256 (a swap, not an update) and an
+unreadable version are never re-pinned: they refuse as before (`WORKER_BACKEND_CHANGED` or `NATIVE_UNAVAILABLE`)
+and the same-version case offers no re-pin. A host update that lands mid-attempt gives one `WORKER_BACKEND_CHANGED`
+whose recovery is `host backend-repin` (to use only when the host was genuinely updated: the refusal cannot learn the version without starting a process, so the command probes it and refuses a same-version swap with no re-pin offered); the Phase 1 refusal still fires before any host process starts. Runs recorded
+before this release replay unchanged: their receipts are all invocation receipts, and the pin is still the first.
 The Codex app-server gets the minimal environment plus, when set, CODEX_HOME,
 OPENAI_API_KEY/BASE_URL/ORG_ID, proxy and CA settings; never GITHUB_TOKEN or GH_TOKEN.
 See [native usage and recovery](native-models.md).

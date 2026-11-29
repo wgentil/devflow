@@ -239,6 +239,23 @@ class RefusalRecoveryTests(RecoveryBase):
                 if key != 'recovery':
                     self.assertEqual(attached[key], details[key])
 
+    def test_worker_backend_recovery_offers_repin_only_for_a_same_path_update(self):
+        path = '/opt/host/bin/codex'
+        update = {'host': 'codex', 'path': path, 'same_path': True, 'version_same': False, 'repinnable': True,
+                  'previous': {'path': path, 'sha256': 'a' * 64, 'version': '1.0.0'}, 'current': {'path': path, 'sha256': 'b' * 64}}
+        entries = recovery_for('WORKER_BACKEND_CHANGED', update, CTX)
+        self.assertEqual([e['argv'][:2] for e in entries], [['host', 'backend-repin']])
+        for entry in entries:
+            self.assert_entry_parses(entry)
+        self.assertIn(path, entries[0]['note'])
+        self.assertIn('1.0.0', entries[0]['note'])
+        for swapped in ({**update, 'version_same': True, 'repinnable': False},
+                        {**update, 'same_path': False, 'repinnable': False}, {}):
+            entries = recovery_for('WORKER_BACKEND_CHANGED', swapped, CTX)
+            self.assertEqual([e['argv'][:2] for e in entries], [['run', 'start']], swapped)
+            for entry in entries:
+                self.assert_entry_parses(entry)
+
     def test_limit_recovery_shapes(self):
         above = recovery_for('LIMIT_ABOVE_EFFECTIVE', SAMPLES['LIMIT_ABOVE_EFFECTIVE'], CTX)
         self.assertEqual([e['kind'] for e in above], ['human-decision', 'command'])

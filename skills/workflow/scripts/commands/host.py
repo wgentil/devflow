@@ -29,6 +29,10 @@ def register_commands(parser):
         if name=='model-probe':
             action.add_argument('--estimated-cost',type=float)
             action.add_argument('--operation-id')
+    repin=commands.add_parser('backend-repin')
+    repin.add_argument('--root',required=True)
+    repin.add_argument('--binding-id',required=True)
+    repin.add_argument('--revision',type=int,required=True)
     for name in ('model-run','model-reconcile'):
         native=commands.add_parser(name)
         native.add_argument('--root',required=True)
@@ -110,6 +114,9 @@ def _dispatch(parsed):
             'revision': binding['revision'], 'role': binding['role'], 'stage': view['stage'],
             'task_ids': [item['id'] for item in view['work_items']]},
             since=parsed.since_checkpoint, full=parsed.full_context)
+    if parsed.host_command=='backend-repin':
+        from workflow_lib.native_runtime import backend_repin
+        return backend_repin(Path(parsed.root),parsed.binding_id,parsed.revision)
     if parsed.host_command in {'model-run','model-reconcile'}:
         if not parsed.root or not parsed.operation_id_explicit:raise WorkflowError('OPERATION_ID_REQUIRED','Native invocation needs control root and explicit operation ID.')
         from workflow_lib.native_runtime import invoke, reconcile

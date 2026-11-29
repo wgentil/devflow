@@ -535,6 +535,13 @@ not caller model claims; file receipt names invocation_id and stage.
 `host model-interrupt` records invocation/error_kind/retry_count without modifying
 run attempts. All three mutations require explicit operation IDs.
 
+`host backend-repin --root <control> --binding-id <id> --revision <n>` re-pins the run's pin for the binding's host
+when its executable was updated in place (same resolved path, new sha256 and version). It starts no host process before
+the host passes the project, control-root, repository, wrapper and interpreter checks; then it runs the bounded
+`--version` probe and journals a `backend-repin` event and the run receipt `backend-repin:<n>`. It answers
+`unchanged` or `unpinned` when there is nothing to do, and refuses with `WORKER_BACKEND_CHANGED` for any other change.
+`run next` and `run retry` run it for the run's active bindings before issuing an attempt.
+
 `host check --root <control> --binding-id <id> --task-id <actual-host-task-id>`
 returns allow/block/inactive with compact reason codes and evidence references.
 It is read-only and does not perform tests or change attempt state. `host status`

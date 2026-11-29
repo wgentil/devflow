@@ -689,6 +689,12 @@ def main(argv: list[str] | None = None) -> int:
                         # AUT-4: gates and protected paths are checked once more before the first attempt.
                         from workflow_lib.run_preflight import preflight, refuse_if_blocked
                         refuse_if_blocked(preflight(root, data, run, parts=("gates", "protected")))
+                    # AUT-11: an updated host executable is re-pinned between attempts, never inside one.
+                    from workflow_lib.native_runtime import repin_run_backends
+                    if repin_run_backends(root, parsed.run_id, run):
+                        state = read_context_state(root, run_id=parsed.run_id, operation_id=parsed.operation_id)
+                        data = state["data"]
+                        run = data["runs"][parsed.run_id]
                     updated = issue_attempt(run, item_id)
                     token = updated["active_attempt"]["token"]
                     stage=updated['plan'].get('stage',{'name':'implementation','required_slices':[]})

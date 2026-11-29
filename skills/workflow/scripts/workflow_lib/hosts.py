@@ -82,6 +82,7 @@ def apply_host_event(state: dict, kind: str, request: dict) -> dict:
         from .enforcement_recovery import apply_native
         return apply_native(state,req)
     if kind in {'native-start','native-finish'}:return apply_native_event(state,kind,req)
+    if kind=='backend-repin':return apply_backend_repin(state,req)
     if kind == 'legacy-adopt':
         require(req.get('adopt_legacy') is True and not any(b['run_id']==req.get('run_id') for b in state.get('host_bindings',{}).values()), 'Legacy adoption is explicit and only for pre-binding runs.')
         run=state.get('runs',{}).get(req.get('run_id'),{})
@@ -457,3 +458,35 @@ def apply_native_event(state,kind,req):
     run.setdefault('model_receipts',{})[identifier]=receipt
     record.update(status=result['status'],result=result)
     return deepcopy(receipt)
+
+
+def apply_backend_repin(state,req):
+    """AUT-11: move the run's pin for one host to the executable the command layer resolved, hashed and probed.
+
+    A reducer only records. It reads no settings, resolves no host, hashes nothing and starts no process; it checks
+    that the event was built against the pin the run still holds, so a stale or replayed re-pin is refused.
+    """
+    from .backend_pin import REPIN,pair,pinned_backend,repin_count
+    binding=validate_binding(state,req.get('binding_id'),req.get('revision'))
+    run=state['runs'][binding['run_id']]
+    host=req.get('host')
+    require(host==binding['host'],'Re-pin belongs to the binding\'s host.')
+    text=lambda value:isinstance(value,str) and bool(value)
+    previous,current,identity=req.get('previous'),req.get('current'),req.get('identity')
+    require(isinstance(previous,dict) and isinstance(current,dict) and isinstance(identity,dict)
+            and all(text(item.get(key)) for item in (previous,current) for key in ('version','sha256'))
+            and text(req.get('path')),'Re-pin needs the path and the old and new version and sha256.')
+    require(identity.get('path')==req['path'] and identity.get('sha256')==current['sha256']
+            and identity.get('version')==current['version'],'Re-pin identity must match its current pair.')
+    require(previous['version']!=current['version'] and previous['sha256']!=current['sha256'],
+            'Re-pin needs a different version and sha256.')
+    require(not any(row.get('status')=='running' for row in run.get('native_invocations',{}).values()),
+            'Native worker is active; wait for its result or reconcile a stopped invocation.','NATIVE_INVOCATION_ACTIVE')
+    held=pinned_backend(run,host)
+    require(held is not None and held.get('path')==req['path'] and held.get('sha256')==previous['sha256']
+            and held.get('version')==previous['version'],'Host pin changed before this re-pin; resolve it again.','STALE_STATE')
+    receipt={'kind':REPIN,'backend':{**deepcopy(identity),'host':host},'previous':pair(held),
+             'scope':{'binding_id':binding['binding_id'],'revision':binding['revision']}}
+    identifier='%s:%d'%(REPIN,repin_count(run)+1)
+    run.setdefault('model_receipts',{})[identifier]=receipt
+    return {**deepcopy(receipt),'receipt_id':identifier}

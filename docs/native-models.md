@@ -256,7 +256,7 @@ review sequence. An unrecorded newer output blocks stale coverage. Complete
 package artifacts carry proof/intent/check material and the output contract;
 interactive worker envelopes carry that structured report under `review`.
 
-Standalone [review sessions](reference/adversarial-review.md#standalone-selected-scope-review) use the same eligible native adapters with session-local claims, actual observed receipts and sealed output. Session reviews and repairs pin the host before it starts, as runs do: the session's receipts record `backend`, and a changed host is `WORKER_BACKEND_CHANGED`. No fabricated workflow binding is created; missing mappings remain blockers. Recovery observes the original coordinator and exact worker-stop attestation.
+Standalone [review sessions](reference/adversarial-review.md#standalone-selected-scope-review) use the same eligible native adapters with session-local claims, actual observed receipts and sealed output. Session reviews and repairs pin the host before it starts, as runs do: the session's receipts record `backend`, and a changed host is `WORKER_BACKEND_CHANGED` (a workflow run, unlike a session, re-pins an updated host in place with `host backend-repin`; see [hosts](hosts.md)). No fabricated workflow binding is created; missing mappings remain blockers. Recovery observes the original coordinator and exact worker-stop attestation.
 
 The [bounded review driver](reference/adversarial-review.md#bounded-live-execution) uses actual native/session producers and current scope. It never substitutes host instructions for an executed receipt. Unknown launches retain their claims and require observed recovery; actual implementation and independent specialist roles retain their separate model policies.
 
