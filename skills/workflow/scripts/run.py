@@ -346,6 +346,24 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _context(parsed, argv) -> dict:
+    given = list(sys.argv[1:] if argv is None else argv)
+    spelled = given[given.index("--root") + 1] if "--root" in given[:-1] else None  # the spelling the caller used
+    return {"root": spelled or getattr(parsed, "root", None), "run_id": getattr(parsed, "run_id", None),
+            "item_id": getattr(parsed, "item", None) or getattr(parsed, "item_id", None),
+            "binding_id": getattr(parsed, "binding_id", None), "revision": getattr(parsed, "revision", None),
+            "project_dir": getattr(parsed, "project_dir", None), "attempt_id": getattr(parsed, "attempt_id", None),
+            "session": getattr(parsed, "session", None), "argv": given}
+
+
+def _decorate_blocked(result, parsed, argv):
+    """A blocked decision (repair, goal handoff, model validation) names its blockers and recovery like a refusal (AUT-9)."""
+    if isinstance(result, dict) and "blocked" in (result.get("status"), result.get("kind")):
+        from workflow_lib.recovery import decorate_blocked
+        return decorate_blocked(result, _context(parsed, argv))
+    return result
+
+
 def _refusal(exc: WorkflowError, parsed, argv) -> dict:
     """The error JSON of a refusal: its details plus the blocker IDs and the exact recovery (AUT-9)."""
     from workflow_lib.recovery import attach
@@ -356,6 +374,7 @@ def _refusal(exc: WorkflowError, parsed, argv) -> dict:
                "binding_id": getattr(parsed, "binding_id", None), "revision": getattr(parsed, "revision", None),
                "project_dir": getattr(parsed, "project_dir", None),
                "attempt_id": getattr(parsed, "attempt_id", None),
+               "session": getattr(parsed, "session", None),
                "argv": given}
     from workflow_lib.recovery import fill_text
     return {"error": exc.code, "message": fill_text(exc.message, context), **attach(exc.code, exc.details, context)}
@@ -958,6 +977,7 @@ def main(argv: list[str] | None = None) -> int:
             result = dispatch_command_group(parsed)
         else:
             parser.error("select a supported command")
+        result = _decorate_blocked(result, parsed, argv)
     except _OperationReplay as exc:
         result = exc.result
     except WorkflowError as exc:

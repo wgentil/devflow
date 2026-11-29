@@ -49,7 +49,7 @@ class _Ctx:
         self.n = context.get('state_version') if type(context.get('state_version')) is int else 1
         for field, token in (('root', '<root>'), ('run_id', '<run-id>'), ('item_id', None), ('binding_id', '<binding-id>'),
                              ('revision', '<revision>'), ('project_dir', '<project-dir>'),
-                             ('attempt_id', '<attempt-id>'), ('session_id', '<session-id>'),
+                             ('attempt_id', '<attempt-id>'), ('session_id', '<session-id>'), ('session', '<session>'),
                              ('task_id', '<task-id>')):
             value = context.get(field)
             setattr(self, field, str(value) if value not in (None, '') else token)
@@ -321,6 +321,11 @@ def _test_integrity(details, context):
                       then=apply, note='The user approves the exact proposal.'),
                 command(apply, {'--confirm-hash': {'from': 'the approved proposal'}}, then=ctx.rerun(),
                         note='Apply the approved proposal, then run the refused command again.')]
+    if details.get('contract') == 'declaration':
+        return _declaration_missing(details, context)
+    if details.get('contract') == 'authority':
+        return _amend_item(details, context, 'Give the item requirement_ids from the approved specification, and plan against its '
+                                              'approved spec_hash; capture then follows.')
     if isinstance(details.get('field'), str):
         # A proof binding differed from the approved execution contract: capture the proof again so it binds to it.
         base = ['--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id, '--argv-json', '<test-argv.json>',
@@ -477,7 +482,8 @@ def _pin_superseded(details, context):
 
 def _action_blocked(details, context):
     """An action-policy denial: one entry per blocker ID it names (attach keeps the entries the decision already carries)."""
-    ids = details.get('blocker_ids') if isinstance(details.get('blocker_ids'), list) else []
+    policy = details.get('policy_decision') if isinstance(details.get('policy_decision'), dict) else {}
+    ids = details.get('blocker_ids') if isinstance(details.get('blocker_ids'), list) else (policy.get('blocker_ids') or [])
     reasons = details.get('reason_codes') if isinstance(details.get('reason_codes'), list) else []
     entries = action_recovery([b for b in ids if isinstance(b, str)], [r for r in reasons if isinstance(r, str)], context)
     return entries or _run_status(details, context)
@@ -687,10 +693,13 @@ from . import recovery_catalog  # noqa: E402  (the catalog builds on the primiti
 for _code, _builder in recovery_catalog.CATALOG.items():
     RECOVERY.setdefault(_code, _builder)
 INTERNAL_INVARIANTS = frozenset(recovery_catalog.INTERNAL)
-BLOCKER_FIELDS = {code: tuple(getattr(builder, 'ids', ())) for code, builder in RECOVERY.items()}
+SCOPE_FIELDS = {'run': ('run_id',), 'proof': ('item_id', 'run_id'), 'repair': ('run_id',), 'review': ('run_id',),
+                'enforcement': ('run_id',), 'pr': ('run_id',), 'host': ('binding_id',), 'native': ('binding_id',)}
+BLOCKER_FIELDS = {code: tuple(getattr(builder, 'ids', ())) or SCOPE_FIELDS.get(getattr(builder, 'scope', None), ())
+                  for code, builder in RECOVERY.items()}
 BLOCKER_FIELDS.update({
     'TEST_INTEGRITY_BLOCKED': ('field', 'item_id'),
-    'PROTECTED_CHANGE_BLOCKED': ('changed_paths', 'observation_hash'),
+    'PROTECTED_CHANGE_BLOCKED': ('changed_paths', 'observation_hash', 'protected_content_hash'),
     'GATE_RUNNER_CHANGED': ('gate_ids',),
     'REVIEW_AUTHORIZATION_BLOCKED': ('run_id',),
     'HOOK_OUTPUT_OVERFLOW': ('limit',),
@@ -700,12 +709,15 @@ BLOCKER_FIELDS.update({
     'VERIFY_INTERPRETER_FORBIDDEN': ('item_id',), 'REUSE_RUN_CONFIG_UNAVAILABLE': ('run_id',), 'ACTOR_REQUIRED': ('run_id',),
     'WORKER_BACKEND_CHANGED': ('host',), 'BACKEND_PIN_SUPERSEDED': ('host',),
     'TEST_EXTENSION_BLOCKED': ('item_id',), 'GATE_ENV_NOT_ALLOWED': ('names',), 'CONTEXT_SECTION_UNAVAILABLE': ('heading',),
+    'CONTEXT_BUDGET_EXCEEDED': ('artifact_id',), 'DOCUMENT_APPROVAL_REQUIRED': ('repo_id', 'path'),
+    'HOOK_REFERENCE_INVALID': ('field',), 'HUMAN_APPROVAL_INVALID': ('subject_hash',), 'HUMAN_APPROVAL_REQUIRED': ('subject_hash',),
+    'ISSUE_POLICY_SELECTION_REQUIRED': ('operation_id', 'sequence'), 'SETTINGS_INVALID': ('field', 'path'),
 })
-for _code, _fields in (('GATE_RUNNER_CHANGED', ('gate_ids',)),):
-    BLOCKER_FIELDS[_code] = _fields
 BLOCKER_FIELD_PREFIX = {'gate_ids': 'gate-runner', 'gate_id': 'gate', 'changed_paths': 'protected-path', 'paths': 'path',
-                        'observation_hash': 'observation', 'field': 'proof-field', 'item_id': 'item', 'run_id': 'run',
-                        'unbound_test_paths': 'test-path', 'host': 'host', 'limit': 'limit', 'names': 'env', 'heading': 'heading'}
+                        'observation_hash': 'observation', 'protected_content_hash': 'content', 'field': 'field',
+                        'item_id': 'item', 'run_id': 'run', 'unbound_test_paths': 'test-path', 'host': 'host', 'limit': 'limit',
+                        'names': 'env', 'heading': 'heading', 'artifact_id': 'artifact', 'repo_id': 'repository',
+                        'operation_id': 'operation', 'sequence': 'sequence', 'subject_hash': 'subject', 'binding_id': 'binding'}
 
 SCOPES = {'SPEC_NOT_APPROVED': 'spec', 'SPEC_APPROVAL_STALE': 'spec', 'PLAN_STALE': 'plan', 'BINDING_DETACHED': 'binding',
           'TEST_INTEGRITY_BLOCKED': 'test-integrity', 'PROTECTED_CHANGE_BLOCKED': 'protected-change',
@@ -724,10 +736,11 @@ def _field_ids(code, details, context):
         if value in (None, '', []):
             value = context.get(field) if isinstance(context, dict) else None
         values = value if isinstance(value, list) else [value]
-        prefix = BLOCKER_FIELD_PREFIX.get(field, field.replace('_', '-'))
+        prefix = 'proof-field' if (code, field) == ('TEST_INTEGRITY_BLOCKED', 'field') else \
+            BLOCKER_FIELD_PREFIX.get(field, field.replace('_', '-'))
         for item in sorted(values) if field == 'gate_ids' else values:
             if isinstance(item, (str, int)) and not isinstance(item, bool) and str(item):
-                text = str(item)[:12] if field == 'observation_hash' else str(item)
+                text = str(item)[:12] if field.endswith('_hash') else str(item)
                 ids.append(f'{prefix}:{text}')
     return ids
 
@@ -747,12 +760,56 @@ def blocker_ids_for(code, details, context=None):
     return ids or [f"{_scope_of(code)}:{code}"]
 
 
+TOKEN = re.compile(r'^<[a-z0-9][a-z0-9._-]*>$')
+PLACEHOLDER_SOURCES = {
+    '<new-run-id>': 'a run id you choose that no run uses', '<repo-id>': 'the id to register the repository under',
+    '<repository-path>': 'the absolute path of the repository checkout', '<repository>': 'the repository id or path the command names',
+    '<plan.json>': 'the plan file you write (schema plan)', '<spec.json>': 'the specification file you write',
+    '<package-hash>': 'package_hash printed by review package', '<reviewer-actor-id>': 'the actor id of the independent reviewer',
+    '<invocation-ref>': 'the reviewer invocation reference recorded for the review', '<report.json>': 'the review report file you write',
+    '<repositories.json>': 'the repositories file you write (repo ids and locations of the run)', '<proposal-id>': 'proposal_id from build test-change list',
+    '<confirm-hash>': 'the exact hash printed by the previous step', '<approving-human>': 'the id of the person who approves',
+    '<finding-id>': 'the id of the finding in run status', '<authorization.json>': 'the authorization file the person provides',
+    '<task-id>': 'the actual host task id (host status lists mapped tasks)', '<session-id>': 'the actual host session id',
+    '<original-operation-id>': 'the operation id the interrupted maintenance used', '<actor-id>': 'your own actor id',
+    '<manifest.json>': 'the verified delivery manifest file', '<actual-result.json>': 'the actual delivery result file',
+    '<stage>': 'the stage name the plan defines', '<release>': 'the installed release descriptor',
+    '<attachment.json>': 'the host attachment file you write', '<attempt-id>': 'the active attempt id (run status)',
+    '<test-argv.json>': 'the test command argv file', '<test-path>': 'the item test file path from its contract',
+    '<target-id>': 'the target id from the item contract', '<red-proof-id>': 'the id of the retained RED proof',
+    '<patch-file>': 'the patch file with the intended change', '<reason>': 'why the change is needed',
+    '<session>': 'the standalone review session directory', '<review-id>': 'the review_id of the latest review (run status)',
+    '<harden-configure.json>': 'the gate configuration file you write', '<delegation.json>': 'the delegation request file you write',
+}
+
+
+def declare(entries):
+    """Every ``<placeholder>`` in an entry's argv or ``then`` is named in ``inputs`` with what to supply (context
+    placeholders such as <root> are resolved by ``fill`` instead)."""
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get('inputs', {}), dict):
+            continue
+        inputs = entry.get('inputs') if isinstance(entry.get('inputs'), dict) else {}
+        for key in ('argv', 'then'):
+            row = entry.get(key)
+            for index, token in enumerate(row if isinstance(row, list) else []):
+                if not (isinstance(token, str) and TOKEN.match(token)) or token in PLACEHOLDERS:
+                    continue
+                flag = row[index - 1] if key == 'argv' and index and str(row[index - 1]).startswith('--') else None
+                if token in inputs or (flag and flag in inputs):
+                    continue
+                inputs[flag or token] = {'needs': PLACEHOLDER_SOURCES.get(token, 'the value that replaces ' + token +
+                                                                          ', from the refusal or the run state')}
+                entry['inputs'] = inputs
+    return entries
+
+
 def recovery_for(code, details, context):
     builder = RECOVERY.get(code)
     if builder is None:
         return []
     try:
-        return builder(details if isinstance(details, dict) else {}, context if isinstance(context, dict) else {})
+        return declare(builder(details if isinstance(details, dict) else {}, context if isinstance(context, dict) else {}))
     except Exception:  # pure data on a refusal path: a builder fault never replaces the refusal
         return []
 
@@ -773,6 +830,27 @@ def attach(code, details, context):
         return {**details, **extra, 'blocker_ids': blocker_ids_for(code, details, context), 'recovery': entries}
     except Exception:
         return dict(details)
+
+
+def decorate_blocked(decision, context):
+    """``blocker_ids``, ``blockers`` and ``recovery`` on a blocked decision, built from its reason_code like a refusal's.
+    A reason code without a builder (a free repair stop code) still names the read of the repair state."""
+    try:
+        code = decision.get('reason_code')
+        if not isinstance(code, str) or not code:
+            return decision
+        if code not in RECOVERY:
+            ctx = _Ctx(context)
+            entries = fill(declare([command(['repair', 'status', '--root', ctx.root, '--run-id', ctx.run_id], {},
+                                            note='Read why repair stopped (' + code + '), then decide with the user.')]), context)
+            out = {**decision, 'blocker_ids': decision.get('blocker_ids') or ['repair-stop:' + code], 'recovery': entries}
+        else:
+            out = attach(code, decision, context)
+        if 'blockers' not in out and out.get('blocker_ids'):
+            out['blockers'] = list(out['blocker_ids'])
+        return out
+    except Exception:
+        return decision
 
 
 def hook_attach(code, details, context):

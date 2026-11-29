@@ -16,10 +16,12 @@ note is filled from the refusal's details. Codes whose recovery is only a read o
 """
 import re
 
-from .recovery import DECISIONS, _Ctx, command, human
+from .recovery import ACTOR_NEEDS, DECISIONS, _Ctx, command, human
 
 TOKENS = {'$root': 'root', '$run_id': 'run_id', '$binding_id': 'binding_id', '$revision': 'revision',
-          '$attempt_id': 'attempt_id', '$task_id': 'task_id', '$session_id': 'session_id'}
+          '$attempt_id': 'attempt_id', '$task_id': 'task_id', '$session_id': 'session_id', '$project_dir': 'project_dir',
+          '$session': 'session'}
+RERUN, NEW_RUN = 'rerun', 'new-run'  # what follows a step: the refused command again, or it for the new run
 FLAG = re.compile(r'^--[a-z][a-z-]*$')
 INPUT_FLAGS = ('--input', '--file', '--request-file', '--manifest-file', '--patch-file', '--direction-file',
                '--actual-result-file', '--config', '--catalog', '--profiles', '--overrides', '--budgets', '--options')
@@ -40,7 +42,7 @@ DRY_RUN = ['state', 'compact', '--root', '$root', '--dry-run']
 GC_PLAN = ['state', 'gc', '--root', '$root', '--dry-run']
 CONTEXT_RESOLVE = ['context', 'resolve', '--root', '$root']
 LIST_TESTS = ['build', 'test-change', 'list', '--root', '$root', '--run-id', '$run_id']
-ACTOR = {'needs': 'your own actor id (the id this agent records for itself); do not ask a person for it'}
+ACTOR = {'needs': ACTOR_NEEDS}
 
 CATALOG = {}
 INTERNAL = set()
@@ -85,10 +87,10 @@ def _expand(template, ctx):
             out.append(ctx.op(token[4:]))
         elif token == '$item_id':
             out.append(ctx.item_id or '<item-id>')
-        elif token == '$session':
-            out.append('<session>')
         elif token in TOKENS:
             out.append(getattr(ctx, TOKENS[token]))
+        elif token.startswith('$'):  # never emitted as written: an unknown name becomes a placeholder the entry declares
+            out.append('<' + token[1:].replace('_', '-') + '>')
         else:
             out.append(token)
     return [str(t) for t in out]
@@ -98,7 +100,9 @@ def _rerun(ctx):
     return ctx.rerun()
 
 
-def step(template, inputs=None, note=None, then='rerun'):
+def step(template, inputs=None, note=None, *, then):
+    """``then`` is explicit: RERUN only after a step that changes what the refusal depends on, NEW_RUN after a new run
+    (the refused command for the new run), None after a read, or the argv of the next different command."""
     return ('command', template, inputs or {}, note, then)
 
 
@@ -106,17 +110,42 @@ def rerun(inputs, note=None):
     return ('rerun', None, inputs, note, None)
 
 
-def ask(decision, template, inputs=None, note=None, then='rerun'):
+def ask(decision, template, inputs=None, note=None, *, then):
     assert decision in DECISIONS, decision
     return ('human', template, inputs or {}, note, then, decision)
 
 
+def _subst(value, details, ctx):
+    """Fill ``{detail}`` and ``$context`` tokens anywhere in a declared input."""
+    if isinstance(value, dict):
+        return {k: _subst(v, details, ctx) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_subst(v, details, ctx) for v in value]
+    if isinstance(value, str):
+        value = _safe(value, details)
+        if value.startswith('$'):
+            return _expand([value], ctx)[0]
+    return value
+
+
 def _build(spec, details, ctx):
     kind, template, inputs, note, then = spec[:5]
-    inputs = {k: ({kk: _safe(vv, details) for kk, vv in v.items()} if isinstance(v, dict) else v) for k, v in inputs.items()}
+    inputs = {k: _subst(v, details, ctx) for k, v in inputs.items()}
     note = _safe(note, details) if note else None
     extra = {'note': note} if note else {}
-    follow = None if then is None else (ctx.rerun() if then == 'rerun' else _expand(then, ctx))
+    if then is None:
+        follow = None
+    elif then == RERUN:
+        follow = ctx.rerun()
+    elif then == NEW_RUN:  # never the old run id: the refused command for the run just started
+        given = [str(a) for a in (ctx.argv or [])]
+        follow = None
+        if '--run-id' in given and given.index('--run-id') + 1 < len(given):
+            at = given.index('--run-id') + 1
+            follow = given[:at] + ['<new-run-id>'] + given[at + 1:]
+            inputs = {**inputs, '<new-run-id>': {'from': 'the run id given to run start above'}}
+    else:
+        follow = _expand(then, ctx)
     if kind == 'rerun':
         return command(ctx.rerun(), inputs, **extra)
     argv = _expand(template, ctx)
@@ -205,15 +234,15 @@ register({
     'INVALID_INPUT': fix('Correct the input this command refused (the message names the missing field).'),
     'INVALID_CONTEXT': fix('Use one context mode: repository documents, or slice inputs with a root, not both.'),
     'INVALID_PAGE_SIZE': fix('Use a page size between 1 and 1000.'),
-    'STATE_VERSION_CONFLICT': steps(step(STATUS, {}, 'Another writer advanced the state. Read the current version, then retry.'),
+    'STATE_VERSION_CONFLICT': steps(step(STATUS, {}, 'Another writer advanced the state. Read the current version, then retry.', then=None),
                                     rerun({'--expected-version': {'from': 'the current state_version of run status'}}),
                                     scope='state'),
     'OPERATION_CONFLICT': steps(rerun({'--operation-id': {'needs': 'a new operation ID: this one already recorded a different request'}},
                                       'An operation ID names exactly one request; a changed request needs a new ID.'),
                                 scope='operation'),
-    'STALE_STATE': steps(step(STATUS, {}, 'The state moved after it was read. Read it again, then retry with the current version.'),
+    'STALE_STATE': steps(step(STATUS, {}, 'The state moved after it was read. Read it again, then retry with the current version.', then=None),
                          rerun({'--expected-version': {'from': 'the current state_version of run status'}}), scope='state'),
-    'QUESTION_VERSION_CONFLICT': steps(step(STATUS, {}, 'Read the pending question and its current version.'),
+    'QUESTION_VERSION_CONFLICT': steps(step(STATUS, {}, 'Read the pending question and its current version.', then=None),
                                        rerun({'--input': {'needs': 'the exact current question version'}}), scope='clarification'),
     'CONTRACT_VERSION_CONFLICT': steps(rerun({'--input': {'from': 'the exact current implementation contract (review contract)'},
                                               '--expected-version': {'from': 'run status state_version'}},
@@ -224,11 +253,11 @@ VERIFY_BASE = ['build', 'verify', '--root', '$root', '--run-id', '$run_id', '--a
                '--argv-json', '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>']
 VERIFY_INPUTS = {'--argv-json': {'schema': 'verify-argv'}, '--test-path': {'from': 'the approved item contract'},
                  '--target-id': {'from': 'the approved item contract'}}
-RED = step(VERIFY_BASE + ['--phase', 'red', '--operation-id', '$op:red'], VERIFY_INPUTS, 'Capture the RED proof.')
+RED = step(VERIFY_BASE + ['--phase', 'red', '--operation-id', '$op:red'], VERIFY_INPUTS, 'Capture the RED proof.', then='rerun')
 GREEN = step(VERIFY_BASE + ['--phase', 'green', '--red-proof-id', '<red-proof-id>', '--red-run-id', '$run_id',
                             '--operation-id', '$op:green'],
              {**VERIFY_INPUTS, '--red-proof-id': {'from': 'the retained RED proof of this item'}},
-             'Capture the GREEN proof against its RED proof.')
+             'Capture the GREEN proof against its RED proof.', then='rerun')
 RECORD_REVIEW = ['review', 'record', '--root', '$root', '--run-id', '$run_id', '--package-hash', '<package-hash>',
                  '--actor-id', '<reviewer-actor-id>', '--invocation-ref', '<invocation-ref>',
                  '--report-json', '<report.json>', '--operation-id', '$op:review-record']
@@ -239,24 +268,24 @@ ATTACH = ['host', 'attach', '--root', '$root', '--file', '<attachment.json>', '-
 # -- runs, attempts and plans ------------------------------------------------------------------------------------------
 register({
     'RUN_NOT_FOUND': steps(step(START, {'--run-id': {'new': True, 'why': 'no run with this id exists'}},
-                                'Start the run, or correct --run-id to the id of an existing run.'),
+                                'Start the run, or correct --run-id to the id of an existing run.', then='new-run'),
                            rerun({'--run-id': {'needs': 'the id of an existing run (run start printed it)'}})),
-    'RUN_NOT_ACTIVE': steps(step(START, {'--run-id': {'new': True}}, 'A run that has ended takes no changes; start a new run.')),
+    'RUN_NOT_ACTIVE': steps(step(START, {'--run-id': {'new': True}}, 'A run that has ended takes no changes; start a new run.', then='new-run')),
     'RUN_ALREADY_EXISTS': steps(step(STATUS, {}, 'The run exists; continue it instead of starting it again.', then=None),
                                 rerun({'--run-id': {'needs': 'a run id that is not in use'}})),
     'INVALID_RUN_ID': steps(rerun({'--run-id': {'needs': 'a non-empty run id'}})),
-    'CONTEXT_NOT_RESOLVED': steps(step(CONTEXT_RESOLVE, {}, 'Resolve the changed context first.')),
-    'PLAN_NOT_FOUND': steps(step(VALIDATE_PLAN, {'--file': {'schema': 'plan'}}, 'Validate and store a plan first.')),
+    'CONTEXT_NOT_RESOLVED': steps(step(CONTEXT_RESOLVE, {}, 'Resolve the changed context first.', then='rerun')),
+    'PLAN_NOT_FOUND': steps(step(VALIDATE_PLAN, {'--file': {'schema': 'plan'}}, 'Validate and store a plan first.', then='rerun')),
     'PLAN_NOT_VALIDATED': steps(step(VALIDATE_PLAN, {'--file': {'schema': 'plan', 'against': 'the approved specification'}},
-                                     'The run needs the plan that is currently stored and validated.')),
-    'SPEC_NOT_FOUND': steps(step(STORE_SPEC, {'--file': {'schema': 'specification'}}, 'Store the specification before approving it.')),
+                                     'The run needs the plan that is currently stored and validated.', then='rerun')),
+    'SPEC_NOT_FOUND': steps(step(STORE_SPEC, {'--file': {'schema': 'specification'}}, 'Store the specification before approving it.', then='rerun')),
     'SPEC_REPO_REQUIRED': steps(rerun({'--repo-id': {'needs': 'a registered repository id'},
                                        '--path': {'needs': 'the relative .json path of the specification in it'}},
                                       'Repository storage needs both --repo-id and --path.')),
     'REPO_NOT_FOUND': steps(step(REGISTER, {'--location': {'path': 'the repository checkout'}},
-                                 'Register the repository before using it.')),
+                                 'Register the repository before using it.', then='rerun')),
     'REPOSITORY_NOT_REGISTERED': steps(step(REGISTER, {'--location': {'path': 'the repository checkout'}},
-                                            'The active work item names no registered repository: register it.')),
+                                            'The active work item names no registered repository: register it.', then='rerun')),
     'GOVERNING_REASSESSMENT_REQUIRED': steps(rerun({'--governing-reassessment': {'needs': 'the plan and verification impact of the changed governing inputs'}},
                                                    'Assess how the changed governing inputs affect the plan and its verification.')),
     'INVALID_COMPLETED_IDS': fix('completed must be a JSON array of work-item ids from the plan.'),
@@ -266,10 +295,10 @@ register({
                                  rerun({'--item': {'needs': 'a work item id of the stored plan'}})),
     'NO_ELIGIBLE_WORK': steps(step(STATUS, {}, 'No item is eligible: finish or abandon the active attempt, or complete dependencies.', then=None)),
     'NO_PREVIOUS_ATTEMPT': steps(step(['run', 'next', '--root', '$root', '--run-id', '$run_id', '--item', '$item_id',
-                                       '--operation-id', '$op:next'], {}, 'Issue the first attempt for the item; retry follows a prior attempt.')),
+                                       '--operation-id', '$op:next'], {}, 'Issue the first attempt for the item; retry follows a prior attempt.', then='rerun')),
     'ATTEMPT_ACTIVE': steps(step(['run', 'abandon', '--root', '$root', '--run-id', '$run_id', '--attempt-id', '$attempt_id',
                                   '--operation-id', '$op:abandon'], {'--attempt-id': {'from': 'run status active_attempt'}},
-                                 'Abandon the active attempt first.')),
+                                 'Abandon the active attempt first.', then='rerun')),
     'STALE_ATTEMPT': steps(step(STATUS, {}, 'The attempt token is from an earlier state version: read the current attempt.', then=None),
                            rerun({'--attempt-id': {'from': 'run status active_attempt'}})),
     'ATTEMPT_TOKEN_INVALID': steps(step(STATUS, {}, 'The authorization needs the active attempt: read its id.', then=None),
@@ -279,11 +308,11 @@ register({
     'VERIFIER_PROOF_UNAVAILABLE': steps(GREEN, rerun({'--result': {'needs': 'a verifier_proof_id the control root registered'}})),
     'VERIFIER_PROOF_MISMATCH': steps(GREEN, rerun({'--result': {'needs': 'the verifier_proof_id of this attempt\'s passing proof'}})),
     'VERIFICATION_STALE': steps(step(['run', 'reverify', '--root', '$root', '--run-id', '$run_id', '--item', '$item_id',
-                                      '--operation-id', '$op:reverify'], {}, 'Declared inputs changed after GREEN: verify the item again.')),
+                                      '--operation-id', '$op:reverify'], {}, 'Declared inputs changed after GREEN: verify the item again.', then='rerun')),
     'VERIFICATION_PROOF_MISMATCH': steps(rerun({'--attempt-id': {'needs': 'an active attempt of a code work item; code test evidence applies to code items only'}})),
     'RED_REUSE_MISMATCH': steps(RED, rerun({'--red-proof-id': {'needs': 'omit it unless the phase is green'}})),
     'REVERIFICATION_UNSUPPORTED': steps(step(['run', 'next', '--root', '$root', '--run-id', '$run_id', '--item', '$item_id',
-                                              '--operation-id', '$op:next'], {}, 'This item cannot be reverified: work it again from a new attempt.')),
+                                              '--operation-id', '$op:next'], {}, 'This item cannot be reverified: work it again from a new attempt.', then='rerun')),
 }, scope='run')
 
 # -- plans and specifications --------------------------------------------------------------------------------------------
@@ -341,7 +370,7 @@ register({
     'PROTECTION_CHANGED_DURING_VERIFICATION': steps(rerun({'--operation-id': {'needs': 'a new operation ID: the protected context changed while the tests ran, so the proof is captured again'}})),
     'SOURCE_BINDING_STALE': steps(step(['enforcement', 'observe-source', '--root', '$root', '--input', '<observe-source.json>', '--operation-id', '$op:observe-source'],
                                        {'--input': {'schema': 'observe-source', 'run_id': '$run_id'}},
-                                       'The source changed after it was bound: observe it again before this action.')),
+                                       'The source changed after it was bound: observe it again before this action.', then='rerun')),
     'TEST_CHANGE_NOT_FOUND': steps(step(LIST_TESTS, {}, 'List the proposals of this run.', then=None),
                                    rerun({'--proposal-id': {'from': 'build test-change list'}})),
     'EXPLICIT_CONFIRMATION_REQUIRED': steps(step(LIST_TESTS, {}, 'List the proposals and their hashes.', then=None),
@@ -353,22 +382,22 @@ register({
             'The user approves the exact proposal.',
             then=['build', 'test-change', 'apply', '--root', '$root', '--run-id', '$run_id', '--proposal-id', '<proposal-id>', '--confirm-hash', '<confirm-hash>']),
         step(['build', 'test-change', 'apply', '--root', '$root', '--run-id', '$run_id', '--proposal-id', '<proposal-id>', '--confirm-hash', '<confirm-hash>'],
-             {'--confirm-hash': {'from': 'the approved proposal'}}, 'Apply the approved proposal.')),
+             {'--confirm-hash': {'from': 'the approved proposal'}}, 'Apply the approved proposal.', then='rerun')),
     'AUTHORIZATION_SCOPE_MISMATCH': steps(step(['build', 'authorize-apply', '--root', '$root', '--run-id', '$run_id', '--attempt-id', '$attempt_id',
                                                 '--apply-argv-json', '<apply-argv.json>', '--policy-argv-json', '<policy-argv.json>',
                                                 '--plan-proof-id', '<plan-proof-id>', '--actor-id', '<authorizing-human>'],
                                                {'--apply-argv-json': {'schema': 'argv', 'why': 'the exact apply command'},
                                                 '--actor-id': {'needs': 'the user who authorizes this exact apply'}},
-                                               'Record an authorization that matches the exact apply scope.')),
+                                               'Record an authorization that matches the exact apply scope.', then='rerun')),
     'INVALID_AUTHORIZATION': fix('An authorization needs an actor and the apply and policy command arrays.'),
     'PLAN_PROOF_REQUIRED': steps(step(['build', 'verify-iac-plan', '--root', '$root', '--run-id', '$run_id', '--attempt-id', '$attempt_id',
                                        '--plan-argv-json', '<plan-argv.json>', '--policy-argv-json', '<policy-argv.json>', '--operation-id', '$op:iac-plan'],
                                       {'--plan-argv-json': {'schema': 'argv'}, '--policy-argv-json': {'schema': 'argv'}},
-                                      'Capture the plan proof of the active attempt, then authorize against it.')),
+                                      'Capture the plan proof of the active attempt, then authorize against it.', then='rerun')),
     'BASELINE_REQUIRED': steps(step(['build', 'verify-eval-set', '--root', '$root', '--run-id', '$run_id', '--attempt-id', '$attempt_id',
                                      '--eval-argv-json', '<eval-argv.json>', '--phase', 'baseline', '--pass-rate-threshold', '0.9',
                                      '--operation-id', '$op:eval-baseline'],
-                                    {'--eval-argv-json': {'schema': 'argv'}}, 'Record the baseline evaluation first.')),
+                                    {'--eval-argv-json': {'schema': 'argv'}}, 'Record the baseline evaluation first.', then='rerun')),
     'INVALID_TEST_INPUT': fix('Keep every verification input inside the repository and name each one.'),
     'TEST_QUALITY_BLOCKED': steps(step(LIST_TESTS, {}, 'List the test-quality challenges and proposals of this run.', then=None),
                                   rerun({'--input': {'fix': 'the test the challenge found weak'}})),
@@ -378,12 +407,12 @@ register({
 
 # -- enforcement, findings and effects -------------------------------------------------------------------------------------
 ENF = lambda name, schema, why, **kw: step(['enforcement', name, '--root', '$root', '--input', '<%s.json>' % name,
-                                            '--operation-id', '$op:' + name], {'--input': {'schema': schema, **kw}}, why)
+                                            '--operation-id', '$op:' + name], {'--input': {'schema': schema, **kw}}, why, then='rerun')
 register({
     'ENFORCEMENT_REQUIRED': steps(ENF('adopt', 'enforcement-adoption', 'Adopt the current enforcement contract first.', run_id='$run_id')),
     'ENFORCEMENT_AUTHORIZATION_REQUIRED': steps(ENF('adopt', 'enforcement-adoption', 'The adoption input carries the user\'s approval of the exact current run version.', run_id='$run_id')),
     'ENFORCEMENT_ALREADY_SELECTED': steps(rerun({'--input': {'fix': 'an explicit migration; adoption never downgrades an enforced run'}})),
-    'SCOPE_TERMINAL': steps(step(START, {'--run-id': {'new': True}}, 'A terminal scope takes no new contract: start a new run.')),
+    'SCOPE_TERMINAL': steps(step(START, {'--run-id': {'new': True}}, 'A terminal scope takes no new contract: start a new run.', then='new-run')),
     'WORKER_ACTIVE': steps(ENF('reconcile-tool', 'tool-reconciliation', 'Reconcile active or uncertain effect reservations before adoption.')),
     'ENFORCEMENT_TRANSITION_REQUIRED': steps(ENF('effect-transition', 'effect-transition', 'Context edits may revoke resolution, never assert it: record the transition.')),
     'REVIEW_POLICY_BLOCKED': steps(ENF('adopt', 'enforcement-adoption', 'The selected review policy needs shared enforcement: adopt it.', run_id='$run_id')),
@@ -391,38 +420,38 @@ register({
     'ACTION_CONTEXT_LIMIT': fix('Scope the action context below 256 KiB.'),
     'INVALID_ENFORCEMENT_EVENT': fix('Use a supported enforcement action.'),
     'REPAIR_AUTHORIZATION_REQUIRED': steps(step(['review', 'authorize-model', '--root', '$root', '--run-id', '$run_id', '--input', '<authorization.json>', '--operation-id', '$op:authorize'],
-                                                {'--input': {'schema': 'review-authorization'}}, 'A review-only session cannot propose agent repairs; authorize the repair from the run.')),
+                                                {'--input': {'schema': 'review-authorization'}}, 'A review-only session cannot propose agent repairs; authorize the repair from the run.', then='rerun')),
     'SOURCE_OBSERVATION_REQUIRED': steps(ENF('observe-source', 'observe-source', 'Observe the source the reservation binds.', run_id='$run_id')),
     'SESSION_CONTRACT_REQUIRED': steps(step(['enforcement', 'session-init', '--session', '$session', '--input', '<contract.json>'],
-                                            {'--input': {'schema': 'session-contract'}}, 'A standalone review needs its contract first.')),
+                                            {'--input': {'schema': 'session-contract'}}, 'A standalone review needs its contract first.', then='rerun')),
     'SESSION_CONTRACT_BLOCKED': steps(step(['enforcement', 'session-init', '--session', '$session', '--input', '<replacement.json>'],
-                                           {'--input': {'schema': 'session-contract', 'needs': 'an explicit replacement request'}}, 'A replacement contract needs an explicit request.')),
+                                           {'--input': {'schema': 'session-contract', 'needs': 'an explicit replacement request'}}, 'A replacement contract needs an explicit request.', then='rerun')),
     'PROTECTION_INVENTORY_BLOCKED': steps(ENF('protect-inventory', 'protect-inventory', 'Authorize the exact governing inventory.', run_id='$run_id')),
     'PROTECTION_INVENTORY_REQUIRED': steps(ENF('protect-inventory', 'protect-inventory', 'Declare the governing inventory first.', run_id='$run_id')),
     'EFFECT_POLICY_BLOCKED': steps(ENF('extend-effects', 'effect-policy-extension', 'Approve an exact monotonic extension after workers are reconciled.')),
     'TRANSPORT_RECEIPT_REQUIRED': steps(step(['host', 'model-reconcile', '--root', '$root', '--operation-id', '$op:reconcile', '--file', '<reconcile.json>'],
-                                             {'--file': {'schema': 'model-reconciliation'}}, 'A bound worker completion is recorded by its transport adapter, not by a generic event.')),
+                                             {'--file': {'schema': 'model-reconciliation'}}, 'A bound worker completion is recorded by its transport adapter, not by a generic event.', then='rerun')),
     'FINDING_CLOSURE_BLOCKED': steps(step(['build', 'verify', '--root', '$root', '--run-id', '$run_id', '--attempt-id', '$attempt_id', '--argv-json', '<test-argv.json>',
                                            '--test-path', '<test-path>', '--target-id', '<target-id>', '--phase', 'green', '--red-proof-id', '<red-proof-id>', '--red-run-id', '$run_id', '--operation-id', '$op:renew-proof'],
-                                          VERIFY_INPUTS, 'A protected verification context changed: renew the code proof, then close the finding.')),
+                                          VERIFY_INPUTS, 'A protected verification context changed: renew the code proof, then close the finding.', then='rerun')),
     'INDEPENDENT_CLOSURE_REQUIRED': steps(ENF('close-finding', 'finding-closure', 'Close the finding with current proof and an independent disposition.')),
     'FINDING_IMPORT_BLOCKED': fix('--source-root must be an absolute path naming the bound source control root.'),
     'FINDING_IMPORT_SOURCE_UNAVAILABLE': fix('--source-root must be a readable, quiescent store-v2 control root.'),
     'FINDING_IMPORT_DUPLICATE': steps(step(['enforcement', 'finding-disposition', '--root', '$root', '--input', '<disposition.json>', '--operation-id', '$op:finding-disposition'],
-                                           {'--input': {'schema': 'finding-disposition'}}, 'The finding is already imported: record its disposition instead.')),
+                                           {'--input': {'schema': 'finding-disposition'}}, 'The finding is already imported: record its disposition instead.', then='rerun')),
     'FINDING_IMPORT_HASH_MISMATCH': fix('The imported finding hash must match the source finding; export it again.'),
     'FINDING_IMPORT_SEVERITY_MISMATCH': fix('The imported severity must match the source finding.'),
     'FINDING_IMPORT_SOURCE_HEAD_CHANGED': steps(rerun({'--source-root': {'needs': 'the same source, imported again at its new head'}})),
     'FINDING_IMPORT_SOURCE_NOT_OPEN': fix('Import only a finding that is open in the source.'),
     'FINDING_INDEX_BLOCKED': steps(step(VERIFY, {}, 'The finding index does not agree with its records.', then=None), rerun({'--input': {'fix': 'the finding reference'}})),
     'WAIVER_INDEPENDENCE_REQUIRED': steps(ask('waiver-independence', ['run', 'waive-finding', '--root', '$root', '--run-id', '$run_id', '--finding-id', '<finding-id>', '--authorization-json', '<authorization.json>', '--operation-id', '$op:waive'],
-                                              {'--authorization-json': {'needs': ['an actor_id independent of the run and not a reviewer or implementer']}}, 'A user decision must come from an actor independent of the run.')),
+                                              {'--authorization-json': {'needs': ['an actor_id independent of the run and not a reviewer or implementer']}}, 'A user decision must come from an actor independent of the run.', then='rerun')),
     'WAIVER_PROVENANCE_REQUIRED': steps(ask('waiver-provenance', ['run', 'waive-finding', '--root', '$root', '--run-id', '$run_id', '--finding-id', '<finding-id>', '--authorization-json', '<authorization.json>', '--operation-id', '$op:waive'],
-                                            {'--authorization-json': {'needs': ["provenance {kind: 'user-message', ref} naming the user's message"]}}, 'A user decision needs provenance naming the user\'s message.')),
+                                            {'--authorization-json': {'needs': ["provenance {kind: 'user-message', ref} naming the user's message"]}}, 'A user decision needs provenance naming the user\'s message.', then='rerun')),
     'WAIVER_SEVERITY_FORBIDDEN': steps(ask('waiver-severity', ['run', 'resolve-finding', '--root', '$root', '--run-id', '$run_id', '--finding-id', '<finding-id>', '--actor-id', '<actor-id>', '--why', '<why>', '--evidence-refs-json', '<evidence-refs.json>', '--operation-id', '$op:resolve'],
-                                         {'--actor-id': ACTOR, '--evidence-refs-json': {'from': 'the fix evidence'}}, 'A critical or important finding cannot be waived under review policy v1: fix it and resolve it with evidence.')),
+                                         {'--actor-id': ACTOR, '--evidence-refs-json': {'from': 'the fix evidence'}}, 'A critical or important finding cannot be waived under review policy v1: fix it and resolve it with evidence.', then='rerun')),
     'CLARIFICATION_LIMIT': steps(step(['enforcement', 'answer', '--root', '$root', '--input', '<answer.json>', '--operation-id', '$op:answer'], {'--input': {'schema': 'clarification-answer'}},
-                                      'Answer or scope pending questions before adding more.')),
+                                      'Answer or scope pending questions before adding more.', then='rerun')),
     'INVALID_QUESTION': fix('A question needs an id, text and the current source and specification binding.'),
     'INVALID_QUESTION_SCOPE': fix('Scope the question to known work item ids, or to unknown.'),
     'INVALID_USER_ANSWER': fix('Record the actual user answer to the exact pending question version.'),
@@ -433,59 +462,59 @@ register({
 BRIEF = ['host', 'brief', '--root', '$root', '--binding-id', '$binding_id', '--revision', '$revision']
 register({
     'BINDING_REQUIRED': steps(step(ATTACH, {'--file': {'schema': 'host-attachment', 'binding_id': '$binding_id'}, '--loaded-release': {'from': 'the installed release descriptor'}},
-                                   'Attach the session to the run so the binding is known.')),
+                                   'Attach the session to the run so the binding is known.', then='rerun')),
     'SOURCE_RELEASE_UNKNOWN': fix('The source attachment must record its installed package root.'),
     'RELEASE_CHANGED': steps(step(['host', 'handoff-prepare', '--root', '$root', '--file', '<handoff.json>', '--operation-id', '$op:handoff'],
-                                  {'--file': {'schema': 'host-handoff'}}, 'The package changed while it was transferred; the source still owns the binding. Prepare the handoff again.')),
+                                  {'--file': {'schema': 'host-handoff'}}, 'The package changed while it was transferred; the source still owns the binding. Prepare the handoff again.', then='rerun')),
     'HOST_CONFLICT': steps(step(HOST_STATUS, {'--host': {'needs': 'claude or codex: the host of this session'}}, 'Read the session\'s current binding and revision.', then=None), rerun({'--file': {'fix': 'the host event for the current binding revision'}})),
     'INVALID_EVENT': fix('Correct the host event: supported kind, known host and role, and the current binding revision.', scope='host'),
     'INVALID_HOST': fix('Name a supported host (claude or codex) and the actual session id.'),
     'LOCATOR_INVALID': steps(step(ATTACH, {'--file': {'schema': 'host-attachment', 'binding_id': '$binding_id'}, '--loaded-release': {'from': 'the installed release descriptor'}},
-                                  'Repair the attachment locator from the journal by attaching again.')),
+                                  'Repair the attachment locator from the journal by attaching again.', then='rerun')),
     'GOAL_AUTHORIZATION_REQUIRED': steps(step(['host', 'goal-bind', '--root', '$root', '--file', '<goal.json>', '--operation-id', '$op:goal-bind'],
-                                              {'--file': {'schema': 'host-goal', 'needs': ['the user\'s authorization of the goal']}}, 'Bind the goal with the user\'s authorization.')),
+                                              {'--file': {'schema': 'host-goal', 'needs': ['the user\'s authorization of the goal']}}, 'Bind the goal with the user\'s authorization.', then='rerun')),
     'GOAL_CONTRACT_STALE': steps(step(['host', 'goal-status', '--root', '$root', '--binding-id', '$binding_id'], {}, 'Read the goal contract the run now holds.', then=None),
                                  rerun({'--file': {'fix': 'the goal bound to the current contract'}})),
     'LEGACY_ADOPTION_REQUIRED': steps(step(['host', 'legacy-adopt', '--root', '$root', '--file', '<adoption.json>', '--loaded-release', '<release>', '--operation-id', '$op:legacy-adopt'],
-                                           {'--file': {'schema': 'host-legacy-adoption'}, '--loaded-release': {'from': 'the installed release descriptor'}}, 'Adopt the legacy binding first.')),
+                                           {'--file': {'schema': 'host-legacy-adoption'}, '--loaded-release': {'from': 'the installed release descriptor'}}, 'Adopt the legacy binding first.', then='rerun')),
     'MODEL_POLICY_BLOCKED': steps(step(['host', 'profile-resolve', '--root', '$root', '--binding-id', '$binding_id', '--revision', '$revision', '--stage', '<stage>'], {},
                                        'Read which model the policy allows for this stage.', then=None),
                                   step(['host', 'model-override', '--root', '$root', '--file', '<override.json>', '--operation-id', '$op:override'],
-                                       {'--file': {'schema': 'model-override', 'needs': ['an allowed model for the stage']}}, 'Or record an allowed model override.')),
+                                       {'--file': {'schema': 'model-override', 'needs': ['an allowed model for the stage']}}, 'Or record an allowed model override.', then='rerun')),
     'MODEL_REPLACEMENT_REQUIRED': steps(step(['host', 'model-override', '--root', '$root', '--file', '<override.json>', '--operation-id', '$op:override'],
-                                             {'--file': {'schema': 'model-override', 'needs': ['the replacement model and why']}}, 'The recorded model is no longer available: name its replacement.')),
+                                             {'--file': {'schema': 'model-override', 'needs': ['the replacement model and why']}}, 'The recorded model is no longer available: name its replacement.', then='rerun')),
     'DECLARED_EVIDENCE_REQUIRED': steps(step(['review', 'model-authorizations', '--root', '$root', '--run-id', '$run_id'], {}, 'Read the reviewer authorizations and what they declare.', then=None),
                                         step(['review', 'model-proposal', '--root', '$root', '--run-id', '$run_id', '--input', '<selection.json>'], {'--input': {'schema': 'review-shipped-selection', 'run_id': '$run_id'}},
-                                             'Propose a reviewer whose effort the host declares.')),
+                                             'Propose a reviewer whose effort the host declares.', then='rerun')),
     'STRICT_UNOBSERVABLE': steps(step(['host', 'model-discover', '--root', '$root', '--binding-id', '$binding_id', '--revision', '$revision', '--refresh'], {},
-                                      'Strict mode needs observable effort: refresh host discovery, or use advisory mode in the model policy.')),
+                                      'Strict mode needs observable effort: refresh host discovery, or use advisory mode in the model policy.', then='rerun')),
     'EFFECTIVE_CONFIGURATION_UNOBSERVABLE': steps(step(['host', 'model-discover', '--root', '$root', '--binding-id', '$binding_id', '--revision', '$revision', '--refresh'], {},
-                                                       'The host\'s effective configuration cannot be observed: refresh discovery, then run again.')),
+                                                       'The host\'s effective configuration cannot be observed: refresh discovery, then run again.', then='rerun')),
     'NO_VALIDATED_PERMITTED_MODEL': steps(step(['host', 'model-discover', '--root', '$root', '--binding-id', '$binding_id', '--revision', '$revision', '--refresh'], {},
-                                               'No discovered model is both permitted and validated: refresh discovery.')),
+                                               'No discovered model is both permitted and validated: refresh discovery.', then='rerun')),
     'NATIVE_INPUT_REQUIRED': fix('The delegation request must be an object with the fields its stage needs.'),
     'NATIVE_MESSAGE_EVIDENCE_INVALID': corrupt('Native message evidence is missing, corrupt or substituted.'),
     'NATIVE_CONTEXT_BUDGET_INVALID': fix('context_max_bytes must be a positive integer.'),
     'NATIVE_PATH_INVALID': steps(step(['host', 'delegation-prepare', '--root', '$root', '--file', '<delegation.json>'], {'--file': {'schema': 'delegation-request'}},
-                                      'Prepare an interactive path with delegation-prepare.')),
-    'NATIVE_INVOCATION_REQUIRED': steps(step(LOOK_HOST, {}, 'This binding needs a running invocation: read the task state, then start the invocation.')),
+                                      'Prepare an interactive path with delegation-prepare.', then='rerun')),
+    'NATIVE_INVOCATION_REQUIRED': steps(step(LOOK_HOST, {}, 'This binding needs a running invocation: read the task state, then start the invocation.', then=None)),
     'NATIVE_STOP_CONFIRMATION_REQUIRED': steps(step(['host', 'model-reconcile', '--root', '$root', '--operation-id', '$op:reconcile', '--file', '<reconcile.json>'],
                                                     {'--file': {'schema': 'model-reconciliation', 'needs': ['confirmation that the native process and its children were inspected and stopped']}},
-                                                    'Inspect and stop the native process and its children, then record the reconciliation.')),
+                                                    'Inspect and stop the native process and its children, then record the reconciliation.', then='rerun')),
     'NATIVE_TASK_SCOPE': steps(step(['host', 'task-bind', '--root', '$root', '--file', '<task-binding.json>', '--operation-id', '$op:task-bind'],
-                                    {'--file': {'schema': 'host-task-binding', 'needs': ['scope implementation, review or acceptance']}}, 'Only implementation, review and acceptance map a native host task.')),
+                                    {'--file': {'schema': 'host-task-binding', 'needs': ['scope implementation, review or acceptance']}}, 'Only implementation, review and acceptance map a native host task.', then='rerun')),
     'NATIVE_INVOCATION_ACTIVE': steps(step(LOOK_HOST, {}, 'The worker is still running. Wait for it, or reconcile it if it stopped.', then=None),
                                       step(['host', 'model-reconcile', '--root', '$root', '--operation-id', '$op:reconcile', '--file', '<reconcile.json>'],
-                                           {'--file': {'schema': 'model-reconciliation'}}, 'Reconcile a stopped worker.')),
+                                           {'--file': {'schema': 'model-reconciliation'}}, 'Reconcile a stopped worker.', then='rerun')),
     'INTERACTIVE_RECONCILE_REQUIRED': steps(step(['host', 'model-reconcile', '--root', '$root', '--operation-id', '$op:reconcile', '--file', '<reconcile.json>'],
-                                                 {'--file': {'schema': 'model-reconciliation'}}, 'Reconcile the stopped interactive worker before routing again.')),
+                                                 {'--file': {'schema': 'model-reconciliation'}}, 'Reconcile the stopped interactive worker before routing again.', then='rerun')),
     'INTERACTIVE_PATH_INVALID': fix('Name the interactive execution path the stage uses.'),
     'NATIVE_ACCESS_DENIED': steps(rerun({'--file': {'fix': 'a request for implementation work only; write access is restricted to authorized implementation'}})),
     'PROFILE_UNAVAILABLE': steps(rerun({'--stage': {'needs': 'a known stage name'}})),
     'CONTEXT_PRELOAD_REJECTED': fix('Drop the preloads: the full task view already owns the required skills.'),
     'CONTEXT_PRELOAD_INVALID': fix('Preloads must be a list of known skill names.'),
     'ESCALATION_CONFLICT': steps(rerun({'--file': {'fix': 'name the last stopped lineage invocation in the retry'}})),
-    'ESCALATION_UNAVAILABLE': steps(step(LOOK_HOST, {}, 'No escalation applies to this task; read its routing state.')),
+    'ESCALATION_UNAVAILABLE': steps(step(LOOK_HOST, {}, 'No escalation applies to this task; read its routing state.', then=None)),
     'ESCALATION_PREDECESSOR_MISMATCH': steps(rerun({'--file': {'fix': 'the escalation must name its recorded predecessor invocation'}})),
     'ROUTING_CONFIGURATION_CHANGED': steps(step(BRIEF, {}, 'The routing configuration changed after it was read: read the current brief.', then=None),
                                            rerun({'--file': {'fix': 'the request against the current routing configuration'}})),
@@ -494,27 +523,27 @@ register({
     'ROUTING_EVIDENCE_INVALID': fix('Routing evidence must match the immutable task and invocation scope.'),
     'TASK_FACTS_INVALID': fix('Task facts must be bounded, valid and match the current scope.'),
     'TASK_DETERMINISTIC_MISMATCH': fix('Only existing deterministic helper stages may bypass a model.'),
-    'NATIVE_ORPHAN_RECONCILED': steps(step(LOOK_HOST, {}, 'A stopped worker was reconciled; read the task state, then continue.')),
-    'TOOL_RECONCILED': steps(step(LOOK_HOST, {}, 'The tool was reconciled; read the task state, then continue.')),
-    'HOOK_INPUT_INVALID': steps(step(LOOK_HOST, {}, 'Name a known hook event and the selected control root.'), scope='hook'),
-    'HOOK_INTERNAL_ERROR': steps(step(LOOK_HOST, {}, 'The helper failed inside a hook; the read-only check shows the same task state.'), scope='hook'),
-    'HOOK_OUTPUT_INVALID': steps(step(LOOK_HOST, {}, 'The hook output was invalid; the read-only check shows the same task state.'), scope='hook'),
-    'HOOK_DEADLINE_EXCEEDED': steps(step(BRIEF + ['--max-bytes', '16384'], {}, 'Compose the brief outside the hook deadline.'), scope='hook'),
-    'HOOK_INPUT_UNAVAILABLE': steps(step(LOOK_HOST, {}, 'The hook input could not be read; the read-only check shows the same task state.'), scope='hook'),
-    'HOOK_REFERENCE_INVALID': steps(step(BRIEF, {}, 'A hook reference was invalid; compose the brief directly.'), scope='hook'),
+    'NATIVE_ORPHAN_RECONCILED': steps(step(LOOK_HOST, {}, 'A stopped worker was reconciled; read the task state, then continue.', then=None)),
+    'TOOL_RECONCILED': steps(step(LOOK_HOST, {}, 'The tool was reconciled; read the task state, then continue.', then=None)),
+    'HOOK_INPUT_INVALID': steps(step(LOOK_HOST, {}, 'Name a known hook event and the selected control root.', then=None), scope='hook'),
+    'HOOK_INTERNAL_ERROR': steps(step(LOOK_HOST, {}, 'The helper failed inside a hook; the read-only check shows the same task state.', then=None), scope='hook'),
+    'HOOK_OUTPUT_INVALID': steps(step(LOOK_HOST, {}, 'The hook output was invalid; the read-only check shows the same task state.', then=None), scope='hook'),
+    'HOOK_DEADLINE_EXCEEDED': steps(step(BRIEF + ['--max-bytes', '16384'], {}, 'Compose the brief outside the hook deadline.', then=None), scope='hook'),
+    'HOOK_INPUT_UNAVAILABLE': steps(step(LOOK_HOST, {}, 'The hook input could not be read; the read-only check shows the same task state.', then=None), scope='hook'),
+    'HOOK_REFERENCE_INVALID': steps(step(BRIEF, {}, 'A hook reference was invalid; compose the brief directly.', then=None), scope='hook'),
     # Completion decisions of a mapped host task.
     'INVOCATION_SCOPE_MISMATCH': steps(step(BRIEF, {}, 'The invocation receipt does not match the task\'s binding, stage, role and work scope: read the task\'s scope.', then=None),
                                        step(['host', 'task-bind', '--root', '$root', '--file', '<task-binding.json>', '--operation-id', '$op:task-bind'],
-                                            {'--file': {'schema': 'host-task-binding', 'needs': ['the binding, stage and role of the invocation']}}, 'Bind the task to the scope its invocation ran in.')),
+                                            {'--file': {'schema': 'host-task-binding', 'needs': ['the binding, stage and role of the invocation']}}, 'Bind the task to the scope its invocation ran in.', then='rerun')),
     'INVOCATION_INTERRUPTED': steps(step(['host', 'model-reconcile', '--root', '$root', '--operation-id', '$op:reconcile', '--file', '<reconcile.json>'],
-                                         {'--file': {'schema': 'model-reconciliation'}}, 'The invocation was interrupted: reconcile it, then run the stage again.')),
+                                         {'--file': {'schema': 'model-reconciliation'}}, 'The invocation was interrupted: reconcile it, then run the stage again.', then='rerun')),
     'REVIEW_PACKAGE_STALE': steps(step(PACKAGE, {'--role': {'needs': 'item, branch or acceptance: the role of the stale package'}, '--repositories-json': {'schema': 'repositories'}}, 'The review package no longer matches the plan, policy or proofs: prepare a new one.', then=RECORD_REVIEW),
-                                  step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report'}}, 'Record the independent review of the new package.')),
+                                  step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report'}}, 'Record the independent review of the new package.', then='rerun')),
     'REVIEWER_NOT_INDEPENDENT': steps(step(ATTACH, {'--file': {'schema': 'host-attachment', 'needs': ['an actor_id that never implemented in this run']}, '--loaded-release': {'from': 'the installed release descriptor'}},
-                                           'The reviewer acted as implementer: attach an independent reviewer session.')),
+                                           'The reviewer acted as implementer: attach an independent reviewer session.', then='rerun')),
     'ASSESSMENT_INPUTS_INVALID': steps(step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report', 'needs': ['assessments covering every input the package binds']}},
-                                            'The recorded assessment does not cover the package inputs: record it again.')),
-    'ASSESSMENT_REQUIRED': steps(step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report'}}, 'Record the independent assessment of the package.')),
+                                            'The recorded assessment does not cover the package inputs: record it again.', then='rerun')),
+    'ASSESSMENT_REQUIRED': steps(step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report'}}, 'Record the independent assessment of the package.', then='rerun')),
     'TERMINAL_DELIVERY_REQUIRED': steps(step(['delivery', 'prepare', '--root', '$root', '--run-id', '$run_id', '--repositories-json', '<repositories.json>', '--outcome', 'pull-request'],
                                              {'--repositories-json': {'schema': 'repositories'}, '--outcome': {'needs': 'local-merge, pull-request or retained-branch'}}, 'Prepare the delivery manifest.',
                                              then=['delivery', 'verify', '--root', '$root', '--run-id', '$run_id', '--manifest-file', '<manifest.json>', '--confirm-hash', '<confirm-hash>', '--repositories-json', '<repositories.json>']),
@@ -522,7 +551,7 @@ register({
                                               {'--confirm-hash': {'from': 'delivery prepare'}}, 'Verify the manifest.',
                                               then=['delivery', 'record', '--root', '$root', '--run-id', '$run_id', '--manifest-file', '<manifest.json>', '--actual-result-file', '<actual-result.json>', '--operation-id', '$op:delivery']),
                                          step(['delivery', 'record', '--root', '$root', '--run-id', '$run_id', '--manifest-file', '<manifest.json>', '--actual-result-file', '<actual-result.json>', '--operation-id', '$op:delivery'],
-                                              {'--actual-result-file': {'from': 'the actual delivery result'}}, 'Record the delivery.')),
+                                              {'--actual-result-file': {'from': 'the actual delivery result'}}, 'Record the delivery.', then='rerun')),
 }, scope='host')
 
 # -- reviews, sessions, effects and tools ---------------------------------------------------------------------------------
@@ -530,49 +559,49 @@ SESSION_STATUS = ['review', 'status', '--session', '$session']
 RECONCILE_TOOL = ENF('reconcile-tool', 'tool-reconciliation', 'Reconcile the uncertain tool; never launch it again.')
 register({
     'REVIEW_DRIVER_BLOCKED': steps(step(STATUS, {}, 'Read the stage and host instruction the driver returned.', then=None), rerun({'--input': {'fix': 'a scoped object request for the current stage'}})),
-    'REVIEW_DRIVER_HANDOFF': steps(step(STATUS, {}, 'Follow the workflow stage and host instruction the helper returned; no missing command exists.')),
+    'REVIEW_DRIVER_HANDOFF': steps(step(STATUS, {}, 'Follow the workflow stage and host instruction the helper returned; no missing command exists.', then=None)),
     'REVIEW_SUMMARY_BLOCKED': steps(rerun({'--session': {'needs': 'a standalone review session, or --root with --run-id of an actual run'}})),
     'REVIEW_MODEL_BLOCKED': steps(rerun({'--input': {'fix': 'the review request run must equal the --run-id of this command'}})),
-    'PR_REJECTED': steps(step(START, {'--run-id': {'new': True}}, 'A human rejected this PR delivery: start a fresh run.')),
-    'PR_GOVERNING_INPUTS_STALE': steps(step(START, {'--run-id': {'new': True}}, 'The approved specification or governing inputs changed: start a new run from them.')),
-    'RUN_GOVERNING_INPUTS_STALE': steps(step(START, {'--run-id': {'new': True}}, 'This run uses prior governing inputs: keep it for audit and start a new run.')),
+    'PR_REJECTED': steps(step(START, {'--run-id': {'new': True}}, 'A human rejected this PR delivery: start a fresh run.', then='new-run')),
+    'PR_GOVERNING_INPUTS_STALE': steps(step(START, {'--run-id': {'new': True}}, 'The approved specification or governing inputs changed: start a new run from them.', then='new-run')),
+    'RUN_GOVERNING_INPUTS_STALE': steps(step(START, {'--run-id': {'new': True}}, 'This run uses prior governing inputs: keep it for audit and start a new run.', then='new-run')),
     'REVIEW_PREREQUISITES_REQUIRED': steps(step(['review', 'prerequisites', '--root', '$root', '--run-id', '$run_id', '--input', '<prerequisites.json>', '--operation-id', '$op:prerequisites'],
-                                                {'--input': {'schema': 'review-prerequisites', 'run_id': '$run_id'}}, 'Record the review prerequisites first.')),
+                                                {'--input': {'schema': 'review-prerequisites', 'run_id': '$run_id'}}, 'Record the review prerequisites first.', then='rerun')),
     'SPECIALIST_CONTROLS_REQUIRED': steps(step(['review', 'dispatch', '--root', '$root', '--run-id', '$run_id', '--input', '<dispatch.json>', '--operation-id', '$op:dispatch', '--expected-version', '1'],
-                                               {'--input': {'schema': 'review-dispatch', 'needs': ['the specialist controls the profile requires']}, '--expected-version': {'from': 'run status state_version'}}, 'Dispatch the specialist with its required controls.')),
+                                               {'--input': {'schema': 'review-dispatch', 'needs': ['the specialist controls the profile requires']}, '--expected-version': {'from': 'run status state_version'}}, 'Dispatch the specialist with its required controls.', then='rerun')),
     'REVIEW_RECORD_INVALID': fix('Review facts must be finite and structured: package hash, actor, invocation and report.'),
     'DECLARED_EFFORT_INSUFFICIENT': steps(step(['review', 'model-proposal', '--root', '$root', '--run-id', '$run_id', '--input', '<selection.json>'],
-                                               {'--input': {'schema': 'review-shipped-selection', 'needs': ['a reviewer whose declared effort meets the review policy']}}, 'Choose a reviewer whose declared effort meets the review policy.')),
+                                               {'--input': {'schema': 'review-shipped-selection', 'needs': ['a reviewer whose declared effort meets the review policy']}}, 'Choose a reviewer whose declared effort meets the review policy.', then='rerun')),
     'ORCHESTRATION_BLOCKED': steps(step(STATUS, {}, 'Read the orchestration state and its next action.', then=None), rerun({'--input': {'fix': 'a known orchestration transition'}})),
     'IMPLEMENTATION_CONTRACT_BLOCKED': steps(step(['review', 'contract', '--root', '$root', '--run-id', '$run_id', '--input', '<contract.json>', '--operation-id', '$op:contract'],
-                                                  {'--input': {'schema': 'implementation-contract', 'item_id': '$item_id'}}, 'Record the implementation contract the refusal names.')),
-    'ADVERSARIAL_REVIEW_BLOCKED': steps(step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report', 'needs': ['the adversarial assessment the policy requires']}}, 'Record the adversarial review again.')),
-    'ORACLE_REVIEW_REQUIRED': steps(step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report', 'needs': ['the oracle (independent) review of the verification contract']}}, 'Record the oracle review.')),
+                                                  {'--input': {'schema': 'implementation-contract', 'item_id': '$item_id'}}, 'Record the implementation contract the refusal names.', then='rerun')),
+    'ADVERSARIAL_REVIEW_BLOCKED': steps(step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report', 'needs': ['the adversarial assessment the policy requires']}}, 'Record the adversarial review again.', then='rerun')),
+    'ORACLE_REVIEW_REQUIRED': steps(step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report', 'needs': ['the oracle (independent) review of the verification contract']}}, 'Record the oracle review.', then='rerun')),
     'PROTECTION_RECEIPT_REQUIRED': steps(ENF('protect-inventory', 'protect-inventory', 'Record the protection receipts for the declared inventory.', run_id='$run_id')),
-    'STANDALONE_REVIEW_BLOCKED': steps(step(SESSION_STATUS, {}, 'Read the standalone review session.')),
-    'SESSION_EVIDENCE_BLOCKED': steps(step(SESSION_STATUS, {}, 'Read the session evidence state.')),
-    'SESSION_MODEL_BLOCKED': steps(step(SESSION_STATUS, {}, 'Read the session model state.')),
-    'SESSION_REPAIR_BLOCKED': steps(step(SESSION_STATUS, {}, 'Read the session repair state.')),
+    'STANDALONE_REVIEW_BLOCKED': steps(step(SESSION_STATUS, {}, 'Read the standalone review session.', then=None)),
+    'SESSION_EVIDENCE_BLOCKED': steps(step(SESSION_STATUS, {}, 'Read the session evidence state.', then=None)),
+    'SESSION_MODEL_BLOCKED': steps(step(SESSION_STATUS, {}, 'Read the session model state.', then=None)),
+    'SESSION_REPAIR_BLOCKED': steps(step(SESSION_STATUS, {}, 'Read the session repair state.', then=None)),
     'SESSION_MODEL_UNCERTAIN': steps(step(['enforcement', 'session-reconcile', '--session', '$session', '--operation-id', '$op:session-reconcile', '--input', '<reconcile.json>'],
-                                          {'--input': {'schema': 'session-reconciliation'}}, 'Observe and reconcile the original stopped worker; never relaunch it.')),
+                                          {'--input': {'schema': 'session-reconciliation'}}, 'Observe and reconcile the original stopped worker; never relaunch it.', then='rerun')),
     'MODEL_SUBSTITUTED': steps(step(SESSION_STATUS, {}, 'The configured model, effort or provider differs from the one recorded: read the session.', then=None),
                                rerun({'--input': {'fix': 'the model, effort and provider the session recorded'}})),
     'EXECUTION_UNCERTAIN': steps(step(['enforcement', 'session-reconcile', '--session', '$session', '--operation-id', '$op:session-reconcile', '--input', '<reconcile.json>'],
-                                      {'--input': {'schema': 'session-reconciliation'}}, 'Execution is already reserved: inspect and reconcile it; never rerun.')),
+                                      {'--input': {'schema': 'session-reconciliation'}}, 'Execution is already reserved: inspect and reconcile it; never rerun.', then='rerun')),
     'INVALID_SESSION_EVENT': fix('Use a supported session evidence event.'),
     'SESSION_SIZE_LIMIT': fix('Keep the session manifest within its bounded storage contract.'),
     'SESSION_UNAVAILABLE': steps(step(['review', 'start', '--session', '$session', '--repository', '<repository>', '--input', '<contract.json>'],
-                                      {'--input': {'schema': 'session-contract'}}, 'An existing regular session database is required: start the session.')),
+                                      {'--input': {'schema': 'session-contract'}}, 'An existing regular session database is required: start the session.', then='rerun')),
     'INVALID_SESSION': fix('Initialize only the scope and the contract; evidence, claims and approvals are recorded later.'),
     'SESSION_INSIDE_SCOPE': steps(rerun({'--session': {'needs': 'a session path outside every reviewed repository'}})),
     'SESSION_JSON_INVALID': fix('Session records take finite JSON values.'),
-    'SESSION_EXISTS': steps(step(SESSION_STATUS, {}, 'The session exists: read it instead of starting it again.')),
+    'SESSION_EXISTS': steps(step(SESSION_STATUS, {}, 'The session exists: read it instead of starting it again.', then=None)),
     'INVALID_OPERATION_ID': steps(rerun({'--operation-id': {'needs': 'a bounded operation id (letters, digits, dot, dash, colon)'}})),
     'EFFECT_BLOCKED': steps(ENF('effect-transition', 'effect-transition', 'Move the blocking effect reservation to a recorded state.')),
     'EFFECT_ALREADY_CLAIMED': steps(RECONCILE_TOOL),
     'PRICE_UNKNOWN': fix('Give a known finite reservation cost before dispatch.'),
     'WORKER_RECONCILIATION_REQUIRED': steps(ENF('reconcile-tool', 'tool-reconciliation', 'Reconcile the stopped or uncertain worker.')),
-    'REPOSITORY_BINDING_CHANGED': steps(step(REGISTER, {'--location': {'path': 'the repository location this run is bound to'}}, 'The registered location differs from the bound run: register the bound location again, or start a new run.')),
+    'REPOSITORY_BINDING_CHANGED': steps(step(REGISTER, {'--location': {'path': 'the repository location this run is bound to'}}, 'The registered location differs from the bound run: register the bound location again, or start a new run.', then='rerun')),
     'TOOL_EXECUTION_ACTIVE': steps(RECONCILE_TOOL),
     'TOOL_EXECUTION_REQUIRED': steps(ENF('claim', 'execution-claim', 'Record the execution, source and protection claim before the tool runs.')),
     'INVALID_TOOL_EXECUTION': fix('A tool execution needs a bound coordinator and source.'),
@@ -580,24 +609,24 @@ register({
     'EXECUTION_OWNER_MISMATCH': steps(RECONCILE_TOOL),
     'EXECUTION_INTERRUPTED': steps(rerun({'--operation-id': {'needs': 'a new operation ID: the interrupted execution is kept, and fresh evidence needs a new one'}})),
     'PIN_OWNER_ACTIVE': steps(step(['state', 'pins', '--root', '$root'], {}, 'A reservation still has a live OS owner: stop or reconcile that worker first.', then=None),
-                              step(['state', 'pins', '--root', '$root', '--reconcile', '--operation-id', '$op:pins', '--actor-id', '<actor-id>'], {'--actor-id': ACTOR}, 'Reconcile once the owner has stopped.')),
+                              step(['state', 'pins', '--root', '$root', '--reconcile', '--operation-id', '$op:pins', '--actor-id', '<actor-id>'], {'--actor-id': ACTOR}, 'Reconcile once the owner has stopped.', then='rerun')),
     'REVIEWER_ROLE_IDENTITY_CONFLICT': steps(rerun({'--actor-id': {'needs': 'the reviewer actor the role already established in this run'}})),
     'PROPOSAL_VERSION_REQUIRED': steps(step(['enforcement', 'propose-protected-change', '--root', '$root', '--input', '<proposal.json>', '--operation-id', '$op:protected-propose'],
-                                            {'--input': {'schema': 'protected-change-proposal', 'proposal_version': 2, 'run_id': '$run_id'}}, 'New protected-change proposals carry proposal_version 2.')),
+                                            {'--input': {'schema': 'protected-change-proposal', 'proposal_version': 2, 'run_id': '$run_id'}}, 'New protected-change proposals carry proposal_version 2.', then='rerun')),
 }, scope='review')
 
 # -- context, documents and governing inputs -------------------------------------------------------------------------------
 register({
     'BRIEF_BUDGET_EXCEEDED': steps(rerun({'--max-bytes': {'needs': 'at least {required_bytes} bytes: the mandatory brief content does not fit the budget'}})),
     'INVALID_BRIEF_BUDGET': arg('--max-bytes', '65536', 'a positive integer byte budget'),
-    'CONTEXT_REQUIRED_SOURCE_MISSING': steps(step(CONTEXT_RESOLVE, {'--overrides': {'needs': 'the required source registered again'}}, 'A required source is no longer registered: resolve the context with it.')),
+    'CONTEXT_REQUIRED_SOURCE_MISSING': steps(step(CONTEXT_RESOLVE, {'--overrides': {'needs': 'the required source registered again'}}, 'A required source is no longer registered: resolve the context with it.', then='rerun')),
     'CONTEXT_SOURCE_CHANGED': steps(rerun({'sources': {'settle': 'stop editing the sources while the context is assembled'}}, 'A source changed while the context was assembled; assemble it again.')),
     'CONTEXT_SOURCE_INVALID': fix('A source must be a visible file inside its registered repository.'),
     'CONTEXT_ARTIFACT_INVALID': fix('Name a valid content-addressed artifact id (context-artifact inspect --id).'),
-    'CONTEXT_ARTIFACT_UNAVAILABLE': steps(step(VERIFY, {}, 'The context artifact is missing or corrupt: verify the control root.', then=None), step(CONTEXT_RESOLVE, {}, 'Assemble the context again to rebuild it.')),
+    'CONTEXT_ARTIFACT_UNAVAILABLE': steps(step(VERIFY, {}, 'The context artifact is missing or corrupt: verify the control root.', then=None), step(CONTEXT_RESOLVE, {}, 'Assemble the context again to rebuild it.', then='rerun')),
     'CONTEXT_ARTIFACT_OVERFLOW': fix('Select a smaller context artifact; this one exceeds its read bound.'),
     'CONTEXT_CACHE_INVALID': fix('Keep the context cache inside the selected control root.'),
-    'CONTEXT_ACCOUNTING_INVALID': steps(step(CONTEXT_RESOLVE, {}, 'Telemetry accounting did not converge; resolve the context again.')),
+    'CONTEXT_ACCOUNTING_INVALID': steps(step(CONTEXT_RESOLVE, {}, 'Telemetry accounting did not converge; resolve the context again.', then='rerun')),
     'CONTEXT_CHECKPOINT_INVALID': fix('Keep the checkpoint directory inside the selected control root.'),
     'CONTEXT_OPTIONS_INVALID': fix('Do not combine --since-checkpoint with --full-context or reference output.'),
     'CONTEXT_DELTA_INVALID': steps(rerun({'--since-checkpoint': {'omit': 'the delta cannot rebuild its document view; ask for the full context'}})),
@@ -608,16 +637,16 @@ register({
     'CONTEXT_SCOPE_CHANGED': steps(rerun({'scope': {'needs': 'the scope the context was prepared for; prepare it again after a scope change'}})),
     'CONTEXT_STAGE_UNAVAILABLE': fix('Name a stage the plan defines.'),
     'CONTEXT_FIXTURE_INVALID': fix('Use a supported fixture policy.'),
-    'CONTEXT_SPEC_MISSING': steps(step(STORE_SPEC, {'--file': {'schema': 'specification'}}, 'The task view needs the current validated specification.')),
+    'CONTEXT_SPEC_MISSING': steps(step(STORE_SPEC, {'--file': {'schema': 'specification'}}, 'The task view needs the current validated specification.', then='rerun')),
     'CONTEXT_TASK_MISSING': steps(step(STATUS, {}, 'The selected task is absent from the plan: read the plan\'s items.', then=None), rerun({'--item': {'needs': 'a work item id of the plan'}})),
-    'CONTEXT_REQUIREMENT_MISSING': steps(step(VALIDATE_PLAN, {'--file': {'schema': 'plan', 'needs': 'requirement ids that exist in the specification'}}, 'The task references requirements the specification lacks.')),
-    'CONTEXT_GOVERNING_INCOMPLETE': steps(step(CONTEXT_RESOLVE, {}, 'The applicable governing receipt cannot be projected completely: resolve the governing context again.')),
+    'CONTEXT_REQUIREMENT_MISSING': steps(step(VALIDATE_PLAN, {'--file': {'schema': 'plan', 'needs': 'requirement ids that exist in the specification'}}, 'The task references requirements the specification lacks.', then='rerun')),
+    'CONTEXT_GOVERNING_INCOMPLETE': steps(step(CONTEXT_RESOLVE, {}, 'The applicable governing receipt cannot be projected completely: resolve the governing context again.', then='rerun')),
     'CONTEXT_OPTIONAL_OVERFLOW': steps(rerun({'--max-bytes': {'needs': 'a larger budget, or leave the optional document out'}})),
     'CONTEXT_SELECTOR_INVALID': fix('A Markdown selection needs an exact heading path.'),
     'CONTEXT_SECTION_UNAVAILABLE': fix('The heading {heading} is missing or ambiguous: name an existing, unique heading.'),
     'CONTEXT_POINTER_UNAVAILABLE': fix('The JSON Pointer resolves to nothing: name an existing pointer.'),
     'CONTEXT_DEPENDENCY_UNSUPPORTED': fix('Dynamic or recursive references need a whole-document dependency; select the whole document.'),
-    'CONTEXT_DEPENDENCY_UNREGISTERED': steps(step(CONTEXT_RESOLVE, {'--overrides': {'needs': 'the referenced source registered'}}, 'Register the referenced source, then resolve again.')),
+    'CONTEXT_DEPENDENCY_UNREGISTERED': steps(step(CONTEXT_RESOLVE, {'--overrides': {'needs': 'the referenced source registered'}}, 'Register the referenced source, then resolve again.', then='rerun')),
     'CONTEXT_SELECTOR_UNSUPPORTED': fix('Use a selector the source type supports.'),
     'DOCUMENTATION_POLICY_INVALID': fix('Correct the documentation policy file.'),
     'REPO_LOCATION_INVALID': steps(rerun({'--location': {'needs': 'an absolute path'}})),
@@ -625,15 +654,15 @@ register({
     'REPO_LOCATION_NOT_FOUND': steps(rerun({'--location': {'needs': 'a directory that exists'}})),
     'REPOSITORY_IN_USE': steps(step(STATUS, {}, 'An active run references the repository: finish or discard that run first.', then=None),
                                step(['run', 'discard', '--root', '$root', '--run-id', '$run_id', '--reason', '<reason>', '--actor-id', '<actor-id>', '--operation-id', '$op:discard'],
-                                    {'--actor-id': ACTOR, '--reason': {'text': 'why the run is discarded'}}, 'Discard the run if it is abandoned.')),
+                                    {'--actor-id': ACTOR, '--reason': {'text': 'why the run is discarded'}}, 'Discard the run if it is abandoned.', then='rerun')),
     'INVALID_DOCUMENT_PROPOSAL': fix('Name at least one document path in --paths.'),
     'DOCUMENT_APPROVAL_REQUIRED': steps(ask('document-approval', ['document', 'approve', '--root', '$root', '--proposal-hash', '<proposal-hash>', '--actor-id', '<approving-human>'],
-                                            {'--proposal-hash': {'from': 'document propose'}, '--actor-id': {'needs': 'the user who approves the exact proposal'}}, 'The user approves the exact proposal.')),
-    'DOCUMENT_PROPOSAL_STALE': steps(step(['document', 'propose', '--root', '$root', '--repo-id', '<repo-id>', '--paths', '<paths>'], {}, 'Review a new exact diff before approval.')),
-    'GOVERNING_INPUT_DRIFT': steps(step(CONTEXT_RESOLVE, {}, 'The governing manifest was removed: resolve the context again, then propose the documents.')),
-    'GOVERNING_SOURCE_UNAVAILABLE': steps(step(REGISTER, {'--location': {'path': 'the organization checkout'}}, 'Register the organization checkout.')),
-    'GOVERNING_BASELINE_UNAVAILABLE': steps(step(CONTEXT_RESOLVE, {}, 'The accepted before-image is unavailable: do not approve an empty replacement; restore the baseline, then resolve again.')),
-    'GOVERNING_SOURCE_STALE': steps(step(REGISTER, {'--location': {'path': 'an organization checkout at the source HEAD'}}, 'Select an up-to-date organization checkout.')),
+                                            {'--proposal-hash': {'from': 'document propose'}, '--actor-id': {'needs': 'the user who approves the exact proposal'}}, 'The user approves the exact proposal.', then='rerun')),
+    'DOCUMENT_PROPOSAL_STALE': steps(step(['document', 'propose', '--root', '$root', '--repo-id', '<repo-id>', '--paths', '<paths>'], {}, 'Review a new exact diff before approval.', then='rerun')),
+    'GOVERNING_INPUT_DRIFT': steps(step(CONTEXT_RESOLVE, {}, 'The governing manifest was removed: resolve the context again, then propose the documents.', then='rerun')),
+    'GOVERNING_SOURCE_UNAVAILABLE': steps(step(REGISTER, {'--location': {'path': 'the organization checkout'}}, 'Register the organization checkout.', then='rerun')),
+    'GOVERNING_BASELINE_UNAVAILABLE': steps(step(CONTEXT_RESOLVE, {}, 'The accepted before-image is unavailable: do not approve an empty replacement; restore the baseline, then resolve again.', then='rerun')),
+    'GOVERNING_SOURCE_STALE': steps(step(REGISTER, {'--location': {'path': 'an organization checkout at the source HEAD'}}, 'Select an up-to-date organization checkout.', then='rerun')),
     'GOVERNING_RULE_SEALED': fix('An organization rule cannot be overridden; remove the override.'),
     'INVALID_GROUND_INTERVIEW': steps(step(['setup', 'ground-check', '--project-dir', '$project_dir'], {}, 'Check the ground interview state.', then=None), rerun({'--input': {'fix': 'the ground interview answers'}})),
     'INVALID_ORG_URL': fix('Give a Git URL for the organization repository.'),
@@ -642,21 +671,21 @@ register({
     'ORG_LOCATION_REQUIRED': fix('Name the organization and an explicit absolute target directory.'),
     'ORG_LOCATION_INVALID': fix('Choose a new directory outside the project.'),
     'ORG_INIT_FAILED': steps(step(['setup', 'inspect', '--project-dir', '$project_dir'], {}, 'Git initialization failed: check that git runs and the directory is writable.', then=None), rerun({'--choice': {'fix': 'a writable target directory'}})),
-    'PROJECT_REQUIRED': steps(step(['setup', 'inspect', '--project-dir', '$project_dir'], {}, 'Open a Git project and run DevFlow there; initialize Git first if needed.')),
+    'PROJECT_REQUIRED': steps(step(['setup', 'inspect', '--project-dir', '$project_dir'], {}, 'Open a Git project and run DevFlow there; initialize Git first if needed.', then=None)),
     'PROJECT_MISMATCH': steps(rerun({'--project-dir': {'needs': 'the repository the working directory belongs to'}})),
-    'PROJECT_RELOCATION_REQUIRED': steps(step(REGISTER, {'--location': {'path': 'the new repository location'}}, 'Existing project records need an explicit relocation; no default is chosen.')),
+    'PROJECT_RELOCATION_REQUIRED': steps(step(REGISTER, {'--location': {'path': 'the new repository location'}}, 'Existing project records need an explicit relocation; no default is chosen.', then='rerun')),
     'AMBIGUOUS_PROJECT': steps(step(['setup', 'inspect', '--project-dir', '$project_dir'], {}, 'Several repository identities refer to this project: select one.', then=None), rerun({'--project-dir': {'needs': 'the project directory of one identity'}})),
-    'RUNTIME_UNAVAILABLE': steps(step(['version'], {}, 'DevFlow needs an existing Python 3.11+ runtime: install it and put it on PATH, then check the version.')),
+    'RUNTIME_UNAVAILABLE': steps(step(['version'], {}, 'DevFlow needs an existing Python 3.11+ runtime: install it and put it on PATH, then check the version.', then=None)),
     'INSTALLED_ROOT_READ_ONLY': steps(rerun({'--root': {'needs': 'a control root outside the installed package'}})),
     'INVALID_GATE_ENV': fix('Gate environment values must be one JSON object of strings.'),
     'GATE_ENV_NOT_ALLOWED': steps(step(['harden', 'configure', '--root', '$root', '--input', '<harden-configure.json>', '--operation-id', '$op:harden-env'],
-                                       {'--input': {'schema': 'harden-configure', 'run_id': '$run_id', 'needs': 'the variable names added to env_allow'}}, 'The gate environment names variables that are not on env_allow: allow them, or stop supplying them.')),
+                                       {'--input': {'schema': 'harden-configure', 'run_id': '$run_id', 'needs': 'the variable names added to env_allow'}}, 'The gate environment names variables that are not on env_allow: allow them, or stop supplying them.', then='rerun')),
     'INVALID_INTERPRETER_ALLOW': fix('interpreter_allow must list distinct entries from the supported inline interpreters.'),
     'INVALID_GATE_TIMEOUT': fix('timeout_seconds must be an integer within the gate timeout range.'),
     'INVALID_GATE_ENV_ALLOW': steps(step(['run', 'amend-item', '--root', '$root', '--run-id', '$run_id', '--item-id', '$item_id', '--replacement-json', '<replacement.json>', '--ruling-json', '<ruling.json>', '--operation-id', '$op:env-allow'],
-                                         {'--replacement-json': {'schema': 'work-item', 'needs': 'env_allow: a list of variable names, [] for none'}, '--ruling-json': {'schema': 'amend-ruling'}}, 'Declare env_allow on verification_command.')),
+                                         {'--replacement-json': {'schema': 'work-item', 'needs': 'env_allow: a list of variable names, [] for none'}, '--ruling-json': {'schema': 'amend-ruling'}}, 'Declare env_allow on verification_command.', then='rerun')),
     'GATE_NOT_CONFIGURED': steps(step(['harden', 'configure', '--root', '$root', '--input', '<harden-configure.json>', '--operation-id', '$op:harden'],
-                                      {'--input': {'schema': 'harden-configure', 'run_id': '$run_id'}}, 'Record the gate configuration before running it.')),
+                                      {'--input': {'schema': 'harden-configure', 'run_id': '$run_id'}}, 'Record the gate configuration before running it.', then='rerun')),
     'GATE_COMMAND_NOOP': fix('A gate command must check something; true, : and exit 0 do not.'),
     'JUNIT_MARKERS_INVALID': fix('Use a supported assertion-marker definition for JUnit failures.'),
     'LIMIT_UNKNOWN': steps(rerun({'--limit': {'needs': 'a registered limit name (the refusal names the unknown one)'}})),
@@ -668,15 +697,15 @@ register({
 DISCOVER = ['host', 'model-discover', '--root', '$root', '--binding-id', '$binding_id', '--revision', '$revision', '--refresh']
 OVERRIDE = step(['host', 'model-override', '--root', '$root', '--file', '<override.json>', '--operation-id', '$op:override'],
                 {'--file': {'schema': 'model-override', 'needs': ['another model the host lists and the policy permits']}},
-                'Or run the stage on another permitted model.')
+                'Or run the stage on another permitted model.', then='rerun')
 register({
-    'NATIVE_UNAVAILABLE': steps(step(DISCOVER, {}, 'The host or model is not available: install the host CLI with the npm or native installer (or put a real executable on PATH, outside the control root and every registered repository), refresh discovery, then run again.'), OVERRIDE),
+    'NATIVE_UNAVAILABLE': steps(step(DISCOVER, {}, 'The host or model is not available: install the host CLI with the npm or native installer (or put a real executable on PATH, outside the control root and every registered repository), refresh discovery, then run again.', then='rerun'), OVERRIDE),
     'NATIVE_AUTH': steps(rerun({'host-authentication': {'do': 'sign in to the host CLI outside DevFlow (its own login command)'}}, 'The host refused the credentials: sign in again, then run this command again.'), OVERRIDE),
     'NATIVE_QUOTA': steps(rerun({'host-quota': {'do': 'restore the host account\'s quota or credit balance'}}, 'The host account is out of quota or credit.'), OVERRIDE),
     'NATIVE_RATE_LIMIT': steps(rerun({'host-rate-limit': {'do': 'wait until the host\'s rate limit window passes'}}, 'The host rate-limited the request.'), OVERRIDE),
     'NATIVE_CONTEXT': steps(rerun({'--max-bytes': {'needs': 'a smaller context budget; the request exceeded the model\'s context window'}})),
     'NATIVE_NETWORK': steps(rerun({'network': {'do': 'restore the connection to the host service'}}, 'The host could not reach its service.')),
-    'NATIVE_RETIRED': steps(OVERRIDE, step(DISCOVER, {}, 'The model was retired: refresh discovery to see what replaces it.')),
+    'NATIVE_RETIRED': steps(OVERRIDE, step(DISCOVER, {}, 'The model was retired: refresh discovery to see what replaces it.', then='rerun')),
 }, scope='native')
 
 # -- storage and maintenance ---------------------------------------------------------------------------------------------
@@ -697,9 +726,9 @@ register({
     'MAINTENANCE_AUDIT_INVALID': corrupt('A maintenance audit is invalid; preserve it.'),
     'MAINTENANCE_METADATA_INVALID': corrupt('Maintenance metadata is invalid; preserve it.'),
     'MAINTENANCE_RECEIPT_INVALID': corrupt('A completed maintenance receipt is invalid.'),
-    'STORAGE_OBJECT_CORRUPT': steps(step(RESUME, {'--actor-id': ACTOR}, 'Published content collided; originals were kept. Resume only after verifying.', then=None),
-                                    step(VERIFY + ['--full'], {}, 'Verify every object first.', then=None), invariant=True),
-    'ARCHIVE_NOT_TERMINAL': steps(step(STATUS, {}, 'Only a terminal run with no active work can be archived: finish or abandon the work first.')),
+    'STORAGE_OBJECT_CORRUPT': steps(step(VERIFY + ['--full'], {}, 'Published content collided or failed its checksum; originals were kept. Verify every object first.', then=None),
+                                    step(RESUME, {'--actor-id': ACTOR, '--operation-id': {'from': 'the original operation ID'}}, 'Resume maintenance only after the root verifies.', then=None)),
+    'ARCHIVE_NOT_TERMINAL': steps(step(STATUS, {}, 'Only a terminal run with no active work can be archived: finish or abandon the work first.', then=None)),
     'BACKUP_PATH_INVALID': fix('--output must not contain or replace the control root.'),
     'BACKUP_OUTPUT_EXISTS': fix('--output belongs to another backup request: use a new path.'),
     'BACKUP_SOURCE_INVALID': steps(step(VERIFY, {}, 'The backup source holds a non-regular file: find it, remove it, then back up again.', then=None), rerun({'--output': {'fix': 'the backup once the source holds regular files only'}})),
@@ -708,12 +737,12 @@ register({
     'CONTROL_ROOT_TRACKED': steps(rerun({'--root': {'fix': 'a control root outside git tracking: untrack its files with git rm --cached, or choose another root'}})),
     'CONTROL_ROOT_UNVERIFIED': steps(rerun({'--root': {'fix': 'a control root git can verify: make git run in the project and keep the root outside it'}})),
     'STORAGE_PATH_INVALID': fix('Keep every storage path inside the selected control root.'),
-    'UNSUPPORTED_STORAGE_FORMAT': steps(step(['version'], {}, 'The control layout is newer than this helper: upgrade DevFlow, then run again.')),
+    'UNSUPPORTED_STORAGE_FORMAT': steps(step(['version'], {}, 'The control layout is newer than this helper: upgrade DevFlow, then run again.', then=None)),
     'UNSUPPORTED_STORAGE_SCHEMA': steps(step(['version'], {}, 'The database differs from the schema this helper supports: use the DevFlow release that wrote it.', then=None), step(VERIFY, {}, 'Verify the root.', then=None)),
-    'UNSUPPORTED_SCHEMA': steps(step(['version'], {}, 'An event uses a schema newer than this helper: upgrade DevFlow, then run again.')),
-    'SQLITE_UNAVAILABLE': steps(step(['version'], {}, 'Storage v2 needs a Python with the standard-library sqlite3 module: use one, then run again.')),
-    'LEGACY_MIGRATION_REQUIRED': steps(step(DRY_RUN, {}, 'Existing events need a verified migration: inspect the plan first.')),
-    'GC_V2_REQUIRED': steps(step(DRY_RUN, {}, 'Compact or migrate the root to v2 first.')),
+    'UNSUPPORTED_SCHEMA': steps(step(['version'], {}, 'An event uses a schema newer than this helper: upgrade DevFlow, then run again.', then=None)),
+    'SQLITE_UNAVAILABLE': steps(step(['version'], {}, 'Storage v2 needs a Python with the standard-library sqlite3 module: use one, then run again.', then=None)),
+    'LEGACY_MIGRATION_REQUIRED': steps(step(DRY_RUN, {}, 'Existing events need a verified migration: inspect the plan first.', then=None)),
+    'GC_V2_REQUIRED': steps(step(DRY_RUN, {}, 'Compact or migrate the root to v2 first.', then=None)),
     'MAINTENANCE_IDENTITY_REQUIRED': args({'--operation-id': '$op:maintenance', '--actor-id': '<actor-id>'},
                                           'Explicit --operation-id and --actor-id: the maintenance audit records them; --actor-id is your own actor id, do not ask a person'),
     'MAINTENANCE_PLAN_REQUIRED': steps(step(DRY_RUN, {}, 'Inspect the dry run and read its plan hash.', then=None), rerun({'--plan-hash': {'from': 'the exact plan_hash of the dry run'}})),
@@ -721,19 +750,19 @@ register({
     'STALE_MAINTENANCE_PLAN': steps(step(GC_PLAN, {}, 'The root, head, pins or candidates changed: plan again.', then=None), rerun({'--plan-hash': {'from': 'the exact plan_hash of the new plan'}})),
     'STALE_MAINTENANCE_SOURCE': steps(step(DRY_RUN, {}, 'The backup differs from the approved source head: plan again.', then=None), rerun({'--plan-hash': {'from': 'the exact plan_hash of the new plan'}})),
     'MAINTENANCE_BLOCKED': steps(step(GC_PLAN + ['--details'], {}, 'Read the blockers with their reasons.', then=None), rerun({'--root': {'settle': 'resolve each reported blocker'}})),
-    'MAINTENANCE_RECOVERY_REQUIRED': steps(step(RESUME, {'--actor-id': ACTOR, '--operation-id': {'from': 'the original compact operation ID'}}, 'Resume with the original compact operation ID and actor.')),
-    'MAINTENANCE_IO_FAILED': steps(step(RESUME, {'--actor-id': ACTOR, '--operation-id': {'from': 'the original operation ID'}}, 'The storage operation was interrupted; originals and intent were kept: resume it.')),
-    'MAINTENANCE_VERIFICATION_FAILED': steps(step(VERIFY + ['--full'], {}, 'Read what failed verification.', then=None), step(RESUME, {'--actor-id': ACTOR, '--operation-id': {'from': 'the original operation ID'}}, 'Resume once the root verifies.')),
+    'MAINTENANCE_RECOVERY_REQUIRED': steps(step(RESUME, {'--actor-id': ACTOR, '--operation-id': {'from': 'the original compact operation ID'}}, 'Resume with the original compact operation ID and actor.', then='rerun')),
+    'MAINTENANCE_IO_FAILED': steps(step(RESUME, {'--actor-id': ACTOR, '--operation-id': {'from': 'the original operation ID'}}, 'The storage operation was interrupted; originals and intent were kept: resume it.', then='rerun')),
+    'MAINTENANCE_VERIFICATION_FAILED': steps(step(VERIFY + ['--full'], {}, 'Read what failed verification.', then=None), step(RESUME, {'--actor-id': ACTOR, '--operation-id': {'from': 'the original operation ID'}}, 'Resume once the root verifies.', then='rerun')),
     'STALE_INITIALIZATION_SOURCE': steps(step(VERIFY + ['--full'], {}, 'A legacy writer committed after initialization began: verify both histories, preserve them, then decide.', then=None),
-                                         step(RESUME, {'--actor-id': ACTOR, '--operation-id': {'from': 'the original operation ID'}}, 'Resume initialization only after that.')),
-    'NO_MAINTENANCE_INTENT': steps(step(DRY_RUN, {}, 'There is nothing to resume: plan a new compaction.')),
+                                         step(RESUME, {'--actor-id': ACTOR, '--operation-id': {'from': 'the original operation ID'}}, 'Resume initialization only after that.', then='rerun')),
+    'NO_MAINTENANCE_INTENT': steps(step(DRY_RUN, {}, 'There is nothing to resume: plan a new compaction.', then=None)),
     'INSUFFICIENT_STORAGE': steps(rerun({'--root': {'free': 'disk space for verified staging and a backup; originals were kept'}})),
-    'MAINTENANCE_AUDIT_LIMIT': steps(step(VERIFY, {}, 'The audit exceeds its record limit: read it, then archive it per the maintenance guide.')),
-    'STORAGE_OBJECT_UNAVAILABLE': steps(step(VERIFY + ['--full'], {}, 'Required immutable content is unavailable: verify the store before deleting anything.')),
-    'STORAGE_OBJECT_LIMIT': steps(step(GC_PLAN, {}, 'The logical record exceeds a fixed materialization bound that no setting raises: list retained data that can be released.', then=None),
-                                  step(INSPECT, {}, 'Read the run through its view instead of materializing the record.', then=None)),
-    'STORAGE_RECORD_LIMIT': steps(step(GC_PLAN, {}, 'The archive detail exceeds a fixed materialization bound that no setting raises; the original record is kept. List retained data that can be released.', then=None),
-                                  step(INSPECT, {}, 'Read the run through its view instead.', then=None)),
+    'MAINTENANCE_AUDIT_LIMIT': steps(step(VERIFY, {}, 'The audit exceeds its record limit: read it, then archive it per the maintenance guide.', then=None)),
+    'STORAGE_OBJECT_UNAVAILABLE': steps(step(VERIFY + ['--full'], {}, 'Required immutable content is unavailable: verify the store before deleting anything.', then=None)),
+    'STORAGE_OBJECT_LIMIT': steps(step(GC_PLAN, {}, 'The logical record exceeds a fixed materialization bound that no setting raises: list the retained data that can be released.', then=None),
+                                  rerun({'run-record': {'reduce': 'split or shrink the record below the fixed materialization bound, or release retained data first'}})),
+    'STORAGE_RECORD_LIMIT': steps(step(GC_PLAN, {}, 'The archive detail exceeds a fixed materialization bound that no setting raises; the original record is kept. List the retained data that can be released.', then=None),
+                                  rerun({'run-record': {'reduce': 'split or shrink the archived record below the fixed materialization bound'}})),
     'INVALID_STORAGE_PIN': fix('A reservation kind must be non-empty, bounded metadata.'),
     'EVENT_NOT_FOUND': fix('Name an event sequence that exists (read the journal range first).'),
     'INVALID_EVENT_SEQUENCE': fix('Choose a positive global event sequence.'),
@@ -745,24 +774,24 @@ register({
 PR_REQUEST = {'--request-file': {'schema': 'pr-setup-request', 'needs': ['owner', 'repo', 'base', 'bypass_actors']}}
 PR_INSPECT = step(['pr', 'inspect', '--request-file', '<setup-request.json>'], PR_REQUEST, 'Read the live ruleset the request describes.', then=None)
 PR_SETUP = step(['pr', 'setup', '--request-file', '<setup-request.json>', '--root', '$root', '--operation-id', '$op:pr-setup'], PR_REQUEST,
-                'Configure and verify the PR policy (a new operation ID for each attempt).')
+                'Configure and verify the PR policy (a new operation ID for each attempt).', then='rerun')
 PR_PUBLISH = ['pr', 'publish', '--root', '$root', '--run-id', '$run_id', '--review-id', '<review-id>', '--operation-id', '$op:pr-publish']
 PR_PACKAGE = ['review', 'pr-package', '--root', '$root', '--run-id', '$run_id', '--repository', '<repository>', '--operation-id', '$op:pr-package']
 register({
-    'GITHUB_CLI_MISSING': steps(step(['pr', 'inspect', '--request-file', '<setup-request.json>'], PR_REQUEST, 'Install the GitHub CLI (gh), sign in with it, and put it on PATH; this command then reads the live ruleset.')),
+    'GITHUB_CLI_MISSING': steps(step(['pr', 'inspect', '--request-file', '<setup-request.json>'], PR_REQUEST, 'Install the GitHub CLI (gh), sign in with it, and put it on PATH; this command then reads the live ruleset.', then=None)),
     'GITHUB_REQUEST_INVALID': fix('Use a supported GitHub API method and a path under /repos.'),
     'GITHUB_RESPONSE_INVALID': steps(PR_INSPECT, rerun({'github': {'check': 'the API response must be a JSON object or array; check gh authentication and the repository access'}})),
     'GITHUB_WRITE_UNCERTAIN': steps(PR_INSPECT, step(['pr', 'refresh', '--root', '$root', '--run-id', '$run_id', '--manifest-file', '<manifest.json>', '--operation-id', '$op:pr-refresh'],
-                                                     {'--manifest-file': {'from': 'the verified delivery manifest'}}, 'Read what GitHub holds before any write is repeated.')),
+                                                     {'--manifest-file': {'from': 'the verified delivery manifest'}}, 'Read what GitHub holds before any write is repeated.', then='rerun')),
     'PR_REQUEST_INVALID': fix('The request file must contain a JSON object.'),
     'PR_SETUP_REQUEST_INVALID': fix('The setup request needs owner, repo, base and bypass_actors.'),
     'PR_REPOSITORY_INVALID': fix('Give the GitHub owner and repository names.'),
     'PR_BASE_INVALID': fix('Give a valid target branch name as base.'),
     'PR_BYPASS_ACTOR_INVALID': fix('Choose at least one trusted direct-push bypass actor of a supported kind.'),
-    'PR_SETUP_REQUIRED': steps(PR_INSPECT, step(['pr', 'setup', '--request-file', '<setup-request.json>', '--root', '$root', '--operation-id', '$op:pr-setup'], PR_REQUEST, 'Verified PR setup is required first.')),
+    'PR_SETUP_REQUIRED': steps(PR_INSPECT, step(['pr', 'setup', '--request-file', '<setup-request.json>', '--root', '$root', '--operation-id', '$op:pr-setup'], PR_REQUEST, 'Verified PR setup is required first.', then='rerun')),
     'PR_SETUP_STALE': steps(PR_INSPECT, PR_SETUP),
     'PR_SETUP_FAILED': steps(PR_SETUP, rerun({'--request-file': {'fix': 'the inputs the failed setup named'}, '--operation-id': {'needs': 'a new operation ID'}})),
-    'PR_SETUP_UNCERTAIN': steps(PR_INSPECT, step(['pr', 'setup', '--request-file', '<setup-request.json>', '--root', '$root', '--operation-id', '$op:pr-setup'], PR_REQUEST, 'Verify the policy with the same operation ID; never repeat an uncertain write blindly.')),
+    'PR_SETUP_UNCERTAIN': steps(PR_INSPECT, step(['pr', 'setup', '--request-file', '<setup-request.json>', '--root', '$root', '--operation-id', '$op:pr-setup'], PR_REQUEST, 'Verify the policy with the same operation ID; never repeat an uncertain write blindly.', then='rerun')),
     'PR_RULESET_LIST_INCOMPLETE': steps(PR_INSPECT, PR_SETUP),
     'PR_RULESET_CONFLICT': steps(PR_INSPECT, rerun({'--request-file': {'fix': 'remove the duplicate DevFlow rulesets on GitHub so exactly one exists'}})),
     'PR_RULESET_UNVERIFIED': steps(PR_INSPECT, PR_SETUP),
@@ -771,21 +800,21 @@ register({
                                       {'--repositories-json': {'schema': 'repositories'}, '--outcome': {'needs': 'local-merge, pull-request or retained-branch'}}, 'Prepare and verify the delivery manifest, then give its file.', then=None),
                                  rerun({'--manifest-file': {'fix': 'a verified delivery manifest JSON file'}})),
     'PR_NOT_OPEN': steps(step(['pr', 'open', '--root', '$root', '--run-id', '$run_id', '--manifest-file', '<manifest.json>', '--request-file', '<pr-request.json>', '--operation-id', '$op:pr-open'],
-                              {'--manifest-file': {'from': 'delivery verify'}, '--request-file': {'schema': 'pr-request', 'needs': ['setup_operation_id']}}, 'Open the PR first.')),
+                              {'--manifest-file': {'from': 'delivery verify'}, '--request-file': {'schema': 'pr-request', 'needs': ['setup_operation_id']}}, 'Open the PR first.', then='rerun')),
     'PR_IDENTITY_STALE': steps(step(['pr', 'refresh', '--root', '$root', '--run-id', '$run_id', '--manifest-file', '<manifest.json>', '--operation-id', '$op:pr-refresh'],
-                                    {'--manifest-file': {'from': 'the verified delivery manifest'}}, 'The hosted PR identity or target changed: refresh the delivery against it.')),
+                                    {'--manifest-file': {'from': 'the verified delivery manifest'}}, 'The hosted PR identity or target changed: refresh the delivery against it.', then='rerun')),
     'PR_IDENTITY_AMBIGUOUS': steps(PR_INSPECT, rerun({'github': {'check': 'the PR lookup was incomplete or ambiguous; remove the duplicate PRs on GitHub, then look up again'}})),
-    'PR_HEAD_STALE': steps(step(['pr', 'sync', '--root', '$root', '--run-id', '$run_id', '--operation-id', '$op:pr-sync'], {}, 'The PR is not open on the verified target and head: sync it.')),
-    'PR_SYNC_NOT_NEEDED': steps(step(PR_PUBLISH, {'--review-id': {'from': 'the latest PR review (run status)'}}, 'The hosted head and base did not change: publish the review.')),
-    'PR_SYNC_UNAVAILABLE': steps(step(STATUS, {}, 'Sync needs an active pending PR outside rework.')),
-    'PR_REVIEW_REQUIRED': steps(step(PR_PACKAGE, {}, 'Prepare the PR package an independent reviewer assesses.', then=RECORD_REVIEW), step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report'}}, 'Record the PR review.')),
-    'PR_REVIEW_STALE': steps(step(PR_PACKAGE, {}, 'The package or the local head changed: prepare a new PR package.', then=RECORD_REVIEW), step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report'}}, 'Record the review of the new package.')),
-    'PR_PACKAGE_ENVELOPE_REQUIRED': steps(step(PR_PACKAGE, {}, 'This package predates the hosted-text envelope: prepare it again.')),
-    'PR_STATUS_REQUIRED': steps(step(PR_PUBLISH, {'--review-id': {'from': 'the latest PR review (run status)'}}, 'Publish the review to confirm the PR status first.')),
-    'PR_STATUS_STALE': steps(step(PR_PUBLISH, {'--review-id': {'from': 'the latest PR review (run status)'}}, 'The required status is not the confirmed current success: publish again.')),
-    'PR_STATUS_UNVERIFIED': steps(PR_INSPECT, step(PR_PUBLISH, {'--review-id': {'from': 'the latest PR review'}}, 'The GitHub status history is invalid: read it, then publish again.')),
+    'PR_HEAD_STALE': steps(step(['pr', 'sync', '--root', '$root', '--run-id', '$run_id', '--operation-id', '$op:pr-sync'], {}, 'The PR is not open on the verified target and head: sync it.', then='rerun')),
+    'PR_SYNC_NOT_NEEDED': steps(step(PR_PUBLISH, {'--review-id': {'from': 'the latest PR review (run status)'}}, 'The hosted head and base did not change: publish the review.', then='rerun')),
+    'PR_SYNC_UNAVAILABLE': steps(step(STATUS, {}, 'Sync needs an active pending PR outside rework.', then=None)),
+    'PR_REVIEW_REQUIRED': steps(step(PR_PACKAGE, {}, 'Prepare the PR package an independent reviewer assesses.', then=RECORD_REVIEW), step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report'}}, 'Record the PR review.', then='rerun')),
+    'PR_REVIEW_STALE': steps(step(PR_PACKAGE, {}, 'The package or the local head changed: prepare a new PR package.', then=RECORD_REVIEW), step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report'}}, 'Record the review of the new package.', then='rerun')),
+    'PR_PACKAGE_ENVELOPE_REQUIRED': steps(step(PR_PACKAGE, {}, 'This package predates the hosted-text envelope: prepare it again.', then='rerun')),
+    'PR_STATUS_REQUIRED': steps(step(PR_PUBLISH, {'--review-id': {'from': 'the latest PR review (run status)'}}, 'Publish the review to confirm the PR status first.', then='rerun')),
+    'PR_STATUS_STALE': steps(step(PR_PUBLISH, {'--review-id': {'from': 'the latest PR review (run status)'}}, 'The required status is not the confirmed current success: publish again.', then='rerun')),
+    'PR_STATUS_UNVERIFIED': steps(PR_INSPECT, step(PR_PUBLISH, {'--review-id': {'from': 'the latest PR review'}}, 'The GitHub status history is invalid: read it, then publish again.', then='rerun')),
     'PR_OUTCOME_UNCERTAIN': steps(PR_INSPECT, step(['pr', 'open', '--root', '$root', '--run-id', '$run_id', '--manifest-file', '<manifest.json>', '--request-file', '<pr-request.json>', '--operation-id', '<same-operation-id>'],
-                                                   {'--operation-id': {'from': 'the same operation ID as the uncertain open; it reconciles instead of opening twice'}}, 'No matching PR was found: reconcile with the same operation ID.')),
+                                                   {'--operation-id': {'from': 'the same operation ID as the uncertain open; it reconciles instead of opening twice'}}, 'No matching PR was found: reconcile with the same operation ID.', then='rerun')),
 }, scope='pr')
 
 # -- improvement, issues, stats, repair and the rest --------------------------------------------------------------------------
@@ -794,11 +823,11 @@ register({
     'CASE_SET_EMPTY': fix('Give the approved case set (case-approve first).'),
     'CASE_SET_MISMATCH': fix('Baseline and candidate must use the same case hashes and scoring version.'),
     'CASE_NOT_APPROVED': steps(step(['improve', 'case-approve', '--root', '$root', '--input', '<case-approval.json>', '--operation-id', '$op:case-approve'],
-                                    {'--input': {'schema': 'improvement-case-approval', 'needs': ['the case ids and the user who approves them']}}, 'Approve the cases first.')),
+                                    {'--input': {'schema': 'improvement-case-approval', 'needs': ['the case ids and the user who approves them']}}, 'Approve the cases first.', then='rerun')),
     'INVALID_CASE': fix('A case needs an executable argv.'),
     'INVALID_FEEDBACK': fix('Feedback needs a known improvement owner.'),
     'TRACE_OPT_IN_REQUIRED': steps(step(['improve', 'trace-enable', '--root', '$root', '--run-id', '$run_id', '--actor-id', '<opting-in-user>', '--operation-id', '$op:trace-enable'],
-                                        {'--actor-id': {'needs': 'the user who opts this run into improvement traces; an agent does not opt in for them'}}, 'This run has not opted into improvement traces.')),
+                                        {'--actor-id': {'needs': 'the user who opts this run into improvement traces; an agent does not opt in for them'}}, 'This run has not opted into improvement traces.', then='rerun')),
     'TRACE_INPUT_REQUIRED': fix('The trace needs --root and the run_id option.'),
     'REPORT_NOT_FOUND': fix('Name a frozen report that exists (produce it first).'),
     'PILOT_SCOPE_INVALID': steps(step(REGISTER, {'--location': {'path': 'the repository checkout'}}, 'The pilot needs a registered repository and a current item attempt.', then=None), rerun({'--input': {'fix': 'a registered repository and the current item attempt'}})),
@@ -808,7 +837,7 @@ register({
     'ISSUE_RECOVERY_INVALID': fix('The recovery file must be valid JSON for the recorded replay.'),
     'ISSUE_RECOVERY_OPERATOR_REQUIRED': fix('Name the operator who owns this recovery.'),
     'ISSUE_RECOVERY_STALE': fix('Recovery refers to an earlier state: prepare it again against the current replay.'),
-    'REPAIR_VERIFICATION_FAILED': steps(step(['repair', 'status', '--root', '$root', '--run-id', '$run_id'], {}, 'The repair verification failed: read the repair cycle, then correct and run it again.')),
+    'REPAIR_VERIFICATION_FAILED': steps(step(['repair', 'status', '--root', '$root', '--run-id', '$run_id'], {}, 'The repair verification failed: read the repair cycle, then correct and run it again.', then=None)),
     'INVALID_REPAIR_COST': steps(rerun({'--estimated-cost': {'needs': 'a known non-negative estimate'}})),
     'INVALID_PROTECTION_INVENTORY': fix('Declare repository-relative protected paths.'),
     'PROTECTED_PATH_ESCAPE': fix('A protected path must stay inside the repository.'),
@@ -816,4 +845,84 @@ register({
     'INGEST_FILE_TOO_LARGE': fix('Exclude or split the file that exceeds the ingest size limit.'),
     'INGEST_IGNORE_CHECK_FAILED': steps(rerun({'--repo-json': {'fix': 'a repository where git check-ignore runs'}})),
     'SOURCE_CHANGED': steps(rerun({'repository': {'settle': 'no writer may change the repository while it is indexed'}})),
+}, scope='misc')
+
+
+# -- repair, goal and model-validation decisions that stop the agent ---------------------------------------------------------
+REPAIR_STATUS = ['repair', 'status', '--root', '$root', '--run-id', '$run_id']
+REPAIR_NEXT = ['repair', 'next', '--root', '$root', '--run-id', '$run_id', '--operation-id', '$op:repair-next']
+REPAIR_CONFIGURE = ['repair', 'configure', '--root', '$root', '--run-id', '$run_id', '--input', '<repair-policy.json>',
+                    '--operation-id', '$op:repair-configure']
+APPROVE = ['run', 'approve', '--root', '$root', '--run-id', '$run_id', '--input', '<approval.json>']
+
+
+def _repair_limit(name, field):
+    return steps(
+        ask('limit-override-approval', APPROVE,
+            {'--input': {'schema': 'human-approval', 'kind': 'limit-override',
+                         'subject': {'run_id': '$run_id', 'limit': 'repair.' + field},
+                         'needs': ['actor_id', "provenance {kind: 'user-message', ref}"]}},
+            'The repair policy bounds this run (' + name + '): a person decides whether to raise it.', then=REPAIR_CONFIGURE),
+        step(REPAIR_CONFIGURE, {'--input': {'schema': 'repair-policy', 'needs': [field + ' raised to the approved value']}},
+             'Record the approved policy.', then=REPAIR_NEXT), scope='repair')
+
+
+register({
+    'AWAITING_STAGE': steps(step(STATUS, {}, 'Repair has nothing to do until the stage this run waits on is finished.', then=None)),
+    'ALL_CHECKS_PASS': steps(step(['delivery', 'prepare', '--root', '$root', '--run-id', '$run_id', '--repositories-json', '<repositories.json>', '--outcome', 'local-merge'],
+                                  {'--outcome': {'needs': 'local-merge, pull-request or retained-branch'}}, 'Every check passes: deliver.', then=None)),
+    'REPAIR_DISABLED': steps(step(REPAIR_CONFIGURE, {'--input': {'schema': 'repair-policy', 'needs': ['enabled true', 'max_attempts', 'max_elapsed_ms', 'max_estimated_cost']}},
+                                  'Turn repair on in the run\'s policy.', then=REPAIR_NEXT)),
+    'HUMAN_DECISION': steps(ask('amend-item-approval', APPROVE,
+                                {'--input': {'schema': 'human-approval', 'kind': 'amend-item', 'needs': ['actor_id', "provenance {kind: 'user-message', ref}"]}},
+                                'A material change needs a person\'s decision.', then=REPAIR_NEXT)),
+    'EXTERNAL_FINDING_HUMAN_DECISION': steps(ask('external-finding-decision',
+                                                 ['enforcement', 'finding-disposition', '--root', '$root', '--input', '<disposition.json>', '--operation-id', '$op:finding-disposition'],
+                                                 {'--input': {'schema': 'finding-disposition', 'needs': ['the person\'s decision on each external finding']}},
+                                                 'An external finding needs a person\'s decision.', then=REPAIR_NEXT)),
+    'ATTEMPT_LIMIT': _repair_limit('attempts', 'max_attempts'),
+    'TIME_LIMIT': _repair_limit('elapsed time', 'max_elapsed_ms'),
+    'SPEND_LIMIT': _repair_limit('estimated cost', 'max_estimated_cost'),
+    'NO_PROGRESS': steps(step(REPAIR_STATUS, {}, 'The same failures repeated: change the approach or the failing input before repairing again.', then=None)),
+    'IMPLEMENTER_UNAVAILABLE': steps(step(ATTACH, {'--file': {'schema': 'host-attachment', 'needs': ['role implementer', 'the run\'s implementer actor']}, '--loaded-release': {'from': 'the installed release descriptor'}},
+                                          'Attach the run\'s implementer session.', then=REPAIR_NEXT)),
+    'VERIFICATION_UNAVAILABLE': steps(step(['harden', 'configure', '--root', '$root', '--input', '<harden-configure.json>', '--operation-id', '$op:harden'],
+                                           {'--input': {'schema': 'harden-configure', 'run_id': '$run_id', 'needs': ['a gate that verifies the failing items']}},
+                                           'Configure a gate that can verify the failures.', then=REPAIR_NEXT)),
+    'MANUAL_VERIFICATION_REQUIRED': steps(step(['harden', 'configure', '--root', '$root', '--input', '<harden-configure.json>', '--operation-id', '$op:harden'],
+                                               {'--input': {'schema': 'harden-configure', 'run_id': '$run_id', 'needs': ['a gate for the failing scope']}},
+                                               'No gate covers this scope: configure one.', then=REPAIR_NEXT)),
+    'REPAIR_ALREADY_CLAIMED': steps(step(REPAIR_STATUS, {}, 'This operation id already claimed its cycle; it replays and never launches again. Use a new --operation-id for a new cycle.', then=None)),
+    'ATTEMPT_SCOPE_MISMATCH': steps(step(['run', 'abandon', '--root', '$root', '--run-id', '$run_id', '--attempt-id', '$attempt_id', '--operation-id', '$op:abandon'],
+                                         {'--attempt-id': {'from': 'run status active_attempt'}}, 'The active attempt is outside the repair scope: abandon it.', then=REPAIR_NEXT)),
+    'MODEL_UNAVAILABLE': steps(step(DISCOVER, {}, 'No permitted model is available for the worker: refresh discovery.', then=RERUN)),
+    'MODEL_INELIGIBLE': steps(step(DISCOVER, {}, 'The model is not eligible for this stage: refresh discovery, or choose another.', then=RERUN), OVERRIDE),
+    'WORKER_UNAVAILABLE': steps(step(DISCOVER, {}, 'The worker could not be resolved: refresh discovery.', then=RERUN)),
+    'ORCHESTRATION_RUN_REQUIRED': steps(step(['repair', 'run', '--root', '$root', '--run-id', '$run_id', '--input', '<request.json>', '--operation-id', '$op:repair-run', '--max-actions', '8'],
+                                             {'--input': {'schema': 'repair-run-request'}}, 'Use the bounded repair run driver; repair next is one-shot.', then=None)),
+    'REPAIR_OR_BUDGET_BLOCKED': steps(step(REPAIR_STATUS, {}, 'Repair or budget limits stop a handoff: read them, then decide with the user.', then=None)),
+    'USER_PAUSED': steps(step(['host', 'goal-status', '--root', '$root', '--binding-id', '$binding_id'], {}, 'The user paused the goal: wait for them to resume it.', then=None)),
+    'CAPABILITY_UNAVAILABLE': steps(step(DISCOVER, {}, 'The destination host lacks a needed capability: refresh discovery.', then=None)),
+    'SESSION_MODEL_INCOMPLETE': steps(step(SESSION_STATUS, {}, 'Read which model facts the session lacks.', then=None), rerun({'--input': {'fix': 'the missing model, effort and provider facts'}})),
+    'SPECIALIST_NOT_DISPATCHED': steps(step(['review', 'dispatch', '--root', '$root', '--run-id', '$run_id', '--input', '<dispatch.json>', '--operation-id', '$op:dispatch', '--expected-version', '1'],
+                                            {'--input': {'schema': 'review-dispatch'}, '--expected-version': {'from': 'run status state_version'}}, 'Dispatch the specialist first.', then=RERUN)),
+}, scope='repair')
+
+register({code: fix(hint) for code, hint in {
+    'CASE_EVIDENCE_INVALID': 'Give case evidence that matches the approved cases.',
+    'REPORT_HASH_INVALID': 'The report hash must match the report content.',
+    'SCORE_MISMATCH': 'The recorded score must equal the score recomputed from the cases.',
+    'THRESHOLD_FAILED': 'The candidate did not meet the pass-rate threshold: improve it and evaluate again.',
+    'VALIDATION_POLICY_INVALID': 'Correct the model validation policy.',
+}.items()}, scope='improve')
+
+register({
+    'GITHUB_AUTH_REQUIRED': steps(rerun({'github': {'do': 'sign in with the GitHub CLI (gh auth login) for the account that owns the repository'}}, 'GitHub refused the credentials.')),
+    'GITHUB_PERMISSION_DENIED': steps(rerun({'github': {'do': 'use an account or token with the repository permission this command needs'}}, 'GitHub denied the permission.')),
+    'GITHUB_NOT_FOUND': fix('GitHub found no such repository, pull request or ruleset: correct the owner, repo or number.'),
+    'GITHUB_UNAVAILABLE': steps(rerun({'github': {'do': 'wait until GitHub is reachable again'}}, 'GitHub could not be reached; an uncertain write is verified before it is repeated.')),
+    'GROUND_INTERVIEW_REQUIRED': steps(step(['setup', 'ground-check', '--project-dir', '$project_dir'], {}, 'Read the topics the material ground interview still needs.', then=None),
+                                       rerun({'docs/devflow-ground-interview.json': {'fix': 'record the user\'s decision on every missing topic'}})),
+    'GROUND_INTERVIEW_INCOMPLETE': steps(step(['setup', 'ground-check', '--project-dir', '$project_dir'], {}, 'Read the unresolved topics.', then=None),
+                                         rerun({'docs/devflow-ground-interview.json': {'fix': 'resolve each listed topic with the user\'s decision'}})),
 }, scope='misc')

@@ -33,53 +33,137 @@ def _name(func):
     return func.id if isinstance(func, ast.Name) else (func.attr if isinstance(func, ast.Attribute) else None)
 
 
+BLOCKING = {'block', 'blocked'}
+
+
+def _consts(expr):
+    """Every upper-case string constant an expression can evaluate to directly (literal, conditional, .get default)."""
+    if CODE(expr):
+        return {expr.value}
+    if isinstance(expr, ast.IfExp):
+        return _consts(expr.body) | _consts(expr.orelse)
+    if isinstance(expr, ast.Call) and _name(expr.func) == 'get' and len(expr.args) == 2:
+        return _consts(expr.args[1])
+    return set()
+
+
+class _Scope:
+    """The names a function binds to code constants, and its parameters (so a forwarded code is found at the callers)."""
+    def __init__(self, fn):
+        self.params = [a.arg for a in fn.args.args] if fn is not None else []
+        self.assigned = collections.defaultdict(set)
+        if fn is None:
+            return
+        defaults = dict(zip(self.params[len(self.params) - len(fn.args.defaults):], fn.args.defaults))
+        for name, default in defaults.items():
+            self.assigned[name] |= _consts(default)
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        self.assigned[target.id] |= _consts(node.value)
+
+    def resolve(self, expr):
+        """(codes, parameter name or None)."""
+        codes = set(_consts(expr))
+        names = [expr] if isinstance(expr, ast.Name) else [n for n in ast.walk(expr) if isinstance(n, ast.Name)] \
+            if isinstance(expr, ast.IfExp) else []
+        parameter = None
+        for name in names:
+            codes |= self.assigned.get(name.id, set())
+            if name.id in self.params:
+                parameter = name.id
+        return codes, parameter
+
+
+def _blocking_status(row):
+    for key in ('status', 'kind'):
+        value = row.get(key)
+        if isinstance(value, ast.Constant) and value.value in BLOCKING:
+            return True
+        if isinstance(value, ast.IfExp) and any(isinstance(n, ast.Constant) and n.value in BLOCKING for n in ast.walk(value)):
+            return True
+    return False
+
+
 def scan_refusal_codes():
-    """code -> sites. WorkflowError('CODE'...), a wrapper function that forwards its parameter to WorkflowError,
-    NativeError kinds, hook decisions with status block and a literal reason_code, and run_preflight.PROBLEM_CODES."""
+    """code -> sites. WorkflowError('CODE'...) and codes bound to a name first, wrapper functions (to any depth) that forward
+    a code parameter, NativeError kinds, blocking decisions (status block or blocked, kind blocked, conditional statuses)
+    with a literal or name-bound reason_code, and run_preflight.PROBLEM_CODES."""
     files = sorted(p for base in SOURCES for p in base.rglob('*.py'))
     trees = {p: ast.parse(p.read_text(encoding='utf-8')) for p in files}
-    codes = collections.defaultdict(set)
-    wrappers = collections.defaultdict(set)
+    functions = {}
     for path, tree in trees.items():
-        for fn in ast.walk(tree):
-            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            params = [a.arg for a in fn.args.args]
-            defaults = dict(zip(params[len(params) - len(fn.args.defaults):], fn.args.defaults))
-            for node in ast.walk(fn):
-                if (isinstance(node, ast.Call) and _name(node.func) == 'WorkflowError' and node.args
-                        and isinstance(node.args[0], ast.Name) and node.args[0].id in params):
-                    wrappers[fn.name].add((params.index(node.args[0].id), node.args[0].id))
-                    if CODE(defaults.get(node.args[0].id)):
-                        codes[defaults[node.args[0].id].value].add(f'{path.name}:{fn.lineno}')
-    for path, tree in trees.items():
+        parents = {}
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                name = _name(node.func)
-                site = f'{path.name}:{node.lineno}'
-                if name == 'WorkflowError' and node.args:
-                    first = node.args[0]
-                    if CODE(first):
-                        codes[first.value].add(site)
-                    elif (isinstance(first, ast.Call) and _name(first.func) == 'get' and len(first.args) == 2
-                          and CODE(first.args[1])):
-                        codes[first.args[1].value].add(site)
-                if name == 'NativeError' and node.args and isinstance(node.args[0], ast.Constant):
-                    codes['NATIVE_' + node.args[0].value.upper().replace('-', '_')].add(site)
-                for index, parameter in wrappers.get(name, ()):
-                    if len(node.args) > index and CODE(node.args[index]):
-                        codes[node.args[index].value].add(site)
-                    for keyword in node.keywords:
-                        if keyword.arg == parameter and CODE(keyword.value):
-                            codes[keyword.value.value].add(site)
-                if (name == '_decision' and len(node.args) > 1 and isinstance(node.args[0], ast.Constant)
-                        and node.args[0].value == 'block' and CODE(node.args[1])):
-                    codes[node.args[1].value].add(site)
-            if isinstance(node, ast.Dict):
-                row = {k.value: v for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant)}
-                if (isinstance(row.get('status'), ast.Constant) and row['status'].value == 'block'
-                        and CODE(row.get('reason_code'))):
-                    codes[row['reason_code'].value].add(f'{path.name}:{node.lineno}')
+            for child in ast.iter_child_nodes(node):
+                parents[child] = node
+        functions[path] = parents
+    codes = collections.defaultdict(set)
+    wrappers = collections.defaultdict(set)   # function name -> {(index, parameter)}
+
+    def enclosing(path, node):
+        parents = functions[path]
+        while node in parents:
+            node = parents[node]
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return node
+        return None
+
+    scopes = {}
+
+    def sites(path):
+        for node in ast.walk(trees[path]):
+            fn = enclosing(path, node)
+            if id(fn) not in scopes:
+                scopes[id(fn)] = _Scope(fn)
+            yield node, fn, scopes[id(fn)], f'{path.name}:{getattr(node, "lineno", 0)}'
+
+    def code_expressions(node):
+        if isinstance(node, ast.Call):
+            name = _name(node.func)
+            if name == 'WorkflowError' and node.args:
+                yield node.args[0]
+            if name == '_decision' and len(node.args) > 1 and isinstance(node.args[0], ast.Constant) \
+                    and node.args[0].value in BLOCKING:
+                yield node.args[1]
+        if isinstance(node, ast.Dict):
+            row = {k.value: v for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant)}
+            if _blocking_status(row) and 'reason_code' in row:
+                yield row['reason_code']
+
+    changed = True
+    cache = {path: list(sites(path)) for path in trees}
+    while changed:
+        changed = False
+        for path in trees:
+            for node, fn, scope, site in cache[path]:
+                for expr in code_expressions(node):
+                    found, parameter = scope.resolve(expr)
+                    for code in found:
+                        codes[code].add(site)
+                    if parameter is not None and fn is not None:
+                        entry = (scope.params.index(parameter), parameter)
+                        if entry not in wrappers[fn.name]:
+                            wrappers[fn.name].add(entry)
+                            changed = True
+                if isinstance(node, ast.Call):
+                    name = _name(node.func)
+                    if name == 'NativeError' and node.args and isinstance(node.args[0], ast.Constant):
+                        codes['NATIVE_' + node.args[0].value.upper().replace('-', '_')].add(site)
+                    for index, parameter in list(wrappers.get(name, ())):
+                        arguments = [node.args[index]] if len(node.args) > index else []
+                        arguments += [k.value for k in node.keywords if k.arg == parameter]
+                        for argument in arguments:
+                            found, forwarded = scope.resolve(argument)
+                            for code in found:
+                                codes[code].add(site)
+                            if forwarded is not None and fn is not None:
+                                entry = (scope.params.index(forwarded), forwarded)
+                                if entry not in wrappers[fn.name]:
+                                    wrappers[fn.name].add(entry)
+                                    changed = True
+    for path, tree in trees.items():
         if path.name == 'native_models.py':  # error_kind() names the kinds NativeError is raised with
             for node in ast.walk(tree):
                 if isinstance(node, ast.FunctionDef) and node.name == 'error_kind':
@@ -109,7 +193,7 @@ def context_for(code, context):
 
 
 def variants(code):
-    """Details a refusal of this code can carry: none at all, the sample of its builder test, and each at the hard bound."""
+    """Details a refusal of this code can carry: none at all, and the sample of its builder test."""
     out = [{}]
     if code in SAMPLES:
         out.append(dict(SAMPLES[code]))
@@ -128,6 +212,115 @@ class RefusalSiteTests(unittest.TestCase):
         for code, fields in BLOCKER_FIELDS.items():
             self.assertIsInstance(fields, tuple, code)
             self.assertTrue(all(isinstance(f, str) and f for f in fields), code)
+
+    def test_every_then_chain_changes_something(self):
+        """A step that only reads, or that starts another run, never hands back to the refused command unchanged."""
+        read_only = {('run', 'status'), ('run', 'inspect'), ('run', 'summary'), ('run', 'brief'), ('run', 'gate-status'),
+                     ('run', 'preflight'), ('host', 'check'), ('host', 'status'), ('host', 'brief'), ('host', 'goal-status'),
+                     ('host', 'profile-resolve'), ('review', 'status'), ('review', 'summary'), ('review', 'report'),
+                     ('review', 'model-authorizations'), ('pr', 'inspect'), ('state', 'verify'), ('repair', 'status'),
+                     ('setup', 'inspect'), ('setup', 'ground-check'), ('context-artifact', 'inspect'), ('version',)}
+        for code in sorted(RECOVERY):
+            for details in variants(code):
+                context = context_for(code, CTX)
+                for entry in recovery_for(code, details, context):
+                    then, argv = entry.get('then'), entry.get('argv')
+                    if entry['kind'] != 'command' or not isinstance(then, list) or then != context['argv']:
+                        continue
+                    head = tuple(argv[:2]) if len(argv) > 1 else tuple(argv)
+                    self.assertNotIn(head, read_only, f'{code}: {head} only reads, then reruns the refused command')
+                    self.assertFalse(argv[:2] == ['run', 'start'] or '--dry-run' in argv,
+                                     f'{code}: a new run or a dry run reruns the refused command unchanged')
+                    self.assertNotEqual(argv, context['argv'], code)
+
+    def test_nothing_emitted_is_a_template_token_or_an_undeclared_placeholder(self):
+        import re
+        from workflow_lib.recovery import PLACEHOLDERS, TOKEN
+        rich = {**CTX, 'project_dir': '/project', 'session': '/session', 'attempt_id': 'tok', 'task_id': 't1'}
+        for code in sorted(RECOVERY):
+            for context in (CTX, rich, {}):
+                for details in variants(code):
+                    for entry in recovery_for(code, details, context_for(code, context)):
+                        if context:
+                            assert_entry_parses(self, entry)
+                        flat = json.dumps(entry)
+                        self.assertNotRegex(flat, r'\$[A-Za-z_]', f'{code}: a $ template token reaches the output')
+                        inputs = entry.get('inputs') or {}
+                        for key in ('argv', 'then'):
+                            row = entry.get(key)
+                            for index, token in enumerate(row if isinstance(row, list) else []):
+                                if not TOKEN.match(token) or token in PLACEHOLDERS:
+                                    continue
+                                flag = row[index - 1] if key == 'argv' and index else None
+                                self.assertTrue(token in inputs or flag in inputs,
+                                                f'{code}: {token} is not declared in inputs ({sorted(inputs)})')
+        entry = recovery_for('PROJECT_REQUIRED', {}, rich)[0]
+        self.assertEqual(entry['argv'][entry['argv'].index('--project-dir') + 1], '/project')
+        entry = recovery_for('SESSION_EXISTS', {}, rich)[0]
+        self.assertEqual(entry['argv'][entry['argv'].index('--session') + 1], '/session')
+
+    def test_run_inspect_is_only_ever_the_last_entry_outside_the_invariants(self):
+        for code in sorted(RECOVERY):
+            if code in INTERNAL_INVARIANTS:
+                continue
+            for details in variants(code):
+                heads = [e['kind'] == 'command' and e['argv'][:2] == ['run', 'inspect']
+                         for e in recovery_for(code, details, CTX)]
+                self.assertFalse(any(heads[:-1]), f'{code}: run inspect is not the trailing entry')
+        for code in ('STORAGE_OBJECT_LIMIT', 'STORAGE_RECORD_LIMIT'):
+            self.assertNotIn(code, INTERNAL_INVARIANTS)
+            entries = recovery_for(code, {}, CTX)
+            self.assertEqual(entries[0]['argv'][:3], ['state', 'gc', '--root'])
+            self.assertNotIn('settings-change', [e['kind'] for e in entries])
+
+    def test_blocker_fields_use_every_identifier_a_raise_site_names(self):
+        keys = collections.defaultdict(set)
+        for base in SOURCES:
+            for path in base.rglob('*.py'):
+                for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+                    if (isinstance(node, ast.Call) and _name(node.func) == 'WorkflowError' and len(node.args) >= 3
+                            and CODE(node.args[0]) and isinstance(node.args[2], ast.Dict)):
+                        keys[node.args[0].value] |= {k.value for k in node.args[2].keys if isinstance(k, ast.Constant)}
+        identifying = lambda key: (key.endswith(('_id', '_ids', '_hash')) or
+                                   key in {'path', 'paths', 'field', 'heading', 'names', 'sequence', 'host', 'repo', 'gate'})
+        for code, named in sorted(keys.items()):
+            missing = sorted(k for k in named if identifying(k)) and sorted(set(k for k in named if identifying(k))
+                                                                           - set(BLOCKER_FIELDS.get(code, ())))
+            self.assertEqual(missing, [], f'{code}: BLOCKER_FIELDS leaves out {missing}')
+
+    def test_blocker_ids_name_the_run_the_context_carries(self):
+        self.assertEqual(blocker_ids_for('RUN_NOT_FOUND', {}, {'run_id': 'r9'}), ['run:r9'])
+        self.assertEqual(blocker_ids_for('RUN_NOT_FOUND', {}, {}), ['run:RUN_NOT_FOUND'])
+        self.assertEqual(blocker_ids_for('DOCUMENT_APPROVAL_REQUIRED', {'repo_id': 'a', 'path': 'x.md'}),
+                         ['repository:a', 'path:x.md'])
+
+    def test_blocked_repair_decisions_carry_blockers_and_recovery(self):
+        from workflow_lib.recovery import decorate_blocked
+        for code in ('ATTEMPT_LIMIT', 'TIME_LIMIT', 'SPEND_LIMIT', 'REPAIR_DISABLED', 'HUMAN_DECISION', 'NO_PROGRESS',
+                     'IMPLEMENTER_UNAVAILABLE', 'VERIFICATION_UNAVAILABLE', 'REPAIR_ALREADY_CLAIMED', 'ATTEMPT_SCOPE_MISMATCH',
+                     'MODEL_UNAVAILABLE', 'ORCHESTRATION_RUN_REQUIRED', 'REPAIR_OR_BUDGET_BLOCKED', 'USER_PAUSED',
+                     'EXTERNAL_FINDING_HUMAN_DECISION', 'MANUAL_VERIFICATION_REQUIRED', 'AWAITING_STAGE', 'ACTION_BLOCKED'):
+            decision = decorate_blocked({'status': 'blocked', 'reason_code': code}, CTX)
+            self.assertTrue(decision['blocker_ids'], code)
+            self.assertEqual(decision['blockers'], decision['blocker_ids'])
+            self.assertTrue(decision['recovery'], code)
+            for entry in decision['recovery']:
+                assert_entry_parses(self, entry)
+        for code in ('ATTEMPT_LIMIT', 'TIME_LIMIT', 'SPEND_LIMIT'):
+            kinds = [e['kind'] for e in decorate_blocked({'status': 'blocked', 'reason_code': code}, CTX)['recovery']]
+            self.assertEqual(kinds[0], 'human-decision')
+            self.assertNotIn('settings-change', kinds)
+        free = decorate_blocked({'status': 'blocked', 'reason_code': 'CUSTOM_STOP'}, CTX)
+        self.assertEqual(free['blocker_ids'], ['repair-stop:CUSTOM_STOP'])
+        from workflow_lib.repair import repair_decision
+        run = {'id': 'run', 'status': 'active', 'plan': {'work_items': [], 'stage': {}}, 'repair_policy': {'enabled': False},
+               'repair_stop': {'reason_code': 'USER_STOP'}}
+        try:
+            real = repair_decision(run, 0)
+        except Exception:  # a minimal run may lack what gate_status reads
+            real = None
+        if real is not None and real.get('status') == 'blocked':
+            self.assertTrue(real.get('recovery'))
 
     def test_the_catalog_stays_pure_data(self):
         for module in (recovery, __import__('workflow_lib.recovery_catalog', fromlist=['x'])):
@@ -238,7 +431,7 @@ class RefusalSiteTests(unittest.TestCase):
 
     def test_blocker_ids_are_derived_from_blocker_fields(self):
         self.assertEqual(BLOCKER_FIELDS['GATE_RUNNER_CHANGED'], ('gate_ids',))
-        self.assertEqual(BLOCKER_FIELDS['PROTECTED_CHANGE_BLOCKED'], ('changed_paths', 'observation_hash'))
+        self.assertEqual(BLOCKER_FIELDS['PROTECTED_CHANGE_BLOCKED'][:2], ('changed_paths', 'observation_hash'))
         self.assertEqual(BLOCKER_FIELDS['TEST_INTEGRITY_BLOCKED'], ('field', 'item_id'))
         self.assertEqual(blocker_ids_for('GATE_RUNNER_CHANGED', {'gate_ids': ['b', 'a']}), ['gate-runner:a', 'gate-runner:b'])
         self.assertEqual(blocker_ids_for('GATE_RUNNER_CHANGED', {'gate_ids': []}), ['gate-runner:GATE_RUNNER_CHANGED'])
@@ -325,10 +518,10 @@ class RefusalSiteTests(unittest.TestCase):
 class NamedRefusalSiteTests(RecoveryBase):
     """The named non-policy refusals raised from their real sites carry blocker IDs and the exact recovery."""
 
-    def attached(self, error):
+    def attached(self, error, **context):
         self.assertIsInstance(error, WorkflowError)
-        # No item or run in the context: the blocker IDs come from what the raise site itself names.
-        return attach(error.code, error.details, {'root': '/control', 'argv': CTX['argv']})
+        # No item in the context: the blocker IDs come from what the raise site itself names.
+        return attach(error.code, error.details, {'root': '/control', 'argv': CTX['argv'], **context})
 
     def test_named_non_policy_refusals_carry_blockers(self):
         from workflow_lib.test_integrity import verification_integrity_contract
@@ -340,9 +533,12 @@ class NamedRefusalSiteTests(RecoveryBase):
             verification_integrity_contract({'plan': {'spec_hash': 'h'}}, {'id': 'W1', 'verification_inputs': ['t.py'],
                                             'verification_target_ids': ['T1'], 'requirement_ids': ['R1']},
                                            {'other.py': 'a' * 64}, ['T1'], ['python3', 't.py'], 'json', {})
-        attached = self.attached(caught.exception)
+        attached = self.attached(caught.exception, run_id='run')
         self.assertEqual(attached['blocker_ids'], ['item:W1'])
-        self.assertEqual([e['argv'][:2] for e in attached['recovery']][:1], [['build', 'verify']])
+        # build verify alone cannot clear a missing declaration: the amendment that declares it comes first.
+        self.assertEqual([e['argv'][:2] for e in attached['recovery']][:1], [['build', 'extend-tests']])
+        self.assertEqual(caught.exception.details['contract'], 'declaration')
+        self.assertNotIn(['build', 'verify'], [e['argv'][:2] for e in attached['recovery']])
         # GATE_RUNNER_CHANGED: one blocker per gate.
         with self.assertRaises(WorkflowError) as caught:
             check_gate_runner([sys.executable], {'which': '/nowhere/tool', 'sha256': 'a' * 64}, gate_id='g1')

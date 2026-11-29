@@ -148,7 +148,14 @@ decisions with status `block`, and the preflight problem codes) and fails on any
 builder in `recovery.RECOVERY` or no entry in `recovery.BLOCKER_FIELDS`. Every builder returns at
 least one entry that the CLI parser accepts, and no entry reruns the refused command unchanged: a
 rerun lists the `inputs` that must differ (the input file to correct, or the argument to supply).
-A refusal whose recovery is a person's decision names it and the command that follows (`then`).
+A step that only reads (`run status`, `host check`, `state verify`, a dry run) or that starts a new run never hands back
+to the refused command: its `then` is `null` (the note says what to decide) or the refused command for the new run id. Every
+`<placeholder>` in `argv` or `then` is named in `inputs` with where its value comes from, and no template token reaches the
+output. A refusal whose recovery is a person's decision names it and the command that follows (`then`).
+
+Blocked repair, goal-handoff and model-validation decisions (`status` or `kind` `blocked` with a `reason_code`) carry
+`blocker_ids`, `blockers` and `recovery` the same way; a repair policy limit (`ATTEMPT_LIMIT`, `TIME_LIMIT`, `SPEND_LIMIT`)
+asks for the `limit-override-approval` decision and never a settings change.
 
 `BLOCKER_FIELDS` maps each code to the details keys that hold its blocker identifiers, so the
 blockers are specific: `GATE_RUNNER_CHANGED` names one `gate-runner:<gate_id>` per changed gate,
