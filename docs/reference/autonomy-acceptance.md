@@ -40,3 +40,6 @@ limit. A hook stop recorded before its run was known is listed with `unattribute
   decisions (specification, reviewer authorization, limit override, delivery) count under `(run)`.
 - Task 27 checks: pre-flight and argument-parse refusals are never recorded, so scan the transcript for them; the
   approval limits need `"*"` and `"(run)"`.
+- Delivery approvals are derived, not recorded: each successful `delivery record` (else `pr complete`, never both for one
+  outcome) is one `delivery-approval` under `(run)`, marked `evidence: derived-from-delivery-record`, never a defect.
+  The operator confirms in the transcript that a person chose the delivery outcome before that call.

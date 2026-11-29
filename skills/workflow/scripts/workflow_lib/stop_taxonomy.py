@@ -359,6 +359,23 @@ def _restarts(root: Path, rows: list, run_id: str) -> tuple:
     return defects, deviations
 
 
+def _delivered(sequence: list) -> list:
+    """One row per delivered outcome: each distinct successful `delivery record`, else each successful `pr complete`."""
+    records, seen = [], set()
+    for row in sequence:
+        if _succeeded(row) and _words(row.get('argv')) == ('delivery', 'record'):
+            argv = [str(a) for a in row['argv']]
+            key = argv[argv.index('--manifest-file') + 1] if '--manifest-file' in argv[:-1] else row.get('operation_id')
+            if key not in seen:
+                seen.add(key)
+                records.append(row)
+    return records or [row for row in sequence if _succeeded(row) and _words(row.get('argv')) == ('pr', 'complete')]
+
+
+DELIVERY_NOTE = ('Delivery approvals are derived from each successful delivery record (else pr complete). Confirm in the '
+                 'transcript that a person chose the delivery outcome before that call.')
+
+
 def _subject(row: dict, entries: list):
     for entry in entries:
         given = (entry.get('inputs') or {}).get('--input')
@@ -414,11 +431,17 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
     for position, row in enumerate(rows):
         if _is_stop(row) and row.get('kind') != 'advisory' and not row.get('run_id'):
             record(row, classify_stop(row, rows[position + 1:], rows[:position]), position, False)
+    for row in _delivered(sequence):
+        entry = {'class': 'human-approval', 'decision': 'delivery-approval', 'reason_code': 'DELIVERY_CONFIRMATION',
+                 'evidence': 'derived-from-delivery-record', 'operation_id': row.get('operation_id'), 'source': 'cli',
+                 'work_item': None, 'ts': row.get('ts')}
+        stops.append(entry)
+        per_item['(run)'] = per_item.get('(run)', 0) + 1
     more_defects, more_deviations = _restarts(root, rows, run_id)
     defects += more_defects
     deviations += more_deviations
     limits = approval_limits if isinstance(approval_limits, dict) else {}
     excess = {item: count for item, count in per_item.items() if count > limits.get(item, limits.get('*', 0))}
     return {'run_id': run_id, 'stops': stops, 'unattributed': unattributed, 'human_approvals_per_item': per_item,
-            'defects': defects, 'outside_spec_list': outside, 'deviations': deviations, 'advisories': advisories,
+            'defects': defects, 'notes': [DELIVERY_NOTE], 'outside_spec_list': outside, 'deviations': deviations, 'advisories': advisories,
             'approvals_over_limit': excess, 'passed': not defects and not outside and not excess}

@@ -655,5 +655,54 @@ class FixRound1(unittest.TestCase):
         self.assertFalse(gone.exists())
 
 
+class DeliveryApproval(unittest.TestCase):
+    """U8: the report derives delivery approvals from the run's successful delivery record; delivery itself is unchanged."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.n = 0
+
+    def row(self, argv, result='ok', **extra):
+        from workflow_lib.telemetry import record_offload
+        self.n += 1
+        record_offload(self.root, {'operation_id': f'd{self.n}', 'operation': '.'.join(argv[:2]), 'duration_ms': 1, 'result': result,
+                                   'input_bytes': 0, 'output_bytes': 1, 'run_id': RUN, 'argv': argv,
+                                   'ts': f'2026-11-28T13:00:{self.n:02d}.000000Z', **extra})
+
+    def report(self):
+        return acceptance_report(self.root, RUN, approval_limits={'(run)': 1})
+
+    RECORD = ['delivery', 'record', '--root', '/control', '--run-id', RUN, '--manifest-file', 'm.json', '--actual-result-file', 'r.json']
+    COMPLETE = ['pr', 'complete', '--root', '/control', '--run-id', RUN]
+
+    def test_one_delivery_record_is_exactly_one_derived_delivery_approval(self):
+        self.row(self.RECORD)
+        report = self.report()
+        self.assertEqual(report['human_approvals_per_item'], {'(run)': 1})
+        self.assertEqual([(s['reason_code'], s['class'], s['decision'], s['evidence']) for s in report['stops']],
+                         [('DELIVERY_CONFIRMATION', 'human-approval', 'delivery-approval', 'derived-from-delivery-record')])
+        self.assertEqual(report['defects'], [])
+        self.assertTrue(report['passed'])
+        self.assertTrue(any('person chose the delivery outcome' in note for note in report['notes']))
+
+    def test_a_refused_delivery_record_gives_no_approval(self):
+        self.row(self.RECORD, 'error', reason_code='DELIVERY_GATE_CLOSED', recovery=[])
+        report = self.report()
+        self.assertEqual(report['human_approvals_per_item'], {})
+        self.assertEqual([s['reason_code'] for s in report['stops']], ['DELIVERY_GATE_CLOSED'])
+
+    def test_pr_complete_after_delivery_record_is_not_double_counted(self):
+        self.row(self.RECORD)
+        self.row(self.COMPLETE)
+        self.assertEqual(self.report()['human_approvals_per_item'], {'(run)': 1})
+        again = self.root / 'second'
+        again.mkdir()
+        self.root = again
+        self.row(self.COMPLETE)
+        self.assertEqual(self.report()['human_approvals_per_item'], {'(run)': 1})
+
+
 if __name__ == '__main__':
     unittest.main()
