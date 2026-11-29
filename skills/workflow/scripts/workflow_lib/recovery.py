@@ -395,11 +395,17 @@ def _review_authorization(details, context):
                         note='Set false to accept same-model review at the required effort, or make a second capable '
                              'model available to the host; then run `then` again.')]
     if details.get('binding') == 'implementer-required':
-        return [command(['review', 'model-proposal', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<selection.json>',
-                         '--binding-id', ctx.binding_id], {'--input': {'schema': 'review-shipped-selection', 'run_id': ctx.run_id}},
-                        then=ctx.rerun(),
-                        note='Name the run\'s implementer binding with --binding-id (see `host brief`); the input is '
+        # The recovery command is the retry: --binding-id is supplied by the agent, never echoed from the refusal.
+        return [command(['review', 'model-proposal', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<selection.json>'],
+                        {'--input': {'schema': 'review-shipped-selection', 'run_id': ctx.run_id},
+                         '--binding-id': {'needs': "the run's implementer binding id (see `host brief`)"}},
+                        note='Add --binding-id with the run\'s implementer binding; the input is '
                              '{"mapping": "shipped", "roles": [...], "perspectives": [...]}.')]
+    if details.get('binding') == 'named-model-required':
+        return [command(['review', 'model-proposal', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<selection.json>'],
+                        {'--input': {'schema': 'review-named-selection', 'run_id': ctx.run_id}},
+                        note='No shipped reviewer fits: the implementer ran a named model that is not shipped. Propose a named '
+                             'model with host, provider, model, profile deep-reasoning, effort high, roles and perspectives.')]
     if details.get('binding') == 'cross-harness-required':
         return [command(['run', 'status', '--root', ctx.root, '--run-id', ctx.run_id], {}, then=ctx.rerun(),
                         note='Cross-harness review needs a session already attached to this run on that host; attach one, '

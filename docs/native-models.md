@@ -297,7 +297,7 @@ exactly. The reviewer is the first available model that differs from the
 implementer's observed model; with none it is the implementer's model
 (`same-model`). When Codex discovery lists nothing, the same-model fallback
 applies only if the implementer's model is itself shipped; otherwise the proposal
-is refused with a `host model-discover --refresh` recovery. Codex ships one model,
+is refused with a `host model-discover --refresh` recovery (or, when discovery lists the implementer's unshipped model, a named-model `review model-proposal` recovery). Codex ships one model,
 so same-model applies there until a second one is added. A model that is neither
 shipped nor discovered is never chosen. If the implementer's model is unknown
 (its latest receipt observed none), the selection is recorded `same-model` with

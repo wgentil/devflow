@@ -67,6 +67,9 @@ def select_reviewer(run: dict, host: str, implementer_model: str | None, availab
     if different:
         return result(different[0], 'different-model',
                       f'{different[0]} is the first available shipped model that differs from implementer model {implementer_model}.')
+    if not prelaunch and listed and implementer_model in listed and implementer_model not in entry['models']:
+        _refuse('The implementer model is listed but not shipped for host ' + host + ', so no shipped reviewer fits; '
+                'propose a named model instead.', host=host, binding='named-model-required')
     if not prelaunch and (implementer_model not in entry['models'] or listed and implementer_model not in listed):
         _refuse('Neither a listed shipped model nor a shipped implementer model is available for host ' + host + '.',
                 host=host, discovery='unavailable')
