@@ -280,7 +280,10 @@ class VerifyArgvTests(unittest.TestCase):
                         ["uv", "run", "--with", "pytest", "--isolated", "pytest"]):
             self.assertIsNone(forbidden_interpreter(command), command)
         self.update_run(verify_interpreter_allow=["env -S"])
-        self.assertTrue(self.capture("RED", ["env", "-S", f"{sys.executable} {self.reporter} failed", "test_target.py"])["passed"])
+        # env -S reads backslashes as escape sequences (a Windows path's `\h` is "invalid sequence"); single quotes keep
+        # each path literal on every platform.
+        split = f"'{sys.executable}' '{self.reporter}' failed"
+        self.assertTrue(self.capture("RED", ["env", "-S", split, "test_target.py"])["passed"])
         from workflow_lib.subprocess_env import validate_interpreter_allow
         self.assertEqual(validate_interpreter_allow(["env -S", "uv run --mystery", "python -c"]), ["env -S", "uv run --mystery", "python -c"])
         with self.assertRaises(WorkflowError):
