@@ -52,13 +52,9 @@ def external_undecided(run: dict, finding_ids=None) -> list[str]:
 
 
 def repair_decision(run: dict, now_ms: int) -> dict:
-    """Describe one next repair action without claiming or launching work. A blocked decision names its blockers and
-    recovery like a refusal (AUT-9); the command layer fills in the control root."""
-    from .recovery import decorate_blocked
-    decision = _repair_decision(run, now_ms)
-    if isinstance(decision, dict) and decision.get('status') == 'blocked':
-        return decorate_blocked(decision, {'run_id': run.get('id')})
-    return decision
+    """Describe one next repair action without claiming or launching work. The command layer adds the blockers and
+    recovery of a blocked decision (run.py), where the control root is known."""
+    return _repair_decision(run, now_ms)
 
 
 def _repair_decision(run: dict, now_ms: int) -> dict:

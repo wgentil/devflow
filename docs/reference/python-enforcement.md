@@ -128,6 +128,8 @@ additive. An entry is one of:
   `waiver-independence`, `waiver-severity`, `protected-change-approval`,
   `limit-override-approval`, `amend-item-approval`, `delivery-approval`,
   `document-approval` (a person approves the exact proposed governing-document change),
+  `repair-limit-reached` (a repair attempt, time or cost limit stops the run: its policy is frozen once repair has started, so the
+  person finishes by hand or starts a new run with its own `repair configure`),
   `restore-release-files` (a person restores or removes the listed release files) and
   `release-refresh-approval` (a person accepts the listed in-place edits as the new baseline).
   `recovery.DECISIONS` is the only registry of these kinds.
@@ -155,7 +157,7 @@ output. A refusal whose recovery is a person's decision names it and the command
 
 Blocked repair, goal-handoff and model-validation decisions (`status` or `kind` `blocked` with a `reason_code`) carry
 `blocker_ids`, `blockers` and `recovery` the same way; a repair policy limit (`ATTEMPT_LIMIT`, `TIME_LIMIT`, `SPEND_LIMIT`)
-asks for the `limit-override-approval` decision and never a settings change.
+asks for the `repair-limit-reached` decision, with no `then`, and never a settings change or an approval.
 
 `BLOCKER_FIELDS` maps each code to the details keys that hold its blocker identifiers, so the
 blockers are specific: `GATE_RUNNER_CHANGED` names one `gate-runner:<gate_id>` per changed gate,

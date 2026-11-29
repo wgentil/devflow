@@ -312,15 +312,38 @@ class RefusalSiteTests(unittest.TestCase):
             self.assertNotIn('settings-change', kinds)
         free = decorate_blocked({'status': 'blocked', 'reason_code': 'CUSTOM_STOP'}, CTX)
         self.assertEqual(free['blocker_ids'], ['repair-stop:CUSTOM_STOP'])
+
+    def test_attempt_limit_is_an_honest_human_stop(self):
+        """A real ATTEMPT_LIMIT decision: the repair policy is frozen after the first claim, so no command here raises it."""
+        import types
         from workflow_lib.repair import repair_decision
-        run = {'id': 'run', 'status': 'active', 'plan': {'work_items': [], 'stage': {}}, 'repair_policy': {'enabled': False},
-               'repair_stop': {'reason_code': 'USER_STOP'}}
-        try:
-            real = repair_decision(run, 0)
-        except Exception:  # a minimal run may lack what gate_status reads
-            real = None
-        if real is not None and real.get('status') == 'blocked':
-            self.assertTrue(real.get('recovery'))
+        run = {'id': 'run-1', 'status': 'active', 'actors': {'implementer': 'worker-1'},
+               'repair_policy': {'enabled': True, 'max_attempts': 1, 'max_elapsed_ms': 100000, 'max_estimated_cost': 10,
+                                 'no_progress_window': 2},
+               'repair_cycles': [{'status': 'recorded', 'estimated_cost': 1}], 'plan': {'work_items': []}, 'items': {},
+               'required_hardening_gates': ['security'], 'hardening_config_hash': 'cfg',
+               'hardening_proofs': {'security': {'passed': False, 'failure': 'GATE_FINDINGS', 'config_hash': 'cfg'}},
+               'unresolved_findings': []}
+        argv = ['repair', 'next', '--root', '/control', '--run-id', 'run-1', '--operation-id', 'o2']
+        parsed = types.SimpleNamespace(root='/control', run_id='run-1', binding_id=None, revision=None)
+        decision = devflow_run._decorate_blocked(repair_decision(run, 1000), parsed, argv)
+        self.assertEqual((decision['status'], decision['reason_code']), ('blocked', 'ATTEMPT_LIMIT'))
+        self.assertTrue(decision['blocker_ids'])
+        entries = decision['recovery']
+        self.assertEqual((entries[0]['kind'], entries[0]['decision']), ('human-decision', 'repair-limit-reached'))
+        self.assertIsNone(entries[0].get('then'))
+        self.assertIn('frozen', entries[0]['note'])
+        for entry in entries:
+            assert_entry_parses(self, entry)
+            self.assertNotEqual(entry['argv'][:2], ['run', 'approve'], 'no approval path raises a repair limit')
+            if entry['argv'][:2] == ['repair', 'configure']:
+                self.assertEqual(entry['argv'][entry['argv'].index('--run-id') + 1], '<new-run-id>')
+            self.assertNotEqual(entry['argv'][:2], ['repair', 'next'])
+        heads = [entry['argv'][:2] for entry in entries]
+        self.assertIn(['run', 'start'], heads)
+        self.assertIn(['repair', 'configure'], heads)
+        self.assertNotIn('settings-change', [entry['kind'] for entry in entries])
+        self.assertIn('repair-limit-reached', DECISIONS)
 
     def test_the_catalog_stays_pure_data(self):
         for module in (recovery, __import__('workflow_lib.recovery_catalog', fromlist=['x'])):
@@ -364,8 +387,8 @@ class RefusalSiteTests(unittest.TestCase):
                 for entry in recovery_for(code, details, context_for(code, CTX)):
                     if entry['kind'] == 'command' and entry['argv'] == context_for(code, CTX)['argv']:
                         self.assertTrue(entry['inputs'], f'{code}: reruns the refused command unchanged')
-                    if entry['kind'] in {'human-decision', 'settings-change'}:
-                        then = entry.get('then')
+                    if entry['kind'] in {'human-decision', 'settings-change'} and entry.get('decision') != 'repair-limit-reached':
+                        then = entry.get('then')  # a repair limit is a stop: nothing can be rerun, the note names both paths
                         self.assertTrue(then, f'{code}: a {entry["kind"]} entry names no command to run after it')
                     if entry['kind'] == 'human-decision':
                         self.assertNotEqual(entry['argv'], CTX['argv'], code)

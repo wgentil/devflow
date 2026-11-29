@@ -856,15 +856,23 @@ REPAIR_CONFIGURE = ['repair', 'configure', '--root', '$root', '--run-id', '$run_
 APPROVE = ['run', 'approve', '--root', '$root', '--run-id', '$run_id', '--input', '<approval.json>']
 
 
-def _repair_limit(name, field):
+def _repair_limit(name):
+    """A repair limit is a genuine human stop. The run's repair policy is frozen once repair has started and no approval
+    raises a repair limit, so the person finishes by hand in this run or starts a new run that configures its own."""
     return steps(
-        ask('limit-override-approval', APPROVE,
-            {'--input': {'schema': 'human-approval', 'kind': 'limit-override',
-                         'subject': {'run_id': '$run_id', 'limit': 'repair.' + field},
-                         'needs': ['actor_id', "provenance {kind: 'user-message', ref}"]}},
-            'The repair policy bounds this run (' + name + '): a person decides whether to raise it.', then=REPAIR_CONFIGURE),
-        step(REPAIR_CONFIGURE, {'--input': {'schema': 'repair-policy', 'needs': [field + ' raised to the approved value']}},
-             'Record the approved policy.', then=REPAIR_NEXT), scope='repair')
+        ask('repair-limit-reached', STATUS,
+            {'--run-id': {'from': 'this run; read what repair left unfinished'}},
+            'The repair ' + name + ' limit is reached. The run\'s repair policy is frozen once repair has started, so this run '
+            'cannot raise it. The person either finishes the fix by hand in this run (run next or run retry for the item), or '
+            'starts a new run whose repair configure sets the limits they choose (the two commands below).', then=None),
+        step(START, {'--run-id': {'new': True, 'why': 'a new run takes its own repair policy'}},
+             'Path two, first command: start the new run.', then=NEW_RUN_CONFIGURE),
+        step(NEW_RUN_CONFIGURE, {'--input': {'schema': 'repair-policy', 'needs': ['the limits the person chooses']}},
+             'Path two, second command: set the limits on the new run.', then=None), scope='repair')
+
+
+NEW_RUN_CONFIGURE = ['repair', 'configure', '--root', '$root', '--run-id', '<new-run-id>', '--input', '<repair-policy.json>',
+                     '--operation-id', '$op:repair-configure']
 
 
 register({
@@ -880,9 +888,9 @@ register({
                                                  ['enforcement', 'finding-disposition', '--root', '$root', '--input', '<disposition.json>', '--operation-id', '$op:finding-disposition'],
                                                  {'--input': {'schema': 'finding-disposition', 'needs': ['the person\'s decision on each external finding']}},
                                                  'An external finding needs a person\'s decision.', then=REPAIR_NEXT)),
-    'ATTEMPT_LIMIT': _repair_limit('attempts', 'max_attempts'),
-    'TIME_LIMIT': _repair_limit('elapsed time', 'max_elapsed_ms'),
-    'SPEND_LIMIT': _repair_limit('estimated cost', 'max_estimated_cost'),
+    'ATTEMPT_LIMIT': _repair_limit('attempts'),
+    'TIME_LIMIT': _repair_limit('elapsed time'),
+    'SPEND_LIMIT': _repair_limit('estimated cost'),
     'NO_PROGRESS': steps(step(REPAIR_STATUS, {}, 'The same failures repeated: change the approach or the failing input before repairing again.', then=None)),
     'IMPLEMENTER_UNAVAILABLE': steps(step(ATTACH, {'--file': {'schema': 'host-attachment', 'needs': ['role implementer', 'the run\'s implementer actor']}, '--loaded-release': {'from': 'the installed release descriptor'}},
                                           'Attach the run\'s implementer session.', then=REPAIR_NEXT)),

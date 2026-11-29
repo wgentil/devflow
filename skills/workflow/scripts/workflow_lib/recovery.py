@@ -20,7 +20,8 @@ SETTINGS_FILE = 'docs/devflow-settings.json'
 DECISIONS = frozenset({'specification-approval', 'reviewer-authorization', 'external-finding-decision',
                        'waiver-provenance', 'waiver-independence', 'waiver-severity', 'protected-change-approval',
                        'limit-override-approval', 'amend-item-approval', 'delivery-approval',
-                       'restore-release-files', 'release-refresh-approval', 'document-approval'})
+                       'restore-release-files', 'release-refresh-approval', 'document-approval',
+                       'repair-limit-reached'})
 APPROVAL_DECISIONS = {'limit-override': 'limit-override-approval', 'amend-item': 'amend-item-approval'}
 ACTOR_NEEDS = ('your own actor id (the id this agent records for itself), for example the id this session '
                'already uses; do not ask a person for it')
