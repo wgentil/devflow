@@ -16,7 +16,7 @@ flowchart TD
     Attempt["Active item and attempt token"] --> Kind{"Work-item kind"}
     Kind -->|Code| Red["Record target RED failure with locked test hashes"]
     Red --> Native["Resolve native implementation model and immutable invocation scope"]
-    Native --> Code["Implement code; record worker result"]
+    Native --> Code["Implement code; record actual worker result"]
     Code --> Green["Run declared targets for GREEN"]
     Kind -->|IaC| Plan["Verify plan and policy"]
     Plan --> Auth["Record explicit apply authorization bound to plan"]

@@ -502,7 +502,7 @@ def _runner_report(details, context):
     ctx = _Ctx(context)
     return [command(['run', 'preflight', '--root', ctx.root, '--run-id', ctx.run_id], {},
                     note='Make the runner emit devflow-test-report-v2 rows with failure_phase, or JUnit failures with a '
-                         'shipped assertion marker (skills/build-work/REFERENCE.md#runner-report-formats), then check again.')]
+                         'shipped assertion marker (skills/build-work/GUIDE.md#runner-report-formats), then check again.')]
 
 
 RECOVERY = {

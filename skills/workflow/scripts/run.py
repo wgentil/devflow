@@ -434,6 +434,11 @@ def main(argv: list[str] | None = None) -> int:
                     raise WorkflowError('OPERATION_CONFLICT','Reverification operation belongs to different run/item input.')
                 if getattr(parsed, 'build_command', None) == 'extend-tests' and previous.get('kind') == 'domain.enforcement.test-extension':
                     from workflow_lib.review_driver import event_receipt
+                    recorded = (previous.get('payload', {}).get('request', {}).get('record', {}) or {}).get('actor_id')
+                    asked = parsed.actor_id.strip() if isinstance(parsed.actor_id, str) else None
+                    if recorded != asked:
+                        raise WorkflowError('OPERATION_CONFLICT', 'Operation ID belongs to an extension requested by a different actor; '
+                                            'retry with the original --actor-id or a fresh operation ID.')
                     raise _OperationReplay(event_receipt(previous, True))
                 raise _OperationReplay(_replay_result(initial_state, previous, Path(parsed.root)))
             initial_state = read_command(Path(parsed.root), parsed)
@@ -821,13 +826,11 @@ def main(argv: list[str] | None = None) -> int:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
             updated = amend_item(run, parsed.item_id, cli_json(parsed.replacement_json), cli_json(parsed.ruling_json))
             payload = {"run_id": parsed.run_id, "plan": updated["plan"], "amendment": updated["amendments"][-1]}
-            if enforcement_version(run) is not None:
-                from workflow_lib.gates import amend_approval_subject
-                payload["approval_hash"] = approval_key("amend-item", amend_approval_subject(run, parsed.item_id, cli_json(parsed.replacement_json)))
+            if "approval_hash" in payload["amendment"]:
+                payload["approval_hash"] = payload["amendment"]["approval_hash"]
             receipt = _commit(Path(parsed.root), state["version"], parsed.operation_id,
                 {"kind": "run.item.amended", "payload": payload})
-            result = {"amendment": {**updated["amendments"][-1], **({"approval_hash": payload["approval_hash"]}
-                                                                    if "approval_hash" in payload else {})},
+            result = {"amendment": updated["amendments"][-1],
                       "state_version": receipt["state_version"]}
         elif parsed.command == "run" and parsed.run_command == "discard":
             state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)

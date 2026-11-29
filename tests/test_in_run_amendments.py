@@ -51,6 +51,14 @@ class InRunAmendmentTests(unittest.TestCase):
     def run_state(self):
         return store.read_state(self.root)['data']['runs']['run']
 
+    def assert_parses(self, entry):
+        parser = devflow_run.build_parser()
+        for argv in [a for a in (entry.get('argv'), entry.get('then')) if isinstance(a, list)]:
+            try:
+                parser.parse_args(argv)
+            except SystemExit:
+                self.fail('argv does not parse: ' + repr(argv))
+
     def extend_request(self, name='request.json'):
         path = self.base / name
         path.write_text(json.dumps({'input_paths': ['AGENTS.md'], 'target_ids': ['agents-guidance'],
@@ -82,6 +90,10 @@ class InRunAmendmentTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertEqual(error['error'], 'TEST_EXTENSION_BLOCKED')
         self.assertIn('--actor-id', json.dumps(error['recovery']))
+        for entry in error['recovery']:
+            self.assert_parses(entry)
+        self.assertIn('--actor-id', error['recovery'][0]['argv'])
+        self.assertEqual(error['recovery'][0]['argv'][:2], ['build', 'extend-tests'])
         self.assertEqual(store.read_state(self.root)['version'], before)
 
     def test_extend_tests_accepts_items_own_missing_files_and_targets(self):
@@ -108,6 +120,18 @@ class InRunAmendmentTests(unittest.TestCase):
         code, value = self.extend('--actor-id', 'user-1')
         self.assertEqual(code, 0, value)
         self.assertIsNotNone(self.run_state()['active_attempt'])
+
+    def test_extend_tests_retry_with_a_different_actor_is_an_operation_conflict(self):
+        self.fixture()
+        code, first = self.extend('--actor-id', 'user-1')
+        self.assertEqual(code, 0, first)
+        code, again = self.extend('--actor-id', 'user-1')
+        self.assertEqual((code, again['replayed']), (0, True))
+        for extra in (('--actor-id', 'user-2'), ()):
+            code, error = self.extend(*extra)
+            self.assertNotEqual(code, 0)
+            self.assertEqual(error['error'], 'OPERATION_CONFLICT', error)
+        self.assertEqual(self.run_state()['test_extensions']['W1']['actor_id'], 'user-1')
 
     # -- run amend-item ------------------------------------------------------------------------------------------
 
@@ -167,6 +191,16 @@ class InRunAmendmentTests(unittest.TestCase):
         self.assertEqual(len(run['amendments']), 1)
         self.assertEqual(run['amendments'][0]['approval_hash'], value['amendment']['approval_hash'])
 
+    def test_malformed_replacement_is_refused_before_any_approval_is_asked_for(self):
+        self.fixture(attempt_open=False)
+        replacement, ruling = self.amend_inputs()
+        bad = {**replacement, 'acceptance_criteria': [{'kind': 'nonsense', 'text': 'x'}]}
+        (self.base / 'replacement.json').write_text(json.dumps(bad))
+        code, error = self.amend()
+        self.assertNotEqual(code, 0)
+        self.assertNotEqual(error['error'], 'HUMAN_APPROVAL_REQUIRED', error)
+        self.assertIn('acceptance criteria', error['message'])
+
     def test_approval_for_a_different_replacement_does_not_amend(self):
         self.fixture(attempt_open=False)
         replacement, ruling = self.amend_inputs()
@@ -189,7 +223,8 @@ class InRunAmendmentTests(unittest.TestCase):
         case.run(result)
         self.assertTrue(result.wasSuccessful(), result.errors + result.failures)
 
-    def test_enforced_amendment_event_without_approval_hash_is_still_refused(self):
+    def test_journal_guard_refuses_enforced_amendment_event_lacking_an_approval_hash_key(self):
+        # Guard-level only: the journal checks the key's presence, not that it names a recorded approval (the CLI does).
         self.fixture(attempt_open=False)
         replacement, ruling = self.amend_inputs()
         from workflow_lib.gates import amend_item
@@ -203,19 +238,31 @@ class InRunAmendmentTests(unittest.TestCase):
                 'run_id': 'run', 'plan': updated['plan'], 'amendment': updated['amendments'][-1]}})
         self.assertEqual(caught.exception.code, 'ENFORCEMENT_TRANSITION_REQUIRED')
 
-    def test_preflight_declaration_gap_recovery_works_end_to_end(self):
+    def preflight_codes(self):
+        code, report = self.cli('run', 'preflight', '--root', self.root, '--run-id', 'run')
+        self.assertEqual(code, 0, report)
+        return report, [p['code'] for p in report['problems']]
+
+    def test_preflight_declaration_gap_extend_tests_recovery_clears_the_refusal(self):
+        self.fixture(undeclared=True)
+        report, codes = self.preflight_codes()
+        self.assertIn('VERIFICATION_DECLARATION_MISSING', codes)
+        problem = next(p for p in report['problems'] if p['code'] == 'VERIFICATION_DECLARATION_MISSING')
+        entries = problem['recovery']
+        self.assertEqual(entries[0]['argv'][:2], ['build', 'extend-tests'])
+        self.assertEqual(entries[-1]['argv'][:2], ['run', 'amend-item'])
+        for entry in entries:
+            self.assert_parses(entry)
+        argv = list(entries[0]['argv'])
+        argv[argv.index('--input') + 1] = str(self.extend_request())
+        argv[argv.index('--actor-id') + 1] = 'user-1'
+        code, value = self.cli(*argv)
+        self.assertEqual(code, 0, value)
+        report, codes = self.preflight_codes()
+        self.assertNotIn('VERIFICATION_DECLARATION_MISSING', codes, report)
+
+    def test_preflight_declaration_gap_amend_item_fallback_works_after_approval(self):
         self.fixture(undeclared=True, attempt_open=False)
-        from workflow_lib.recovery import recovery_for
-        entries = recovery_for('VERIFICATION_DECLARATION_MISSING', {'item_id': 'W1', 'missing': ['verification_inputs']},
-                               {'root': str(self.root), 'run_id': 'run', 'item_id': 'W1'})
-        argvs = [e['argv'] for e in entries if e.get('argv')]
-        self.assertEqual(argvs[0][:2], ['build', 'extend-tests'])
-        self.assertIn('--actor-id', argvs[0])
-        parser = devflow_run.build_parser()
-        for argv in argvs:
-            parser.parse_args(argv)
-        self.assertEqual(argvs[-1][:2], ['run', 'amend-item'])
-        # The amend-item fallback works on the enforced run after approval.
         replacement, ruling = self.amend_inputs()
         replacement['verification_inputs'] = ['test.py']
         replacement['verification_target_ids'] = ['retention']
@@ -224,6 +271,7 @@ class InRunAmendmentTests(unittest.TestCase):
         code, value = self.amend()
         self.assertEqual(code, 0, value)
         self.assertEqual(self.run_state()['plan']['work_items'][0]['verification_inputs'], ['test.py'])
+        self.assertNotIn('VERIFICATION_DECLARATION_MISSING', self.preflight_codes()[1])
 
 
 if __name__ == '__main__':

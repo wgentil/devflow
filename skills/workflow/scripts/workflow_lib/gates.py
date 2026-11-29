@@ -289,10 +289,6 @@ def amend_item(run: dict, item_id: str, replacement: dict, ruling: dict) -> dict
     old = next((item for item in plan.get("work_items", []) if item.get("id") == item_id), None)
     if not old or not isinstance(replacement, dict) or replacement.get("id") != item_id:
         raise ValueError("replacement must preserve an existing work-item ID")
-    if enforcement_version(run) is not None:
-        # Checked here, at the command entry point; the journal reducer only stores the recorded approval_hash.
-        from .human_approvals import require_human_approval
-        require_human_approval(run, "amend-item", amend_approval_subject(run, item_id, replacement))
     required = {"kind", "requirement_ids", "acceptance_criteria", "dependencies"}
     if not required.issubset(replacement):
         raise ValueError("replacement omits required work-item fields")
@@ -335,9 +331,18 @@ def amend_item(run: dict, item_id: str, replacement: dict, ruling: dict) -> dict
         visited.add(current)
     for identifier in graph:
         visit(identifier)
+    approval_hash = None
+    if enforcement_version(run) is not None:
+        # Checked here, after the replacement validates and at the command entry point; the journal reducer only
+        # stores the recorded approval_hash.
+        from .human_approvals import approval_key, require_human_approval
+        subject = amend_approval_subject(run, item_id, replacement)
+        require_human_approval(run, "amend-item", subject)
+        approval_hash = approval_key("amend-item", subject)
     amendment = {"item_id": item_id, "old": deepcopy(old), "replacement": deepcopy(replacement),
                  "ruling": {key: ruling[key] for key in ("actor_id", "decision", "why", "cost_if_wrong")},
-                 "old_plan_hash": expected_hash}
+                 "old_plan_hash": expected_hash,
+                 **({"approval_hash": approval_hash} if approval_hash else {})}
     new_plan["work_items"][position] = deepcopy(replacement)
     amendment["new_plan_hash"] = hashlib.sha256(_canonical(new_plan).encode()).hexdigest()
     updated.setdefault("amendments", []).append(amendment)

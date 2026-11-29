@@ -19,20 +19,24 @@ PROBLEM_CODES = frozenset({'VERIFICATION_DECLARATION_MISSING', 'VERIFY_ARGV_UNBO
                            'ENV_ALLOW_INVALID', 'GATE_RUNNER_UNRESOLVED', 'GATE_RUNNER_HASH_DIFFERS',
                            'PROTECTED_PATHS_UNCOMMITTED', 'RUNNER_REPORT_UNSTRUCTURED'})
 WARNINGS = frozenset({'RUNNER_REPORT_UNSTRUCTURED'})
-REPORT_DOC = 'skills/build-work/REFERENCE.md#runner-report-formats'
+REPORT_DOC = 'skills/build-work/GUIDE.md#runner-report-formats'
 RUNNER_DOC = 'skills/build-work/REFERENCE.md#runner-reports-and-executable-failures'
 REPORT_FORMATS = ('json', 'junit')
 VERIFY_TIMEOUT = 'build.verify_timeout_seconds'
 PARTS = ('items', 'gates', 'protected')
 
 
-def missing_declarations(item: dict) -> list[str]:
-    """The verification declarations a code item lacks (an empty list or a non-list counts as missing)."""
+def missing_declarations(item: dict, extension: dict | None = None) -> list[str]:
+    """The verification declarations a code item lacks (an empty list or a non-list counts as missing).
+
+    An admitted test extension supplies the item's own missing test files and target IDs."""
     if not isinstance(item, dict) or item.get('kind') != 'code':
         return []
+    extra = {'verification_inputs': list((extension or {}).get('input_bindings') or []),
+             'verification_target_ids': list((extension or {}).get('target_ids') or [])}
     return [name for name in ('verification_inputs', 'verification_target_ids')
-            if not isinstance(item.get(name), list) or not item[name]
-            or any(not isinstance(value, str) or not value for value in item[name])]
+            if not (isinstance(item.get(name), list) and item[name]
+                    and all(isinstance(value, str) and value for value in item[name])) and not extra[name]]
 
 
 def classify_report(text: str, governing_receipt: dict | None = None) -> str:
@@ -130,6 +134,17 @@ def _item_location(run: dict, data: dict, item: dict) -> Path | None:
     return location
 
 
+def _extension(run: dict, item: dict) -> dict | None:
+    """The item's admitted test extension when it is still valid for the current attempt and authority (read from run state)."""
+    if not (run.get('test_extensions') or {}).get(item.get('id')):
+        return None
+    from .test_extensions import current_extension
+    try:
+        return current_extension(run, item)
+    except WorkflowError:
+        return None
+
+
 def item_problems(data: dict, run: dict, context: dict) -> list[dict]:
     from .action_policy import enforcement_version
     from .evidence import bind_argv_inputs, refuse_inline_interpreter
@@ -138,7 +153,7 @@ def item_problems(data: dict, run: dict, context: dict) -> list[dict]:
     reports = {}  # one dry run per distinct command
     for item in (run.get('plan') or {}).get('work_items', []):
         ref = {'item_id': item['id']}
-        missing = missing_declarations(item) if enforcement_version(run) is not None else []  # only under a policy that needs them
+        missing = missing_declarations(item, _extension(run, item)) if enforcement_version(run) is not None else []  # only under a policy that needs them
         if missing:
             problems.append(_problem('VERIFICATION_DECLARATION_MISSING', ref,
                                      f"Work item {item['id']} must declare {' and '.join(missing)}.", context, missing=missing))
