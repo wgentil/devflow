@@ -781,6 +781,8 @@ above a limit's hard bound refuses with `LIMIT_ABOVE_HARD_BOUND`.
 
 The limits that can stop a run also include `native.invoke_prompt_max_bytes` (a host prompt, `NATIVE_PROMPT_OVER_LIMIT`), `review.standalone_snapshot_max_bytes` (a standalone review snapshot) and `hook.worker_input_max_bytes` (a lifecycle hook request); re-verification uses `build.verify_timeout_seconds`. Each refusal names the setting to change ([registry](reference/limits.md)).
 
+Reviewers default to the implementer's host: shipped Claude and Codex reviewer mappings fill the one per-run reviewer authorization, so no custom model is named, and the human still approves that single proposal once per run. A different model is used where the host lists one; otherwise same-model review is recorded as such. Set `"review": {"require_different_model": true}` in the same file to refuse same-model review instead ([shipped mappings](native-models.md#shipped-same-harness-reviewer-mappings)).
+
 `run status` (and only it) lists every effective limit with its source (`default`, `project`
 or `run-override`) and the setting that changes it. To exceed the project value
 for one run, a human records an approval, then sets the limit. The approval

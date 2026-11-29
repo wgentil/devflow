@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "hosts": {
+    "claude": {
+      "provider": "anthropic",
+      "models": ["opus", "sonnet"]
+    },
+    "codex": {
+      "provider": "openai",
+      "models": ["gpt-6.1-sol"]
+    }
+  },
+  "effort": "high",
+  "profile": "deep-reasoning"
+}

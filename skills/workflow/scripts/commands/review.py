@@ -25,6 +25,8 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
         action.add_argument('--run-id', required=True)
         if name != 'model-authorizations':
             action.add_argument('--input', required=True)
+        if name == 'model-proposal':
+            action.add_argument('--binding-id')  # the implementer's binding; required for a shipped-mapping input
         if name in {'authorize-model', 'revoke-model'}:
             action.add_argument('--operation-id', required=True)
             action.add_argument('--expected-version', type=int)
@@ -110,7 +112,12 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         if run is None:
             raise WorkflowError('RUN_NOT_FOUND', 'Select an actual workflow run.')
         if parsed.review_command == 'model-proposal':
-            return propose_authorization(run, cli_json_file(parsed.input))
+            selection = cli_json_file(parsed.input)
+            if isinstance(selection, dict) and selection.get('mapping') == 'shipped':
+                from workflow_lib.review_proposals import shipped_reviewer
+                return propose_authorization(run, selection, reviewer=shipped_reviewer(
+                    Path(parsed.root), state['data'], run, selection, getattr(parsed, 'binding_id', None)))
+            return propose_authorization(run, selection)
         return {'run_id': parsed.run_id, 'authorizations': run.get('review_model_authorizations', {}),
                 'revocations': run.get('review_model_revocations', {})}
     if parsed.review_command in {'summary','escaped-defect','reuse'}:

@@ -389,6 +389,17 @@ def _actor_required(details, context):
 
 def _review_authorization(details, context):
     ctx = _Ctx(context)
+    if details.get('setting') == 'review.require_different_model':
+        # AUT-8: one capable model only. The project chooses between same-model review and a second model.
+        return [setting('review.require_different_model', False, ctx.rerun(),
+                        note='Set false to accept same-model review at the required effort, or make a second capable '
+                             'model available to the host; then run `then` again.')]
+    if details.get('discovery') == 'unavailable':
+        binding = str(details.get('binding_id') or ctx.binding_id)
+        revision = str(details.get('revision') if type(details.get('revision')) is int else ctx.revision)
+        return [command(['host', 'model-discover', '--root', ctx.root, '--binding-id', binding,
+                         '--revision', revision, '--refresh'], {}, then=ctx.rerun(),
+                        note='Host discovery lists no usable reviewer model; refresh it, then run `then` again.')]
     return [human('reviewer-authorization',
                   ['review', 'authorize-model', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<authorization.json>',
                    '--operation-id', ctx.op('authorize')],

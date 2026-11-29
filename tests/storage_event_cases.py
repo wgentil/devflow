@@ -129,6 +129,16 @@ def supplemental_domain_streams():
     from workflow_lib.pr_reviews import record_pr_human_decision
     decision = record_pr_human_decision(run, 'pkg', 'owner', 'f', 'reject', 'explicit choice')
     yield pair('domain.pr.human-decision', {'runs': {'r': run}}, {'run_id': 'r', 'decision': decision})
+    # AUT-8: a proposal filled by a shipped mapping carries reviewer_independence and rationale (additive keys).
+    from test_review_authorizations import subject as review_subject
+    from workflow_lib.review_authorizations import propose_authorization
+    shipped_run = {**review_subject(), 'id': 'r'}
+    proposal = propose_authorization(shipped_run, {'mapping': 'shipped', 'roles': ['item'], 'perspectives': ['code']},
+        reviewer={'host': 'codex', 'provider': 'openai', 'model': 'gpt-6.1-sol', 'effort': 'high',
+                  'profile': 'deep-reasoning', 'independence': 'same-model', 'rationale': 'Fixture: one listed model.'})
+    yield pair('domain.enforcement.review-model-authorize', {'runs': {'r': shipped_run}}, {'run_id': 'r', 'record': {
+        'proposal': proposal, 'confirmed_hash': proposal['proposal_hash'], 'actor_id': 'fixture-human',
+        'provenance': {'kind': 'user-message', 'ref': 'fixture:shipped-mapping-consent'}}})
     found = set()
     for events in captured_event_streams():
         state = store._empty()

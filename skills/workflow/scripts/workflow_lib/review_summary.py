@@ -86,7 +86,7 @@ def summarize_review(subject:dict)->dict:
     receipts=subject.get('model_receipts',{})
     review_receipts={key:row for key,row in receipts.items() if key in referenced or str(row.get('scope',{}).get('role','')).endswith('-reviewer')}
     reviewer_models = []
-    from .review_authorizations import evidence_class
+    from .review_authorizations import evidence_class, _shipped_facts
     from .review_authorizations import EVIDENCE_CLASSES
     reviewer_evidence = dict.fromkeys(EVIDENCE_CLASSES, 0)
     for key, row in sorted(review_receipts.items()):
@@ -103,7 +103,8 @@ def summarize_review(subject:dict)->dict:
                 'validated' if row.get('capability_validated') is True else 'unknown'),
             'review_authorization_hash': row.get('review_authorization_hash'),
             'model_revision': row.get('model_revision'),
-            'authorization_revoked': row.get('review_authorization_hash') in subject.get('review_model_revocations', {})})
+            'authorization_revoked': row.get('review_authorization_hash') in subject.get('review_model_revocations', {}),
+            **_shipped_facts(subject, row.get('review_authorization_hash'))})
     intervals=[];unknown_times=0
     for row in review_receipts.values():
         start,end=row.get('started_ms'),row.get('finished_ms')

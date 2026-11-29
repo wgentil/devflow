@@ -47,8 +47,20 @@ def expected_basis(record):
     return DECLARED_BASIS if declared_effort(record['proposal']['selection']) else BASIS
 
 
-def propose_authorization(subject: dict, selection: dict) -> dict:
+# Added to a proposal only when a shipped mapping filled it; the human approving sees both.
+SHIPPED_FIELDS = ('reviewer_independence', 'rationale')
+INDEPENDENCE = ('different-model', 'same-model', 'cross-harness')
+
+
+def propose_authorization(subject: dict, selection: dict, *, reviewer: dict | None = None) -> dict:
     _subject(subject)
+    shipped = isinstance(selection, dict) and selection.get('mapping') == 'shipped'
+    if shipped:
+        from .reviewer_selection import expand_shipped
+        need(isinstance(reviewer, dict) and reviewer.get('independence') in INDEPENDENCE
+             and isinstance(reviewer.get('rationale'), str) and reviewer['rationale'],
+             'A shipped mapping needs the selected reviewer with its independence and rationale.')
+        selection = expand_shipped(selection, reviewer)
     bounded(selection,run=subject)
     need(isinstance(selection, dict) and set(selection) ==
          {'host', 'provider', 'model', 'profile', 'effort', 'roles', 'perspectives'},
@@ -72,6 +84,8 @@ def propose_authorization(subject: dict, selection: dict) -> dict:
     if declared_effort(selection):
         # Disclosed to the approving human: effort is declared, never observed; no released mapping exists.
         body.update(DISCLOSURE)
+    if shipped:
+        body.update(reviewer_independence=reviewer['independence'], rationale=reviewer['rationale'])
     return {**body, 'proposal_hash': digest(body)}
 
 
@@ -81,7 +95,9 @@ def _proposal_current(subject, proposal):
             'restrictions_hash', 'proposal_hash', 'sequence'}
     declared = isinstance(proposal, dict) and declared_effort(proposal.get('selection'))
     # 0.3.20 recorded Claude proposals without the disclosure; they still replay but never admit.
-    need(isinstance(proposal, dict) and (set(proposal) == keys or declared and set(proposal) == keys | set(DISCLOSURE)
+    shipped = isinstance(proposal, dict) and any(k in proposal for k in SHIPPED_FIELDS)
+    extra = set(SHIPPED_FIELDS) if shipped else set()
+    need(isinstance(proposal, dict) and (set(proposal) == keys | extra or declared and set(proposal) == keys | extra | set(DISCLOSURE)
          and all(proposal[k] is v for k, v in DISCLOSURE.items())),
          'Known exact authorization proposal schema required; declared effort must be disclosed.')
     need(proposal['schema_version'] == 1 and type(proposal['schema_version']) is int
@@ -91,6 +107,8 @@ def _proposal_current(subject, proposal):
          and proposal['review_policy_hash'] == digest(subject['review_policy'])
          and proposal['proposal_hash'] == digest({k: v for k, v in proposal.items() if k != 'proposal_hash'}),
          'Authorization hash, run, specification or review policy changed.')
+    need(not shipped or (proposal['reviewer_independence'] in INDEPENDENCE and isinstance(proposal['rationale'], str)
+                         and proposal['rationale']), 'Shipped-mapping independence and rationale must be recorded.')
     # Revalidate the selection without expiring consent on ordinary restriction/source changes.
     propose_authorization(subject, proposal['selection'])
 
@@ -251,8 +269,10 @@ def validate_authorized_receipt(subject, receipt, scope):
         require_declared_effort(subject, receipt)
     validate_authorized_decision(subject, receipt, scope)
     validate_native_review_receipt(subject, receipt, scope)
+    record = subject['review_model_authorizations'][receipt['review_authorization_hash']]['proposal']
     return {'status': 'allow', 'eligibility': deepcopy(receipt['eligibility']), 'evidence_class': evidence_class(receipt),
-            'suitability': 'unvalidated', 'model_revision': receipt.get('model_revision')}
+            'suitability': 'unvalidated', 'model_revision': receipt.get('model_revision'),
+            **{k: record[k] for k in SHIPPED_FIELDS if k in record}}
 
 
 def check_review_settings(receipt):
@@ -353,6 +373,11 @@ def validate_acceptance_payload(subject, report):
     return review
 
 
+def _shipped_facts(subject, key):
+    proposal = subject.get('review_model_authorizations', {}).get(key, {}).get('proposal', {})
+    return {k: proposal[k] for k in SHIPPED_FIELDS if k in proposal}
+
+
 def authorized_review_provenance(subject):
     """Small human-visible approval facts only, never source/report bodies."""
     identifiers = {row.get('model_invocation_id') for rows in subject.get('reviews', {}).values()
@@ -368,5 +393,6 @@ def authorized_review_provenance(subject):
             'authorization_revoked': key in subject.get('review_model_revocations', {}),
             # Added only for declared receipts so observed provenance (and manifests hashing it) is unchanged.
             **({'evidence_class': 'declared', 'declared': deepcopy(receipt.get('declared'))}
-               if evidence_class(receipt) == 'declared' else {})})
+               if evidence_class(receipt) == 'declared' else {}),
+            **_shipped_facts(subject, key)})
     return result

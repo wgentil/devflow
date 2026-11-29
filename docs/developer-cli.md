@@ -1024,6 +1024,8 @@ explicit `--operation-id`. `review model-authorizations` inspects retained conse
 and revocations. These records never establish model suitability or a passing
 review; execution still requires the supported authorized native route.
 
+`model-proposal` also accepts `{"mapping": "shipped", "roles": [...], "perspectives": [...], "host": optional}` with `--binding-id BINDING` (the run's implementer binding). The command layer reads the implementer's latest observed model, the binding's cached discovery and `review.require_different_model`, passes them to `select_reviewer`, and adds `reviewer_independence` and `rationale` to the proposal. See [shipped reviewer mappings](native-models.md#shipped-same-harness-reviewer-mappings).
+
 The [selection example](examples/review-model-authorization.json) uses an illustrative model placeholder: replace it with an actually discovered permitted ID. Proposal `sequence` makes fresh consent distinct after revocation. Authorize only the exact returned `proposal_hash`; invocation requests explicitly carry `review_authorization_hash`. A proposal or ordinary model pin never launches a worker or creates a passing receipt.
 
 Authorized native reviewer requests must include a positive explicit `context_max_bytes` (for example, 32768), alongside their `review_authorization_hash`; absence/null/boolean/invalid limits block before reservation or backend creation. Known attached and historical reviewer-agent identities cannot supply consent or revocation, and human consent actors cannot later attach as reviewer agents.

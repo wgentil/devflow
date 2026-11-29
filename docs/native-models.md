@@ -274,6 +274,31 @@ and `capability_validated: false`; missing revision metadata remains unknown.
 Default released-mapping resolution is unchanged. Native receipt admission must
 also validate the current authorization; consent alone is not execution evidence.
 
+#### Shipped same-harness reviewer mappings
+
+`definitions/reviewer-mappings.json` ships eligible reviewer models per host:
+Claude `opus` and `sonnet`, Codex `gpt-6.1-sol`, each at deep-reasoning/high. A
+proposal input of `{"mapping": "shipped", "roles": [...], "perspectives": [...]}`
+with `--binding-id` (the implementer's binding) is filled from them, so the run
+needs one reviewer authorization and no custom model. The mapping only fills the
+proposal: GATE-8's single human approval of the exact `proposal_hash` is unchanged,
+and an agent cannot approve it. That one approval covers item, branch and
+acceptance review, with no further reviewer approval per review.
+
+The reviewer defaults to the implementer's host. It is the first shipped model
+that the binding's cached discovery lists and that differs from the implementer's
+observed model (`different-model`). With no such model it is the implementer's
+model (`same-model`), which is also the fallback when discovery lists nothing;
+Codex ships one model, so same-model applies there until a second one is added.
+If the implementer's model is unknown too, the proposal is refused with a
+`host model-discover --refresh` recovery. A model that discovery did not list is
+never chosen. The proposal and review evidence record `reviewer_independence`
+(`different-model`, `same-model` or `cross-harness`) and a `rationale`.
+`review.require_different_model` (`docs/devflow-settings.json`, default `false`)
+refuses the same-model case with a recovery that names the setting. Naming a
+`host` that differs from the implementer's is an explicit opt-in and is recorded
+`cross-harness`; it needs a binding on that host already in the run.
+
 Authorized review requests must supply an explicit positive context budget before reservation or launch. Acceptance after scope opt-in can use either the selected authorization or a genuinely released-validated native route; both must bind the independent requirement verdicts and citations to actual output. Default historical acceptance hashes are unchanged.
 
 ## Verified hook bodies in worker context
