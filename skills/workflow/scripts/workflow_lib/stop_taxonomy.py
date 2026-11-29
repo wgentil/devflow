@@ -83,13 +83,32 @@ SUBJECT_KEYS = ('finding_id', 'finding_ids', 'waiver_id', 'proposal_id', 'limit'
 SUBJECT_FLAGS = ('--finding-id', '--proposal-id', '--limit', '--item')
 
 
+ID_SHAPE = re.compile(r'^[A-Za-z0-9_.:/#@-]{1,128}$')
+
+
+def _scalar_id(value):
+    """An identifier only: a short token without spaces, or an integer. Free text is never a subject."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    return value if isinstance(value, str) and ID_SHAPE.match(value) else None
+
+
 def _find(value, key, depth):
+    """The first scalar id (or list of scalar ids) under ``key``. The recovery entries are never read."""
     if depth < 0:
         return None
     if isinstance(value, dict):
-        if key in value and isinstance(value[key], (str, int, list)):
-            return value[key]
-        value = list(value.values())
+        if key in value:
+            found = value[key]
+            if isinstance(found, list):
+                ids = [i for i in map(_scalar_id, found) if i is not None]
+                if ids:
+                    return ids
+            elif _scalar_id(found) is not None:
+                return found
+        value = [v for k, v in value.items() if k != 'recovery']
     if isinstance(value, list):
         for item in value:
             found = _find(item, key, depth - 1)
@@ -104,7 +123,7 @@ def stop_subject(result, argv) -> dict:
     subject = {}
     for key in SUBJECT_KEYS:
         found = _find(result, key, 3)
-        if found not in (None, '', []):
+        if found is not None:
             subject[key] = found
     tokens = [str(a) for a in argv or []]
     for flag in SUBJECT_FLAGS:
@@ -366,18 +385,20 @@ def _discarded_in_state(root: Path) -> list:
         return []
 
 
-def _earlier_in_state(root: Path, run_id: str) -> list:
-    """Other runs the control root's state holds (read-only; none when the state or this run is absent). State keeps runs
-    in key order, not start order, so any other run counts: one control root per acceptance run."""
+def _earlier_in_state(root: Path, run_id: str):
+    """(other runs the control root's state holds, problem). State keeps runs in key order, not start order, so any other
+    run counts: one control root per acceptance run. A state that cannot be read, or that lacks this run, is a problem."""
     try:
         from .store import read_state
         ids = list(read_state(root).get('data', {}).get('runs', {}))
-        return [other for other in ids if other != run_id] if run_id in ids else []
     except Exception:
-        return []
+        return [], 'state-unreadable'
+    if run_id not in ids:
+        return [], 'run-absent'
+    return [other for other in ids if other != run_id], None
 
 
-def _restarts(root: Path, rows: list, run_id: str) -> tuple:
+def _restarts(root: Path, rows: list, run_id: str, check_state: bool = True) -> tuple:
     """(defects, deviations) for a run that is a restart: another run started earlier in this root, a discarded run."""
     defects, deviations = [], []
     starts = [(index, row) for index, row in enumerate(rows) if _is_start(row)]
@@ -392,9 +413,11 @@ def _restarts(root: Path, rows: list, run_id: str) -> tuple:
                                    'deviation': 'respecification-new-run'})
             else:
                 defects.append(entry)
-    if not defects and not deviations:
-        earlier_in_state = _earlier_in_state(root, run_id)
-        if earlier_in_state:  # a run the telemetry never saw start: a lost measurement must not hide a restart
+    if check_state:
+        earlier_in_state, problem = _earlier_in_state(root, run_id)
+        if problem:  # fail closed: a state that cannot be read or does not hold this run cannot show there was no restart
+            defects.append({'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': 'RUN_RESTARTED', 'detail': problem})
+        elif earlier_in_state and not defects and not deviations:  # a run the telemetry never saw start: a lost measurement must not hide a restart
             defects.append({'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': 'RUN_RESTARTED',
                             'earlier_runs': earlier_in_state})
     seen = set()
@@ -403,7 +426,7 @@ def _restarts(root: Path, rows: list, run_id: str) -> tuple:
             seen.add(row.get('run_id'))
             defects.append({'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': 'RUN_DISCARDED',
                             'operation_id': row.get('operation_id'), 'ts': row.get('ts'), 'run_id': row.get('run_id')})
-    for discarded in _discarded_in_state(root):
+    for discarded in (_discarded_in_state(root) if check_state else []):
         if discarded not in seen:
             defects.append({'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': 'RUN_DISCARDED', 'run_id': discarded})
     return defects, deviations
@@ -426,10 +449,14 @@ DELIVERY_NOTE = ('Delivery approvals are derived from each successful delivery r
                  'transcript that a person chose the delivery outcome before that call.')
 
 
-def _subject(row: dict, entries: list):
-    """The identity a repeated refusal is collapsed on: the recorded subject, else the approval's subject hash."""
-    if isinstance(row.get('subject'), dict) and row['subject']:
-        return json.dumps(row['subject'], sort_keys=True)
+def _subject(row: dict, entries: list, run_level: bool = False):
+    """The identity a repeated refusal is collapsed on: the recorded subject, else the approval's subject hash. A run-level
+    decision is about the run, so the item the refused command named is not part of it."""
+    subject = row.get('subject')
+    if isinstance(subject, dict) and run_level:
+        subject = {k: v for k, v in subject.items() if k not in ('item', 'item_id')}
+    if isinstance(subject, dict) and subject:
+        return json.dumps(subject, sort_keys=True)
     for entry in entries:
         given = (entry.get('inputs') or {}).get('--input')
         if entry.get('kind') == 'human-decision' and isinstance(given, dict) and given.get('subject_hash'):
@@ -437,7 +464,7 @@ def _subject(row: dict, entries: list):
     return None
 
 
-def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict:
+def acceptance_report(root: Path, run_id: str, *, approval_limits: dict, check_state: bool = True) -> dict:
     """Every stop of the run with its class and code, the human approvals per item, the defects and the verdict.
 
     A stop that names no run is listed under ``unattributed`` and fails the report unless it is a human approval, so a
@@ -460,7 +487,7 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
         if classified['class'] == 'human-approval':
             decision = classified.get('decision')
             item = '(run)' if decision in RUN_LEVEL or not row.get('work_item') else row['work_item']
-            key = (decision, row.get('reason_code'), item, _subject(row, _entries(row)))
+            key = (decision, row.get('reason_code'), item, _subject(row, _entries(row), decision in RUN_LEVEL))
             words = frozenset(_words(e.get('argv')) for e in _entries(row) if e.get('kind') == 'human-decision')
             last = counted.get(key)
             if last is not None and not any(_succeeded(r) and _is_human_decision(r, words) for r in rows[last + 1:before]):
@@ -493,7 +520,7 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
                  'work_item': None, 'ts': row.get('ts')}
         stops.append(entry)
         per_item['(run)'] = per_item.get('(run)', 0) + 1
-    more_defects, more_deviations = _restarts(root, rows, run_id)
+    more_defects, more_deviations = _restarts(root, rows, run_id, check_state)
     defects += more_defects
     deviations += more_deviations
     limits = approval_limits if isinstance(approval_limits, dict) else {}

@@ -45,3 +45,6 @@ limit. A hook stop recorded before its run was known is listed with `unattribute
   The operator confirms in the transcript that a person chose the delivery outcome before that call.
 - An unattributed stop fails the report even if it looks recovered. Repeated refusals collapse into one approval only
   for the same decision, code and subject (finding, proposal, limit or item); distinct subjects count separately.
+- The report reads the root's state: a state that cannot be read, or that does not hold the run, is a `run-restart` defect
+  (`detail: state-unreadable` or `run-absent`). Run-level approvals ignore the item a refused command named, and the
+  recorded subject keeps only scalar ids, never free text or recovery entries.
