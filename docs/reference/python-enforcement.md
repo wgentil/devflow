@@ -261,7 +261,12 @@ protected path, its type, sha256, executable bit, symlink target and referent. A
 newly created path both change it. A record covers a current observation when its `observation_hash`
 is equal (the earlier rule), or when its recorded content hash equals the hash of the current
 observation and every protected path's `HEAD` blob equals its worktree content (including mode and
-symlink target) with no unmerged index stage. Records written before this release carry no
+symlink target) with no unmerged index stage. On a live check a file also counts as committed when
+its worktree bytes differ from the `HEAD` blob only by git's own end-of-line conversion: CRLF where
+the blob has LF, no `filter`, `ident` or `working-tree-encoding` attribute on the path,
+`git hash-object --path` of the observed bytes giving the committed object id, and `git status`
+reporting the path unmodified (for example a CRLF checkout under `core.autocrlf=true`). Replay
+reads no repository and compares bytes only. Records written before this release carry no
 content hash and match only by `observation_hash`, so they replay unchanged and a commit still
 invalidates them. A review package records `protected_content_hashes` when a protected change is pending. Only
 protected-disposition acceptance reads it: the independent review of the protected change stays valid

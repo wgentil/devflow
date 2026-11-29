@@ -10,8 +10,8 @@ from .store import WorkflowError
 from .subprocess_env import minimal_env
 
 
-def _git(repo, *args):
-    result = subprocess.run(['git', '--literal-pathspecs','-c','core.fsmonitor=false', *args], cwd=repo, capture_output=True, check=False, env=minimal_env())
+def _git(repo, *args, input=None):
+    result = subprocess.run(['git', '--literal-pathspecs','-c','core.fsmonitor=false', *args], cwd=repo, capture_output=True, check=False, env=minimal_env(), input=input)
     if result.returncode: raise WorkflowError('PROTECTION_OBSERVATION_FAILED', result.stderr.decode('utf-8', 'replace'))
     return result.stdout
 
@@ -118,12 +118,48 @@ def protected_content_hash(observation: dict) -> str:
                    'content': protected_content(observation)})
 
 
-def committed_equals_worktree(observation: dict) -> bool:
-    """True when every protected path's HEAD blob equals its worktree content and the index holds no unmerged stage."""
+# Attributes naming a conversion other than end-of-line: a path with any of them set is never counted as committed
+# through conversion, even where git reports it unmodified.
+_OTHER_CONVERSIONS = ('filter', 'ident', 'working-tree-encoding')
+
+
+def _committed_by_eol_conversion(repo, name: str, worktree: bytes, row: dict) -> bool:
+    """True when git's own end-of-line conversion turns these exact worktree bytes into the committed blob.
+
+    All of these must hold: the bytes differ from the blob only by CRLF where the blob has LF; no other conversion
+    attribute applies to the path; ``git hash-object --path`` of these observed bytes (not a fresh read) is the committed
+    object id; and git status reports the path unmodified, as the PROTECTED_PATHS_UNCOMMITTED check decides it.
+    Anything git cannot answer counts as not committed."""
+    try:
+        blob = base64.b64decode(row['content_base64'], validate=True)
+    except (KeyError, TypeError, ValueError):
+        return False
+    if worktree == blob or worktree.replace(b'\r\n', b'\n') != blob:
+        return False
+    try:
+        fields = _git(repo, 'check-attr', '-z', *_OTHER_CONVERSIONS, '--', name).split(b'\0')
+        values = fields[2::3]   # <path> NUL <attribute> NUL <value> NUL, one triple per attribute
+        if len(values) != len(_OTHER_CONVERSIONS) or any(v not in (b'unspecified', b'unset') for v in values):
+            return False
+        converted = _git(repo, 'hash-object', '--path', name, '--stdin', input=worktree).decode('ascii', 'replace').strip()
+        if converted != row.get('object_id'):
+            return False
+        from .run_preflight import uncommitted_paths
+        return not uncommitted_paths(Path(repo), [name])
+    except WorkflowError:
+        return False
+
+
+def committed_equals_worktree(observation: dict, repo=None) -> bool:
+    """True when every protected path's HEAD blob equals its worktree content and the index holds no unmerged stage.
+
+    With ``repo`` (a live check of that repository) a file also counts when its worktree bytes differ from the blob only
+    by git's own end-of-line conversion and git reports it unmodified (``_committed_by_eol_conversion``). Without it
+    (replay, which never reads a repository) only identical bytes count."""
     entries = observation.get('after', {}).get('entries')
     if not isinstance(entries, dict):
         return False
-    for entry in entries.values():
+    for name, entry in entries.items():
         worktree = entry.get('worktree', {})
         index = entry.get('index_preimages', [])
         if any(row.get('stage') != '0' for row in index):
@@ -144,7 +180,12 @@ def committed_equals_worktree(observation: dict) -> bool:
             if row.get('mode') not in ('100644', '100755') or (row['mode'] == '100755') != bool(worktree.get('executable')):
                 return False
             if row['content_base64'] != worktree.get('content_base64'):
-                return False
+                try:
+                    observed = base64.b64decode(worktree.get('content_base64') or '', validate=True)
+                except (TypeError, ValueError):
+                    return False
+                if repo is None or not _committed_by_eol_conversion(repo, name, observed, row):
+                    return False
         elif kind == 'symlink':
             target = base64.b64encode(str(worktree.get('target', '')).encode('utf-8', 'surrogateescape')).decode('ascii')
             if row.get('mode') != '120000' or row['content_base64'] != target:
@@ -155,9 +196,10 @@ def committed_equals_worktree(observation: dict) -> bool:
 
 
 def validate_protected_changes(observation: dict, authorizations: list[dict], reviews: list[dict], *,
-                               proposals: dict | None = None, repo_id: str | None = None) -> dict:
+                               proposals: dict | None = None, repo_id: str | None = None, repo=None) -> dict:
     """``proposals`` and ``repo_id`` let a record cover this observation by protected content: its retained proposal must
-    list this repository and share this observation's baseline. Without them only an exact observation hash covers."""
+    list this repository and share this observation's baseline. Without them only an exact observation hash covers.
+    ``repo`` is the live repository the observation was taken from, for ``committed_equals_worktree``; None on replay."""
     expected = digest({k:v for k,v in observation.items() if k != 'observation_hash'})
     if expected != observation.get('observation_hash'):
         raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Observation hash mismatch.',
@@ -176,7 +218,7 @@ def validate_protected_changes(observation: dict, authorizations: list[dict], re
                 or proposal.get('observation', {}).get('before') != observation.get('before')):
             return False
         if not current:
-            current.update(content=protected_content_hash(observation), committed=committed_equals_worktree(observation))
+            current.update(content=protected_content_hash(observation), committed=committed_equals_worktree(observation, repo))
         return current['committed'] and recorded == current['content']
     approvals = [a for a in authorizations if a.get('approved') is True and covers(a)
                  and a.get('actor_id') and a.get('reason')]
@@ -188,7 +230,7 @@ def validate_protected_changes(observation: dict, authorizations: list[dict], re
             {'observation_hash': expected, 'changed_paths': observation.get('changed_paths', [])[:100],
              'omitted_path_count': max(0, len(observation.get('changed_paths', []))-100),
              'protected_content_hash': protected_content_hash(observation),
-             'committed_equals_worktree': committed_equals_worktree(observation)})
+             'committed_equals_worktree': committed_equals_worktree(observation, repo)})
     return {'passed': True, 'observation_hash': expected}
 
 

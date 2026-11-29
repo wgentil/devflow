@@ -62,12 +62,16 @@ def make_receipts(subject: dict, observations: dict, *, live: bool, content: dic
     """Receipts for current observations. ``content`` (replay only) overrides the protected content hashes of ``observations``."""
     required = {o['observation_hash'] for o in observations.values() if o.get('changed_paths') or o.get('inventory_changed')}
     content = content or {repo_id: protected_content_hash(o) for repo_id, o in observations.items()}
-    committed = all(committed_equals_worktree(o) for o in observations.values() if o.get('changed_paths') or o.get('inventory_changed'))
+    # Live: the repositories the observations were just taken from, so git's own end-of-line conversion can count as
+    # committed. Replay (live=False) never reads a repository and compares bytes only.
+    repos = {key: (subject.get('repositories', {}).get(key) or {}).get('location') if live else None for key in observations}
+    committed = all(committed_equals_worktree(o, repos[key]) for key, o in observations.items()
+                    if o.get('changed_paths') or o.get('inventory_changed'))
     independent = independent_dispositions(subject, required, live=live, content=content, committed=committed)
     receipts = {}
     for repo_id, observation in observations.items():
         validate_protected_changes(observation, subject.get('protected_authorizations', []), independent,
-            proposals=subject.get('protected_change_proposals', {}), repo_id=repo_id)
+            proposals=subject.get('protected_change_proposals', {}), repo_id=repo_id, repo=repos[repo_id])
         inventory = subject['protected_inventories'][repo_id]
         receipts[repo_id] = {'schema_version': 1, 'repo_id': repo_id,
             'inventory_hash': digest(inventory['inventory']), 'baseline_hash': digest(inventory['baseline']),
