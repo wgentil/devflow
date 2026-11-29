@@ -197,12 +197,16 @@ class GateReconfigureTests(unittest.TestCase):
         self.assertEqual(argv[argv.index('--root') + 1], str(self.root))
         self.assertTrue(argv[argv.index('--operation-id') + 1].startswith('harden-reconfigure:'))
         self.assertNotIn('--input', argv)
-        self.assertIn('a', refused['message'] + json.dumps(entry))
+        self.assertIn('The runner of gate a, c changed', entry['note'])
         parsed = devflow_run.build_parser().parse_args(argv)
         self.assertEqual(parsed.reuse_run_config, 'run')
         # The command it names is runnable as printed and clears the refusal.
-        result = subprocess.run([sys.executable, '-B', str(ENTRY), *argv], capture_output=True, text=True)
+        self.assertEqual(argv[argv.index('--actor-id') + 1], '<actor-id>')
+        self.assertEqual(entry['inputs']['--actor-id']['needs'], 'the id of the person who asked to record the current runners')
+        filled = [('alice' if a == '<actor-id>' else a) for a in argv]
+        result = subprocess.run([sys.executable, '-B', str(ENTRY), *filled], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(read_state(self.root)['operations'][argv[argv.index('--operation-id') + 1]]['payload']['request']['actor_id'], 'alice')
         self.prove(['a', 'c'], prefix='gate-after')
 
     def test_recovery_builder_is_a_command_entry_for_the_exact_command(self):
@@ -213,7 +217,7 @@ class GateReconfigureTests(unittest.TestCase):
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]['kind'], 'command')
         self.assertEqual(entries[0]['argv'], ['harden', 'configure', '--root', '/control', '--reuse-run-config', 'run',
-                                              '--operation-id', 'harden-reconfigure:run:7'])
+                                              '--actor-id', '<actor-id>', '--operation-id', 'harden-reconfigure:run:7'])
         self.assertIn('a, b', entries[0]['note'])
         devflow_run.build_parser().parse_args(entries[0]['argv'])
         bare = recovery_for('GATE_RUNNER_CHANGED', {}, {})
@@ -227,29 +231,58 @@ class GateReconfigureTests(unittest.TestCase):
         self.prove(['a', 'b'])
         make_runner(runners['b'].parent, runners['b'].name, stdout='replaced\n')
         new_sha = hashlib.sha256(runners['b'].read_bytes()).hexdigest()
-        result, out = self.run_cli('harden', 'configure', '--reuse-run-config', 'run', '--operation-id', 'reuse')
+        result, out = self.run_cli('harden', 'configure', '--reuse-run-config', 'run', '--actor-id', 'alice', '--operation-id', 'reuse')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         run = self.run_state()
         self.assertEqual(run['hardening_config']['b']['runner']['sha256'], new_sha)
         self.assertEqual(run['hardening_config']['b']['timeout_seconds'], 60)
         self.assertEqual(sorted(run['hardening_proofs']), ['a'])
         # The same operation again is a replay, and the changed runner is run by the gate now.
-        again, replay = self.run_cli('harden', 'configure', '--reuse-run-config', 'run', '--operation-id', 'reuse')
+        again, replay = self.run_cli('harden', 'configure', '--reuse-run-config', 'run', '--actor-id', 'alice', '--operation-id', 'reuse')
         self.assertTrue(replay['replayed'], replay)
         self.prove(['b'], prefix='gate-new')
 
     def test_reuse_run_config_refuses_a_run_without_configuration(self):
         self.seed_repo()
-        result, out = self.run_cli('harden', 'configure', '--reuse-run-config', 'run', '--operation-id', 'reuse')
+        result, out = self.run_cli('harden', 'configure', '--reuse-run-config', 'run', '--actor-id', 'alice', '--operation-id', 'reuse')
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(out['error'], 'REUSE_RUN_CONFIG_UNAVAILABLE', out)
         entry = out['recovery'][0]
         self.assertEqual(entry['kind'], 'command')
         self.assertIn('--input', entry['argv'])
+        self.assertEqual(entry['inputs']['--input'], {'schema': 'harden-configure', 'run_id': 'run'})
+        self.assertEqual(entry['argv'][entry['argv'].index('--root') + 1], str(self.root))
+        self.assertNotIn('<run-id>', json.dumps(entry))
         devflow_run.build_parser().parse_args(entry['argv'])
-        missing, out = self.run_cli('harden', 'configure', '--reuse-run-config', 'nope', '--operation-id', 'reuse2')
+        missing, out = self.run_cli('harden', 'configure', '--reuse-run-config', 'nope', '--actor-id', 'alice', '--operation-id', 'reuse2')
         self.assertEqual(out['error'], 'REUSE_RUN_CONFIG_UNAVAILABLE', out)
         self.assertNotIn('hardening_config', self.run_state())
+
+    def test_reuse_run_config_without_root_is_refused_accurately(self):
+        self.seed_repo()
+        result = subprocess.run([sys.executable, '-B', str(ENTRY), 'harden', 'configure', '--reuse-run-config', 'run',
+                                 '--actor-id', 'alice', '--operation-id', 'noroot'], capture_output=True, text=True)
+        out = json.loads(result.stdout)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(out['error'], 'CONTROL_ROOT_REQUIRED', out)
+        self.assertIn('--root', out['message'])
+
+    def test_reuse_run_config_journals_the_callers_actor_and_requires_one(self):
+        self.seed_repo()
+        runners = self.tools(a='gate-a')
+        self.configure(runners)
+        result, out = self.run_cli('harden', 'configure', '--reuse-run-config', 'run', '--operation-id', 'noactor')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(out['error'], 'ACTOR_REQUIRED', out)
+        entry = out['recovery'][0]
+        self.assertEqual(entry['kind'], 'command')
+        self.assertEqual(entry['argv'][entry['argv'].index('--reuse-run-config') + 1], 'run')
+        self.assertIn('--actor-id', entry['argv'])
+        devflow_run.build_parser().parse_args(entry['argv'])
+        self.assertNotIn('noactor', read_state(self.root)['operations'])
+        result, out = self.run_cli('harden', 'configure', '--reuse-run-config', 'run', '--actor-id', 'alice', '--operation-id', 'withactor')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(read_state(self.root)['operations']['withactor']['payload']['request']['actor_id'], 'alice')
 
     def test_reuse_run_config_and_input_are_exclusive(self):
         self.seed_repo()

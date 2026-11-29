@@ -19,6 +19,7 @@ def register_commands(parser):
     command.add_argument('--input')
     # AUT-11: configure again from the configuration the run already holds, recording the runners as they are now.
     command.add_argument('--reuse-run-config', metavar='RUN_ID')
+    command.add_argument('--actor-id')  # with --reuse-run-config: who asked to record the current runners
     # Auto-repair's channel for env_allow values: a JSON object on stdin, never this process's environment.
     command.add_argument('--gate-env-stdin', action='store_true')
     add_journal_options(command)
@@ -156,14 +157,20 @@ def _reuse_run_config_request(parsed):
     ``_configure_runners`` then records the runners as they resolve now, so a changed runner is accepted and a gate whose
     runner and configuration are unchanged keeps its proof. A run with no recorded configuration is refused."""
     run_id = parsed.reuse_run_config
-    state = read_command(Path(parsed.root), parsed, family='harden', request={'run_id': run_id}) if parsed.root else None
-    run = (state['data'].get('runs', {}).get(run_id) or {}) if state else {}
+    if not parsed.root:
+        raise WorkflowError('CONTROL_ROOT_REQUIRED', '--reuse-run-config requires --root')
+    actor = getattr(parsed, 'actor_id', None)
+    if not isinstance(actor, str) or not actor.strip():
+        raise WorkflowError('ACTOR_REQUIRED', 'Name the person who asks to record the current runners with --actor-id.',
+                            {'run_id': run_id})
+    state = read_command(Path(parsed.root), parsed, family='harden', request={'run_id': run_id})
+    run = state['data'].get('runs', {}).get(run_id) or {}
     config = run.get('hardening_config')
     if not isinstance(config, dict) or not config:
         raise WorkflowError('REUSE_RUN_CONFIG_UNAVAILABLE',
                             f'Run {run_id} has no recorded hardening configuration to reuse; record one with harden configure --input.',
                             {'run_id': run_id})
-    request = {'run_id': run_id, 'actor_id': 'reuse-run-config',
+    request = {'run_id': run_id, 'actor_id': actor,
                'gates': {identifier: {k: v for k, v in gate.items() if k != 'runner'} for identifier, gate in config.items()}}
     if run.get('verify_interpreter_allow') is not None:
         request['interpreter_allow'] = list(run['verify_interpreter_allow'])
@@ -183,7 +190,7 @@ def _gate_runner_refusal(exc, state, run_id, gates, resolve_other):
         except WorkflowError as other:
             if other.code == 'GATE_RUNNER_CHANGED':
                 changed.add(identifier)
-        except Exception:  # an unreadable runner is reported when that gate runs
+        except (OSError, KeyError):  # an unreadable runner or an unregistered repository is reported when that gate runs
             pass
     exc.details = {**exc.details, 'gate_ids': sorted(changed), 'run_id': run_id, 'state_version': state['version']}
     return exc

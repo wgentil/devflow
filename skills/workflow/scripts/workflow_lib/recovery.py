@@ -359,9 +359,32 @@ def _gate_runner(details, context):
     note = (f'The runner of gate {named} changed since harden configure recorded it. ' if named else
             'A gate runner changed since harden configure recorded it. ')
     return [command(['harden', 'configure', '--root', ctx.root, '--reuse-run-config', ctx.run_id,
-                     '--operation-id', ctx.op('harden-reconfigure')], {},
+                     '--actor-id', '<actor-id>', '--operation-id', ctx.op('harden-reconfigure')],
+                    {'--actor-id': {'needs': 'the id of the person who asked to record the current runners'}},
                     note=note + 'This records the current runners and keeps the proofs of gates whose runner and '
                                 'configuration are unchanged; only the changed gates need new proof.')]
+
+
+def _run_ctx(details, context):
+    run_id = details.get('run_id') if isinstance(details.get('run_id'), str) and details.get('run_id') else None
+    return _Ctx({**(context if isinstance(context, dict) else {}), **({'run_id': run_id} if run_id else {})})
+
+
+def _reuse_unavailable(details, context):
+    ctx = _run_ctx(details, context)
+    return [command(['harden', 'configure', '--root', ctx.root, '--input', '<harden-configure.json>',
+                     '--operation-id', ctx.op('harden')],
+                    {'--input': {'schema': 'harden-configure', 'run_id': ctx.run_id}},
+                    then=['run', 'preflight', '--root', ctx.root, '--run-id', ctx.run_id],
+                    note='This run has no recorded hardening configuration to reuse: record one.')]
+
+
+def _actor_required(details, context):
+    ctx = _run_ctx(details, context)
+    return [command(['harden', 'configure', '--root', ctx.root, '--reuse-run-config', ctx.run_id, '--actor-id', '<actor-id>',
+                     '--operation-id', ctx.op('harden-reconfigure')],
+                    {'--actor-id': {'needs': 'the id of the person who asked to record the current runners'}},
+                    note='Name who asks to record the current runners; the configuration journals it.')]
 
 
 def _review_authorization(details, context):
@@ -577,7 +600,7 @@ RECOVERY = {
     'NATIVE_CONTEXT_OVERFLOW': _limit_setting('review.reviewer_prompt_max_bytes'),
     'VERIFICATION_DECLARATION_MISSING': _declaration_missing, 'VERIFY_ARGV_UNBOUND': _argv_unbound,
     'VERIFY_INTERPRETER_FORBIDDEN': _interpreter_forbidden, 'ENV_ALLOW_INVALID': _env_allow_invalid,
-    'REUSE_RUN_CONFIG_UNAVAILABLE': _gate_configure('This run has no recorded hardening configuration to reuse: record one.'),
+    'REUSE_RUN_CONFIG_UNAVAILABLE': _reuse_unavailable, 'ACTOR_REQUIRED': _actor_required,
     'GATE_RUNNER_UNRESOLVED': _gate_configure('Make the gate command resolvable (install it, fix the repository path, PATH or env_allow), then record it.'),
     'GATE_RUNNER_HASH_DIFFERS': _gate_configure('Re-run harden configure to record the current runner, or restore the configured one.'),
     'PROTECTED_PATHS_UNCOMMITTED': _protected_uncommitted, 'RUNNER_REPORT_UNSTRUCTURED': _runner_report,
