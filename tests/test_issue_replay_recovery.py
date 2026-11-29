@@ -159,7 +159,7 @@ class RecoveryTests(unittest.TestCase):
             args=[sys.executable,str(entry),'issues','replay-recovery-'+action,'--root',str(self.root)]
             if data is not None:
                 input_.write_text(json.dumps(data));args+=['--input',str(input_),'--operation-id','recover-one']
-            result=subprocess.run(args,capture_output=True,text=True)
+            result=subprocess.run(args,capture_output=True,encoding='utf-8')  # run.py writes UTF-8 JSON (write_utf8); the root is non-ASCII
             self.assertEqual(result.returncode,expected,result.stdout+result.stderr)
             return json.loads(result.stdout)
         self.assertEqual(len(cli('inspect')['unresolved']),1)
