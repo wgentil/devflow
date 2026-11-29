@@ -20,8 +20,10 @@ SETTINGS_FILE = 'docs/devflow-settings.json'
 DECISIONS = frozenset({'specification-approval', 'reviewer-authorization', 'external-finding-decision',
                        'waiver-provenance', 'waiver-independence', 'waiver-severity', 'protected-change-approval',
                        'limit-override-approval', 'amend-item-approval', 'delivery-approval',
-                       'restore-release-files', 'release-refresh-approval'})
+                       'restore-release-files', 'release-refresh-approval', 'document-approval'})
 APPROVAL_DECISIONS = {'limit-override': 'limit-override-approval', 'amend-item': 'amend-item-approval'}
+ACTOR_NEEDS = ('your own actor id (the id this agent records for itself), for example the id this session '
+               'already uses; do not ask a person for it')
 PLACEHOLDERS = {'<root>': 'root', '<run-id>': 'run_id', '<item-id>': 'item_id', '<binding-id>': 'binding_id',
                 '<revision>': 'revision'}
 
@@ -253,7 +255,8 @@ def _spec_approval(details, context):
     ctx = _Ctx(context)
     return [human('specification-approval',
                   ['spec', 'approve', '--root', ctx.root, '--confirm-hash', '<content-hash>', '--actor-id', '<approving-human>'],
-                  inputs={'--confirm-hash': {'from': 'spec render or spec validate of the current specification'}})]
+                  inputs={'--confirm-hash': {'from': 'spec render or spec validate of the current specification'}},
+                  then=ctx.rerun())]
 
 
 def _plan_stale(details, context):
@@ -300,13 +303,24 @@ def _attach_binding(details, context):
 def _test_integrity(details, context):
     ctx = _Ctx(context)
     if details.get('integrity') == 'locked-inputs':
+        approve = ['build', 'test-change', 'approve', '--root', ctx.root, '--run-id', ctx.run_id, '--proposal-id', '<proposal-id>',
+                   '--confirm-hash', '<confirm-hash>', '--actor-id', '<approving-human>']
+        apply = ['build', 'test-change', 'apply', '--root', ctx.root, '--run-id', ctx.run_id, '--proposal-id', '<proposal-id>',
+                 '--confirm-hash', '<confirm-hash>']
         return [command(['build', 'test-change', 'list', '--root', ctx.root, '--run-id', ctx.run_id], {},
                         note='Restore the locked input files and the retained RED baseline to their approved bytes; '
                              'no command restores files.'),
                 command(['build', 'test-change', 'propose', '--root', ctx.root, '--run-id', ctx.run_id, '--item', ctx.item_id or '<item-id>',
                          '--patch-file', '<patch-file>', '--reason', '<reason>'],
                         {'--patch-file': {'from': 'the intended change to the locked inputs'}, '--reason': {'text': 'why they must change'}},
-                        note='Only if the change is intended: propose it for approval instead of restoring.')]
+                        then=approve,
+                        note='Only if the change is intended: propose it for approval instead of restoring.'),
+                human('protected-change-approval', approve,
+                      inputs={'--confirm-hash': {'from': 'build test-change list'},
+                              '--actor-id': {'needs': 'the user who approves the exact proposal; an agent cannot approve its own test change'}},
+                      then=apply, note='The user approves the exact proposal.'),
+                command(apply, {'--confirm-hash': {'from': 'the approved proposal'}}, then=ctx.rerun(),
+                        note='Apply the approved proposal, then run the refused command again.')]
     if isinstance(details.get('field'), str):
         # A proof binding differed from the approved execution contract: capture the proof again so it binds to it.
         base = ['--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id, '--argv-json', '<test-argv.json>',
@@ -343,7 +357,8 @@ def _protected_change(details, context):
             human('protected-change-approval',
                   ['enforcement', 'approve-protected-change', '--root', ctx.root, '--input', '<approval.json>',
                    '--operation-id', ctx.op('protected-approve')],
-                  inputs={'--input': {'schema': 'protected-change-approval', 'needs': ['exact proposal hash', 'user approval']}})]
+                  inputs={'--input': {'schema': 'protected-change-approval', 'needs': ['exact proposal hash', 'user approval']}},
+                  then=ctx.rerun())]
 
 
 def _gate_runner(details, context):
@@ -360,7 +375,7 @@ def _gate_runner(details, context):
             'A gate runner changed since harden configure recorded it. ')
     return [command(['harden', 'configure', '--root', ctx.root, '--reuse-run-config', ctx.run_id,
                      '--actor-id', '<actor-id>', '--operation-id', ctx.op('harden-reconfigure')],
-                    {'--actor-id': {'needs': 'the id of the person who asked to record the current runners'}},
+                    {'--actor-id': {'needs': ACTOR_NEEDS}},
                     note=note + 'This records the current runners and keeps the proofs of gates whose runner and '
                                 'configuration are unchanged; only the changed gates need new proof.')]
 
@@ -383,8 +398,8 @@ def _actor_required(details, context):
     ctx = _run_ctx(details, context)
     return [command(['harden', 'configure', '--root', ctx.root, '--reuse-run-config', ctx.run_id, '--actor-id', '<actor-id>',
                      '--operation-id', ctx.op('harden-reconfigure')],
-                    {'--actor-id': {'needs': 'the id of the person who asked to record the current runners'}},
-                    note='Name who asks to record the current runners; the configuration journals it.')]
+                    {'--actor-id': {'needs': ACTOR_NEEDS}},
+                    note='Add your own actor id; the configuration journals it. No person needs to be asked.')]
 
 
 def _review_authorization(details, context):
@@ -419,7 +434,8 @@ def _review_authorization(details, context):
     return [human('reviewer-authorization',
                   ['review', 'authorize-model', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<authorization.json>',
                    '--operation-id', ctx.op('authorize')],
-                  inputs={'--input': {'schema': 'review-authorization', 'run_id': ctx.run_id}})]
+                  inputs={'--input': {'schema': 'review-authorization', 'run_id': ctx.run_id}},
+                  then=ctx.rerun())]
 
 
 def _worker_backend(details, context):
@@ -459,6 +475,14 @@ def _pin_superseded(details, context):
                          '`unchanged` or re-pins what is still an update. Use `host status` for the binding\'s current revision.')]
 
 
+def _action_blocked(details, context):
+    """An action-policy denial: one entry per blocker ID it names (attach keeps the entries the decision already carries)."""
+    ids = details.get('blocker_ids') if isinstance(details.get('blocker_ids'), list) else []
+    reasons = details.get('reason_codes') if isinstance(details.get('reason_codes'), list) else []
+    entries = action_recovery([b for b in ids if isinstance(b, str)], [r for r in reasons if isinstance(r, str)], context)
+    return entries or _run_status(details, context)
+
+
 def _run_status(details, context):
     ctx = _Ctx(context)
     return [command(['run', 'status', '--root', ctx.root, '--run-id', ctx.run_id], {})]
@@ -483,7 +507,9 @@ def _reattach(details, context):
 def _governing_docs(details, context):
     if _limit_name(details):
         return _limit_setting()(details, context)
-    return []
+    ctx = _Ctx(context)
+    return [command(ctx.rerun(), {'governing-documents': {'fix': 'the project manifest, organization identity or adopted document the message names'}},
+                    note='Correct the governing documents (docs/devflow-governing.json and the documents it adopts), then run this command again.')]
 
 
 # -- AUT-4 preflight ----------------------------------------------------------------------------------------------
@@ -512,7 +538,7 @@ def _extend_tests(details, context, why):
                     '--input', '<extension.json>', '--operation-id', ctx.op('extend-tests', item), '--actor-id', '<actor-id>'],
                    {'--input': {'schema': 'test-extension', 'item_id': item,
                                 'needs': ['input_paths', 'target_ids', 'reason']},
-                    '--actor-id': {'needs': 'the id of the person who asked for this amendment'}},
+                    '--actor-id': {'needs': ACTOR_NEEDS}},
                    note=why + ' Needs an issued attempt for the item.')
 
 
@@ -527,13 +553,14 @@ def _declaration_missing(details, context):
 
 
 def _extension_blocked(details, context):
-    if details.get('reason') != 'ACTOR_MISSING':
-        return []
     ctx = _Ctx(context)
+    if details.get('reason') != 'ACTOR_MISSING':
+        return [command(ctx.rerun(), {'--input': {'fix': 'declare only additive inputs, targets and their purpose, for the actual workflow run and item'}},
+                        note='A test extension declares additive inputs and targets for an item of an actual run; correct the request.')]
     argv = [str(a) for a in ctx.argv] if ctx.argv else None
     if argv and 'extend-tests' in argv:
         return [command(argv + ['--actor-id', '<actor-id>'],
-                        {'--actor-id': {'needs': 'the id of the person who asked for this amendment'}},
+                        {'--actor-id': {'needs': ACTOR_NEEDS}},
                         note='Add --actor-id: the amendment journals who asked for it.')]
     return [_extend_tests(details, context, 'Name the actor who asks for this amendment.')]
 
@@ -571,6 +598,19 @@ def _gate_configure(note):
     return build
 
 
+def _gate_reconfigure(details, context):
+    """Preflight found a gate whose runner differs from the recorded one: record the run's own configuration again."""
+    ctx = _Ctx(context)
+    gate = details.get('gate_id') if isinstance(details.get('gate_id'), str) else None
+    return [command(['harden', 'configure', '--root', ctx.root, '--reuse-run-config', ctx.run_id, '--actor-id', '<actor-id>',
+                     '--operation-id', ctx.op('harden-reconfigure', gate)],
+                    {'--actor-id': {'needs': ACTOR_NEEDS}},
+                    then=['run', 'preflight', '--root', ctx.root, '--run-id', ctx.run_id],
+                    note=(f'The runner of gate {gate} differs from the recorded one. ' if gate else '') +
+                         'This records the current runners and keeps the proofs of gates whose runner and configuration are '
+                         'unchanged; restore the configured runner instead if the change was not intended.')]
+
+
 def _protected_uncommitted(details, context):
     ctx = _Ctx(context)
     paths = details.get('paths') if isinstance(details.get('paths'), list) else []
@@ -599,6 +639,7 @@ def _runner_report(details, context):
 
 
 RECOVERY = {
+    'ACTION_BLOCKED': _action_blocked,
     'SPEC_NOT_APPROVED': _spec_approval,
     'SPEC_APPROVAL_STALE': _spec_approval,
     'PLAN_STALE': _plan_stale,
@@ -629,7 +670,7 @@ RECOVERY = {
     'VERIFY_INTERPRETER_FORBIDDEN': _interpreter_forbidden, 'ENV_ALLOW_INVALID': _env_allow_invalid,
     'REUSE_RUN_CONFIG_UNAVAILABLE': _reuse_unavailable, 'ACTOR_REQUIRED': _actor_required,
     'GATE_RUNNER_UNRESOLVED': _gate_configure('Make the gate command resolvable (install it, fix the repository path, PATH or env_allow), then record it.'),
-    'GATE_RUNNER_HASH_DIFFERS': _gate_configure('Re-run harden configure to record the current runner, or restore the configured one.'),
+    'GATE_RUNNER_HASH_DIFFERS': _gate_reconfigure,
     'PROTECTED_PATHS_UNCOMMITTED': _protected_uncommitted, 'RUNNER_REPORT_UNSTRUCTURED': _runner_report,
     # Host hook decisions that repair the attachment or name the run state to read.
     'CONTROL_ROOT_UNAVAILABLE': _reattach, 'NOT_ATTACHED': _reattach, 'ATTACHMENT_NOT_DISCOVERED': _reattach,
@@ -641,14 +682,58 @@ RECOVERY = {
     'VERIFIED_RESULT_REQUIRED': _run_status,
 }
 
+from . import recovery_catalog  # noqa: E402  (the catalog builds on the primitives above)
+
+for _code, _builder in recovery_catalog.CATALOG.items():
+    RECOVERY.setdefault(_code, _builder)
+INTERNAL_INVARIANTS = frozenset(recovery_catalog.INTERNAL)
+BLOCKER_FIELDS = {code: tuple(getattr(builder, 'ids', ())) for code, builder in RECOVERY.items()}
+BLOCKER_FIELDS.update({
+    'TEST_INTEGRITY_BLOCKED': ('field', 'item_id'),
+    'PROTECTED_CHANGE_BLOCKED': ('changed_paths', 'observation_hash'),
+    'GATE_RUNNER_CHANGED': ('gate_ids',),
+    'REVIEW_AUTHORIZATION_BLOCKED': ('run_id',),
+    'HOOK_OUTPUT_OVERFLOW': ('limit',),
+    'GATE_RUNNER_UNRESOLVED': ('gate_id',), 'GATE_RUNNER_HASH_DIFFERS': ('gate_id',),
+    'PROTECTED_PATHS_UNCOMMITTED': ('paths',), 'VERIFY_ARGV_UNBOUND': ('unbound_test_paths',),
+    'VERIFICATION_DECLARATION_MISSING': ('item_id',), 'ENV_ALLOW_INVALID': ('item_id',),
+    'VERIFY_INTERPRETER_FORBIDDEN': ('item_id',), 'REUSE_RUN_CONFIG_UNAVAILABLE': ('run_id',), 'ACTOR_REQUIRED': ('run_id',),
+    'WORKER_BACKEND_CHANGED': ('host',), 'BACKEND_PIN_SUPERSEDED': ('host',),
+    'TEST_EXTENSION_BLOCKED': ('item_id',), 'GATE_ENV_NOT_ALLOWED': ('names',), 'CONTEXT_SECTION_UNAVAILABLE': ('heading',),
+})
+for _code, _fields in (('GATE_RUNNER_CHANGED', ('gate_ids',)),):
+    BLOCKER_FIELDS[_code] = _fields
+BLOCKER_FIELD_PREFIX = {'gate_ids': 'gate-runner', 'gate_id': 'gate', 'changed_paths': 'protected-path', 'paths': 'path',
+                        'observation_hash': 'observation', 'field': 'proof-field', 'item_id': 'item', 'run_id': 'run',
+                        'unbound_test_paths': 'test-path', 'host': 'host', 'limit': 'limit', 'names': 'env', 'heading': 'heading'}
+
 SCOPES = {'SPEC_NOT_APPROVED': 'spec', 'SPEC_APPROVAL_STALE': 'spec', 'PLAN_STALE': 'plan', 'BINDING_DETACHED': 'binding',
           'TEST_INTEGRITY_BLOCKED': 'test-integrity', 'PROTECTED_CHANGE_BLOCKED': 'protected-change',
           'GATE_RUNNER_CHANGED': 'gate-runner', 'REVIEW_AUTHORIZATION_BLOCKED': 'review-authorization',
           'WORKER_BACKEND_CHANGED': 'worker-backend', 'BACKEND_PIN_SUPERSEDED': 'worker-backend', 'SETTINGS_UNAVAILABLE': 'settings'}
 
 
-def blocker_ids_for(code, details):
-    """The specific blocker IDs: those the refusal already names, else derived from its details."""
+def _scope_of(code):
+    return SCOPES.get(code) or getattr(RECOVERY.get(code), 'scope', None) or 'refusal'
+
+
+def _field_ids(code, details, context):
+    ids = []
+    for field in BLOCKER_FIELDS.get(code, ()):
+        value = details.get(field)
+        if value in (None, '', []):
+            value = context.get(field) if isinstance(context, dict) else None
+        values = value if isinstance(value, list) else [value]
+        prefix = BLOCKER_FIELD_PREFIX.get(field, field.replace('_', '-'))
+        for item in sorted(values) if field == 'gate_ids' else values:
+            if isinstance(item, (str, int)) and not isinstance(item, bool) and str(item):
+                text = str(item)[:12] if field == 'observation_hash' else str(item)
+                ids.append(f'{prefix}:{text}')
+    return ids
+
+
+def blocker_ids_for(code, details, context=None):
+    """The specific blocker IDs: those the refusal already names, else derived from its BLOCKER_FIELDS, else from its details."""
     existing = details.get('blocker_ids')
     if isinstance(existing, list) and existing and all(isinstance(b, str) and b for b in existing):
         return list(existing)
@@ -658,7 +743,8 @@ def blocker_ids_for(code, details):
         return [f"approval:{details['approval_kind']}:{str(details.get('subject_hash', ''))[:12] or 'unsubmitted'}"]
     if code == 'SETTINGS_INVALID':
         return ['setting:' + str(details.get('field') or details.get('path') or 'file')]
-    return [f"{SCOPES.get(code, 'refusal')}:{code}"]
+    ids = _field_ids(code, details, context)
+    return ids or [f"{_scope_of(code)}:{code}"]
 
 
 def recovery_for(code, details, context):
@@ -684,7 +770,7 @@ def attach(code, details, context):
             extra = {'recovery_hint': existing} if isinstance(existing, str) else {}
         if not entries:
             return dict(details)
-        return {**details, **extra, 'blocker_ids': blocker_ids_for(code, details), 'recovery': entries}
+        return {**details, **extra, 'blocker_ids': blocker_ids_for(code, details, context), 'recovery': entries}
     except Exception:
         return dict(details)
 
@@ -698,7 +784,7 @@ def hook_attach(code, details, context):
         base = dict(details) if isinstance(details, dict) else {}
         blockers = base.get('blocker_ids')
         if not (isinstance(blockers, list) and blockers):
-            blockers = [f"{SCOPES.get(code, 'hook')}:{code}"]
+            blockers = [f"{_scope_of(code) if code in RECOVERY else 'hook'}:{code}"]
         return {**base, 'blocker_ids': blockers, 'recovery': fill(_host_check(base, context), context)}
     except Exception:
         return dict(details) if isinstance(details, dict) else {}
@@ -767,6 +853,11 @@ def action_recovery(blocker_ids, reasons, context):
                                 '--operation-id', ctx.op('answer', blocker)],
                                {'--input': {'schema': 'clarification-answer', 'question_id': blocker}}))
     for reason in reasons:
-        if reason in {'UNSUPPORTED_POLICY', 'UNSUPPORTED_ACTION'}:
-            out.append(command(['run', 'inspect', '--root', ctx.root, '--run-id', ctx.run_id], {}))
+        if reason == 'UNSUPPORTED_POLICY':
+            out.append(command(['run', 'start', '--root', ctx.root, '--run-id', '<new-run-id>', '--operation-id', ctx.op('new-run')],
+                               {'--run-id': {'new': True, 'why': 'this run records a policy version this release cannot evaluate'}},
+                               note='Start a new run under the policy this release evaluates; keep this one for audit.'))
+        elif reason == 'UNSUPPORTED_ACTION':
+            out.append(command(['version'], {}, note='This release does not know the requested action: use the release that issued it, '
+                                                     'or upgrade DevFlow (compare the version printed here).'))
     return cap(out, context)

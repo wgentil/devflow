@@ -542,9 +542,9 @@ host process before the host passes the project, control-root, repository, wrapp
 that fails one raises `NATIVE_UNAVAILABLE`); then it runs the bounded `--version` probe and journals a `backend-repin`
 event and the run receipt `backend-repin:<n>`. It answers `unchanged` or `unpinned` when there is nothing to do, refuses
 with `ATTEMPT_ACTIVE` while an attempt is active (recovery: `run abandon`, then `run retry`), and refuses any other
-change with `WORKER_BACKEND_CHANGED` and no re-pin recovery. `BACKEND_PIN_SUPERSEDED` means another process re-pinned the host first;
-run the command again. `run next` and `run retry` run it for the run's active
-bindings before issuing an attempt.
+change with `WORKER_BACKEND_CHANGED` and no re-pin recovery. `BACKEND_PIN_SUPERSEDED` means another process re-pinned
+the host first; run the command again. `run next` and `run retry` run it for the run's active bindings before issuing
+an attempt.
 
 `host check --root <control> --binding-id <id> --task-id <actual-host-task-id>`
 returns allow/block/inactive with compact reason codes and evidence references.
@@ -1039,5 +1039,10 @@ Source CI installs development-only `pyflakes==3.4.0` and runs `python scripts/c
 ## Action denial details
 
 An `ACTION_BLOCKED` error from `run next` retains exit status 2 and adds `blocker_ids` and `recovery` to its JSON error. The message is `<reason>: <blocker ids>` followed by the first recovery entry rendered as one line; the whole `recovery` list (at most 8 entries, the last counting any more blockers) is in the JSON. `host check` and TaskCompleted hook decisions expose those fields at the top level while retaining their existing policy decision and blocking status. A missing item contract is identified as `contract:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE`. Resolve the named evidence blocker before retrying; these diagnostics do not grant approval.
+
+Every other refusal code also carries `blocker_ids` and a `recovery` list: the command to run (with the input to
+correct named under `inputs`), a named human decision followed by the command that records it, or a settings change
+followed by the command to run again. `tests/test_refusal_sites.py` fails on any code without one; see
+[Refusal recovery](reference/python-enforcement.md#refusal-recovery).
 
 Every CLI JSON argument and input file is read and parsed through `workflow_lib.cli_input` (`cli_json` for an argument value, `cli_json_file` for a file path). Any failure to read, decode as UTF-8 or parse that input, including the plain `ValueError` Python raises for an integer longer than its digit limit, raises `CliInputError` and returns the JSON error `INVALID_INPUT` with exit status 2; an `OSError` or `UnicodeDecodeError` raised elsewhere also returns `INVALID_INPUT`. Any other `ValueError`, raised by the command's own validation or runtime work (including a `JSONDecodeError` from reading stored data), returns `REQUEST_REJECTED` with `exception` set to its class name and its message, also with exit status 2. Command code parses CLI JSON with these helpers rather than `json.loads`, and a source test rejects `json.load` or `json.loads` calls in `run.py` and `commands/*.py`. The PR commands keep their own `PR_SETUP_REQUEST_INVALID` and `PR_MANIFEST_INVALID` errors for an unreadable or malformed file; other failures of those files return `INVALID_INPUT`. When a gate validator cannot evaluate evidence because of a named failure (`WorkflowError`, `KeyError`, `OSError`, `TypeError` or `ValueError`), it writes `gate validator <name>: <class>: <message>` to stderr and treats that evidence as not current; any other exception propagates instead of being swallowed.

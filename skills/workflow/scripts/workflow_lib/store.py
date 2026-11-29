@@ -303,14 +303,14 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
                 if not all(t in integrity.get('outcomes', {}) for t in contract['targets']) or not any(
                     integrity['outcomes'][t] == 'failed' and integrity.get('classification', {}).get(t) == 'assertion'
                     for t in contract['targets']):
-                    raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Target assertion failure required.')
+                    raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Target assertion failure required.', {'item_id': proof['item_id']})
             else:
                 baselines = [row['integrity'] for row in run.get('verification_proofs', {}).values()
                     if row.get('phase') == 'RED' and row.get('token') == proof.get('token') and row.get('integrity', {}).get('contract') == contract]
                 if proof.get('red_source'):
                     source = proof['red_source']
                     baselines = [data['runs'][source['run_id']]['verification_proofs'][source['proof_id']].get('integrity', {})]
-                if not baselines: raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Versioned RED baseline required.')
+                if not baselines: raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Versioned RED baseline required.', {'item_id': proof['item_id']})
                 if proof.get('red_source'):
                     original = data['runs'][source['run_id']]['verification_proofs'][source['proof_id']]
                     if proof.get('red_baseline') != original:

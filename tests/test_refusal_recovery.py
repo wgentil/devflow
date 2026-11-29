@@ -53,6 +53,23 @@ SAMPLES = {
 }
 
 
+def assert_entry_parses(testcase, entry):
+    """``entry``'s argv (and ``then``) are accepted by run.py's parser. Shared by every recovery test."""
+    parser = devflow_run.build_parser()
+    argvs = [entry['argv']] if 'argv' in entry else []
+    if isinstance(entry.get('then'), list):
+        argvs.append(entry['then'])
+    if entry['kind'] == 'settings-change':
+        testcase.assertIn(entry['key'].split('.')[0], ('limits', 'review', 'schema_version'))
+    testcase.assertTrue(argvs, entry)
+    for argv in argvs:
+        testcase.assertTrue(argv and all(isinstance(a, str) for a in argv), entry)
+        try:
+            parser.parse_args(argv)
+        except SystemExit:
+            testcase.fail('argv does not parse: ' + repr(argv))
+
+
 class RecoveryBase(unittest.TestCase):
     def fixture(self, temporary):
         project = Path(temporary) / 'project'
@@ -207,19 +224,7 @@ class RefusalRecoveryTests(RecoveryBase):
         self.assert_entry_parses(entry)
 
     def assert_entry_parses(self, entry):
-        parser = devflow_run.build_parser()
-        argvs = [entry['argv']] if 'argv' in entry else []
-        if isinstance(entry.get('then'), list):
-            argvs.append(entry['then'])
-        if entry['kind'] == 'settings-change':
-            self.assertIn(entry['key'].split('.')[0], ('limits', 'review', 'schema_version'))
-        self.assertTrue(argvs, entry)
-        for argv in argvs:
-            self.assertTrue(argv and all(isinstance(a, str) for a in argv), entry)
-            try:
-                parser.parse_args(argv)
-            except SystemExit:
-                self.fail('argv does not parse: ' + repr(argv))
+        assert_entry_parses(self, entry)
 
     def test_every_builder_emits_parsing_entries(self):
         self.assertEqual(set(SAMPLES) - set(RECOVERY), set())
@@ -358,7 +363,12 @@ class RefusalRecoveryTests(RecoveryBase):
         red = recovery_for('TEST_INTEGRITY_BLOCKED', {}, CTX)
         self.assertEqual(red[0]['argv'][:2], ['build', 'verify'])
         locked = recovery_for('TEST_INTEGRITY_BLOCKED', {'integrity': 'locked-inputs'}, CTX)
-        self.assertEqual([e['argv'][:3] for e in locked], [['build', 'test-change', 'list'], ['build', 'test-change', 'propose']])
+        self.assertEqual([e['argv'][:3] for e in locked], [['build', 'test-change', 'list'], ['build', 'test-change', 'propose'],
+                                                           ['build', 'test-change', 'approve'], ['build', 'test-change', 'apply']])
+        self.assertEqual([e['kind'] for e in locked], ['command', 'command', 'human-decision', 'command'])
+        self.assertEqual(locked[2]['decision'], 'protected-change-approval')
+        self.assertEqual(locked[1]['then'], locked[2]['argv'])
+        self.assertEqual(locked[2]['then'], locked[3]['argv'])
         self.assertIn('Restore', locked[0]['note'])
         for entry in locked:
             self.assert_entry_parses(entry)

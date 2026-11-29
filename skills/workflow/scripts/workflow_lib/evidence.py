@@ -424,7 +424,7 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         if phase == 'RED':
             if (not all(t in integrity['outcomes'] and integrity['outcomes'][t] in {'failed', 'passed'} for t in target_ids)
                     or not any(integrity['outcomes'].get(t) == 'failed' and integrity['classification'].get(t) == 'assertion' for t in target_ids)):
-                raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Target assertion phase is not substantiated by this report.')
+                raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Target assertion phase is not substantiated by this report.', {'item_id': item_id})
         else:
             sources = [p for p in run.get('verification_proofs', {}).values() if p.get('phase') == 'RED'
                        and p.get('token') == token and p.get('integrity', {}).get('contract') == integrity_contract]
@@ -433,9 +433,9 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
                 sources = [source_run['verification_proofs'][red_source['proof_id']]]
                 from copy import deepcopy
                 proof['red_baseline'] = deepcopy(sources[0])
-            if not sources: raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Linked versioned RED proof required.')
+            if not sources: raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Linked versioned RED proof required.', {'item_id': item_id})
             baseline = sources[-1].get('integrity')
-            if not isinstance(baseline, dict): raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Versioned RED evidence required; legacy execution cannot be relabeled.')
+            if not isinstance(baseline, dict): raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Versioned RED evidence required; legacy execution cannot be relabeled.', {'item_id': item_id})
             integrity['baseline_source'] = baseline['source_identity']
             validate_test_pair(baseline, integrity, integrity_contract, require_review=False)
         proof['integrity'] = integrity

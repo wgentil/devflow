@@ -140,12 +140,15 @@ def apply_enforcement(subject: dict, action: str, record: dict, *, journal: bool
                 or observation.get('baseline_hash') != digest(baseline)
                 or observation.get('observation_hash') != digest({k:v for k,v in observation.items() if k != 'observation_hash'})
                 or not (observation.get('changed_paths') or observation.get('inventory_changed'))):
-            raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Exact retained protected-change observation required.')
+            raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Exact retained protected-change observation required.',
+                                {'observation_hash': observation.get('observation_hash'), 'changed_paths': list(observation.get('changed_paths') or [])[:100]})
         if 'repo_ids' in record:
             # Proposer membership is reducer-owned: it only grows from actual proposal events.
-            raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Proposal membership cannot be supplied; each repository proposes for itself.')
+            raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Proposal membership cannot be supplied; each repository proposes for itself.',
+                                {'observation_hash': observation.get('observation_hash'), 'changed_paths': list(observation.get('changed_paths') or [])[:100]})
         if record.get('proposal_version') not in (None, 2):
-            raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Unsupported protected-change proposal version.')
+            raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Unsupported protected-change proposal version.',
+                                {'observation_hash': observation.get('observation_hash'), 'changed_paths': list(observation.get('changed_paths') or [])[:100]})
         proposals = updated.setdefault('protected_change_proposals', {})
         prior = proposals.get(observation['observation_hash'])
         if journal and record.get('proposal_version') is None:
@@ -166,11 +169,13 @@ def apply_enforcement(subject: dict, action: str, record: dict, *, journal: bool
                 or record.get('approved') is not True or not record.get('actor_id') or not record.get('reason')
                 or record.get('provenance', {}).get('kind') != 'user-message'
                 or not record.get('provenance', {}).get('ref')):
-            raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Actual user approval of the exact retained proposal required.')
+            raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Actual user approval of the exact retained proposal required.',
+                                {'observation_hash': record.get('observation_hash')})
         if 'protected_content_hash' in record:
             from .protected_changes import protected_content_hash
             if record['protected_content_hash'] != protected_content_hash(proposal.get('observation', {})):
-                raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Approved protected content must be the exact retained proposal content.')
+                raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Approved protected content must be the exact retained proposal content.',
+                                    {'observation_hash': record.get('observation_hash')})
         updated.setdefault('protected_authorizations', []).append(deepcopy(record))
         return updated
     if action == 'observe-source':

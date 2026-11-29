@@ -202,7 +202,7 @@ class GateReconfigureTests(unittest.TestCase):
         self.assertEqual(parsed.reuse_run_config, 'run')
         # The command it names is runnable as printed and clears the refusal.
         self.assertEqual(argv[argv.index('--actor-id') + 1], '<actor-id>')
-        self.assertEqual(entry['inputs']['--actor-id']['needs'], 'the id of the person who asked to record the current runners')
+        self.assertEqual(entry['inputs']['--actor-id']['needs'], 'your own actor id (the id this agent records for itself), for example the id this session already uses; do not ask a person for it')
         filled = [('alice' if a == '<actor-id>' else a) for a in argv]
         result = subprocess.run([sys.executable, '-B', str(ENTRY), *filled], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

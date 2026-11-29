@@ -198,6 +198,9 @@ def _gate_runner_refusal(exc, state, run_id, gates, resolve_other):
 
 def _dispatch(parsed):
     parsed.reuse_run_config = getattr(parsed, 'reuse_run_config', None)  # a namespace built without the option
+    if getattr(parsed, 'actor_id', None) is not None and not (parsed.operation == 'configure' and parsed.reuse_run_config is not None):
+        raise WorkflowError('INVALID_ARGUMENTS', '--actor-id belongs to harden configure --reuse-run-config; '
+                            'with --input the actor is named in the input file, and a gate run records none')
     if parsed.operation != 'configure' and parsed.reuse_run_config is not None:
         raise WorkflowError('INVALID_ARGUMENTS', '--reuse-run-config belongs to harden configure')
     if parsed.operation == 'configure':

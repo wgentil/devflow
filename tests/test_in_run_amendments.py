@@ -14,6 +14,7 @@ from workflow_lib import store  # noqa: E402
 from workflow_lib.reviews import _canonical  # noqa: E402
 import test_review_driver as driver_fixtures  # noqa: E402
 import run as devflow_run  # noqa: E402
+from test_refusal_recovery import assert_entry_parses  # noqa: E402
 
 ENTRY = ROOT / 'skills/workflow/scripts/run.py'
 USER = {'kind': 'user-message', 'ref': 'message-1'}
@@ -51,14 +52,6 @@ class InRunAmendmentTests(unittest.TestCase):
     def run_state(self):
         return store.read_state(self.root)['data']['runs']['run']
 
-    def assert_parses(self, entry):
-        parser = devflow_run.build_parser()
-        for argv in [a for a in (entry.get('argv'), entry.get('then')) if isinstance(a, list)]:
-            try:
-                parser.parse_args(argv)
-            except SystemExit:
-                self.fail('argv does not parse: ' + repr(argv))
-
     def extend_request(self, name='request.json'):
         path = self.base / name
         path.write_text(json.dumps({'input_paths': ['AGENTS.md'], 'target_ids': ['agents-guidance'],
@@ -91,7 +84,7 @@ class InRunAmendmentTests(unittest.TestCase):
         self.assertEqual(error['error'], 'TEST_EXTENSION_BLOCKED')
         self.assertIn('--actor-id', json.dumps(error['recovery']))
         for entry in error['recovery']:
-            self.assert_parses(entry)
+            assert_entry_parses(self, entry)
         self.assertIn('--actor-id', error['recovery'][0]['argv'])
         self.assertEqual(error['recovery'][0]['argv'][:2], ['build', 'extend-tests'])
         self.assertEqual(store.read_state(self.root)['version'], before)
@@ -252,7 +245,7 @@ class InRunAmendmentTests(unittest.TestCase):
         self.assertEqual(entries[0]['argv'][:2], ['build', 'extend-tests'])
         self.assertEqual(entries[-1]['argv'][:2], ['run', 'amend-item'])
         for entry in entries:
-            self.assert_parses(entry)
+            assert_entry_parses(self, entry)
         argv = list(entries[0]['argv'])
         argv[argv.index('--input') + 1] = str(self.extend_request())
         argv[argv.index('--actor-id') + 1] = 'user-1'

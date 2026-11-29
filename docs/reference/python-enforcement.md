@@ -127,8 +127,10 @@ additive. An entry is one of:
   `reviewer-authorization`, `external-finding-decision`, `waiver-provenance`,
   `waiver-independence`, `waiver-severity`, `protected-change-approval`,
   `limit-override-approval`, `amend-item-approval`, `delivery-approval`,
+  `document-approval` (a person approves the exact proposed governing-document change),
   `restore-release-files` (a person restores or removes the listed release files) and
   `release-refresh-approval` (a person accepts the listed in-place edits as the new baseline).
+  `recovery.DECISIONS` is the only registry of these kinds.
 - `{"kind": "settings-change", "file": "docs/devflow-settings.json", "key": "limits.<name>",
   "value": <int or bool>, "then": [...]}`: commit the setting, then run `then`.
 
@@ -137,6 +139,31 @@ setting raises a hard bound; its entry re-runs the refused command with a smalle
 A human-decision entry carries `then`, the command to run after the decision. A decision lists at most 8 entries; when more blockers exist the last entry says how many and names `run inspect`. A refusal that already held a string `recovery` keeps it as `recovery_hint`. The recovery
 is built from the refusal's details alone: hook paths never read settings or raise to
 attach it. The Claude adapter prints the blocker IDs and one line per entry on stderr.
+
+### Coverage
+
+`tests/test_refusal_sites.py` scans the helper and adapter sources for every refusal code
+(`WorkflowError('<CODE>'`, wrapper functions that forward a code, native error kinds, hook
+decisions with status `block`, and the preflight problem codes) and fails on any code that has no
+builder in `recovery.RECOVERY` or no entry in `recovery.BLOCKER_FIELDS`. Every builder returns at
+least one entry that the CLI parser accepts, and no entry reruns the refused command unchanged: a
+rerun lists the `inputs` that must differ (the input file to correct, or the argument to supply).
+A refusal whose recovery is a person's decision names it and the command that follows (`then`).
+
+`BLOCKER_FIELDS` maps each code to the details keys that hold its blocker identifiers, so the
+blockers are specific: `GATE_RUNNER_CHANGED` names one `gate-runner:<gate_id>` per changed gate,
+`PROTECTED_CHANGE_BLOCKED` the `protected-path:<path>` entries and the `observation:<hash>`,
+`TEST_INTEGRITY_BLOCKED` the `proof-field:<field>` and `item:<id>`. A code with no such keys is named
+`<scope>:<CODE>`.
+
+Most input and state refusals are built from a few families in `recovery_catalog.py`: fix the
+named input file and run the command again; supply a missing argument; run the command that creates
+what is missing (`run start`, `plan validate`, `repo register`, `host attach`) and then the refused
+command; reconcile an uncertain effect; or take the named human decision. The codes in
+`recovery.INTERNAL_INVARIANTS` (`CORRUPT_STATE`, `CORRUPT_STORAGE`, `INVALID_STORED_RECORD` and
+the like) signal a store defect rather than a bad input: their recovery is the read-only
+`state verify` and `run inspect`, never a retry. Only the trailing entry of a capped list is
+`run inspect` for any other code.
 
 ## Dispatch, budgets and recovery
 

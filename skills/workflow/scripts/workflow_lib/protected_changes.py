@@ -160,7 +160,8 @@ def validate_protected_changes(observation: dict, authorizations: list[dict], re
     list this repository and share this observation's baseline. Without them only an exact observation hash covers."""
     expected = digest({k:v for k,v in observation.items() if k != 'observation_hash'})
     if expected != observation.get('observation_hash'):
-        raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Observation hash mismatch.')
+        raise WorkflowError('PROTECTED_CHANGE_BLOCKED', 'Observation hash mismatch.',
+                            {'observation_hash': observation.get('observation_hash'), 'changed_paths': list(observation.get('changed_paths') or [])[:100]})
     if not observation.get('changed_paths') and not observation.get('inventory_changed'):
         return {'passed': True, 'observation_hash': expected}
     current = {}

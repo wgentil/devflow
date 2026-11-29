@@ -60,15 +60,15 @@ def verification_integrity_contract(subject: dict, item: dict, input_hashes: dic
         if not input_bindings or any(input_bindings.get(name)!=binding for name,binding in extension['input_bindings'].items()):
             raise WorkflowError('TEST_INTEGRITY_BLOCKED','Additional regression inputs changed; preserve their locked bytes/identity across RED/GREEN.', {'integrity': 'locked-inputs'})
     if not isinstance(declared, list) or not declared or set(declared) != set(input_hashes):
-        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Approved item must declare all verification inputs.')
+        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Approved item must declare all verification inputs.', {'item_id': item['id']})
     if set(required_targets) != set(targets):
-        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Targets differ from the approved item contract.')
+        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Targets differ from the approved item contract.', {'item_id': item['id']})
     if not isinstance(input_bindings, dict) or set(input_bindings) != set(input_hashes) or any(
             binding.get('sha256') != input_hashes[name] for name,binding in input_bindings.items()):
         raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Actual input identity bindings required.', {'integrity': 'locked-inputs'})
     authority = item.get('requirement_ids')
     if not subject.get('plan', {}).get('spec_hash') or not isinstance(authority, list) or not authority:
-        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Approved specification and requirement authority required before runtime capture.')
+        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Approved specification and requirement authority required before runtime capture.', {'item_id': item['id']})
     from .clarifications import clarification_binding
     from .document_units import digest
     return {**({'test_extension_hash':extension['extension_hash']} if extension else {}),'schema_version': 2, 'targets': sorted(set(targets)), 'input_hashes': input_hashes,
