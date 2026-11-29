@@ -9,13 +9,18 @@ def _blocked(message, **details):
 
 
 def implementer_model(run, binding_id):
-    """observed.model of the latest receipt scoped to the implementer's binding, else None."""
+    """observed.model of the latest model receipt scoped to the implementer's binding; None when unknown.
+
+    The latest receipt decides: an unobserved model (None) is unknown, never an older receipt's model.
+    Backend re-pin records are not model receipts."""
+    from .backend_pin import is_repin
     for receipt in reversed(list((run.get('model_receipts') or {}).values())):
         scope = receipt.get('scope') if isinstance(receipt, dict) else None
-        observed = receipt.get('observed') if isinstance(receipt, dict) else None
-        if isinstance(scope, dict) and scope.get('binding_id') == binding_id \
-                and isinstance(observed, dict) and isinstance(observed.get('model'), str) and observed['model']:
-            return observed['model']
+        if is_repin(receipt) or not (isinstance(scope, dict) and scope.get('binding_id') == binding_id):
+            continue
+        observed = receipt.get('observed')
+        model = observed.get('model') if isinstance(observed, dict) else None
+        return model if isinstance(model, str) and model else None
     return None
 
 
@@ -38,7 +43,7 @@ def shipped_reviewer(root: Path, data: dict, run: dict, selection: dict, binding
     binding = bindings.get(binding_id) if binding_id else None
     if not (isinstance(binding, dict) and binding.get('run_id') == run.get('id') and binding.get('role') == 'implementer'):
         raise _blocked('A shipped mapping needs --binding-id naming this run\'s implementer binding.',
-                       blocker_ids=['binding:implementer-binding-required'])
+                       blocker_ids=['binding:implementer-binding-required'], binding='implementer-required')
     host = selection.get('host', binding['host'])
     reviewer_binding = binding
     if host != binding['host']:
@@ -47,7 +52,7 @@ def shipped_reviewer(root: Path, data: dict, run: dict, selection: dict, binding
                                  and b.get('host') == host and b.get('status', 'active') == 'active'), None)
         if reviewer_binding is None:
             raise _blocked('Cross-harness review needs an authorized binding on host ' + str(host) + ' in this run.',
-                           blocker_ids=['binding:cross-harness-host-binding-required'], host=host)
+                           blocker_ids=['binding:cross-harness-host-binding-required'], host=host, binding='cross-harness-required')
     settings = settings_for(data)
     if settings.get('unavailable'):
         raise WorkflowError('SETTINGS_UNAVAILABLE', 'The project settings cannot be read: ' + str(settings.get('reason')))

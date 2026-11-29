@@ -63,4 +63,4 @@ See [canonical guidance](../../docs/reference/governing-inputs.md#governing-inpu
 
 [Review/outcomes](../../docs/reference/adversarial-review.md#bounded-live-execution).
 
-[Workflow-only consent](GUIDE.md#run-scoped-observed-reviewer-choice): exact human approval, observed high effort, unvalidated suitability; use the shared live guard. No repair/standalone inheritance.
+[Workflow-only consent](GUIDE.md#run-scoped-observed-reviewer-choice): shipped same-harness mappings fill the one proposal; exact human approval, observed high effort, unvalidated suitability; use the shared live guard. No repair/standalone inheritance.

@@ -54,14 +54,14 @@ class ShippedReviewerMappingTests(unittest.TestCase):
         mapping = json.loads((ROOT / 'definitions/reviewer-mappings.json').read_text(encoding='utf-8'))
         self.assertEqual(mapping, shipped_mappings())
         self.assertEqual((mapping['schema_version'], mapping['effort'], mapping['profile']), (1, 'high', 'deep-reasoning'))
-        self.assertEqual(mapping['hosts']['claude'], {'provider': 'anthropic', 'models': ['opus', 'sonnet']})
+        self.assertEqual(mapping['hosts']['claude'], {'provider': 'anthropic', 'models': ['claude-opus-5-5', 'claude-sonnet-5-5']})
         self.assertEqual(mapping['hosts']['codex'], {'provider': 'openai', 'models': ['gpt-6.1-sol']})
 
     def test_authorization_selects_shipped_mapping_without_custom_model(self):
-        run = run_with_receipts(('impl', 'claude-opus-fixture'))
-        reviewer, proposal = propose(run, data_for(binding('impl', 'claude')), available=['opus', 'sonnet'])
+        run = run_with_receipts(('impl', 'claude-opus-5-5'))
+        reviewer, proposal = propose(run, data_for(binding('impl', 'claude')), available=['claude-opus-5-5', 'claude-sonnet-5-5'])
         self.assertEqual(proposal['selection']['model'], reviewer['model'])
-        self.assertIn(proposal['selection']['model'], ('opus', 'sonnet'))
+        self.assertEqual(proposal['selection']['model'], 'claude-sonnet-5-5')  # implementer ran claude-opus-5-5
         self.assertEqual(set(proposal['selection']), {'host', 'provider', 'model', 'profile', 'effort', 'roles', 'perspectives'})
         self.assertTrue(auth.declared_effort(proposal['selection']))
         self.assertIs(proposal['effort_declared'], True)  # Claude DISCLOSURE is unchanged
@@ -87,17 +87,17 @@ class ShippedReviewerMappingTests(unittest.TestCase):
         self.assertEqual(len(run['review_model_authorizations']), 1)
 
     def test_different_model_recorded_with_rationale(self):
-        run = run_with_receipts(('impl', 'older'), ('impl', 'opus'))
+        run = run_with_receipts(('impl', 'older'), ('impl', 'claude-opus-5-5'))
         reviewer, proposal = propose(run, data_for(binding('impl', 'claude')), available=[])  # Claude lists no models
-        self.assertEqual((reviewer['model'], reviewer['independence']), ('sonnet', 'different-model'))
-        self.assertIn('opus', reviewer['rationale'])
-        for implementer, expected in (('sonnet', 'opus'), ('claude-opus-fixture-1', 'sonnet'), ('claude-sonnet-fixture-1', 'opus')):
+        self.assertEqual((reviewer['model'], reviewer['independence']), ('claude-sonnet-5-5', 'different-model'))
+        self.assertIn('claude-opus-5-5', reviewer['rationale'])
+        for implementer, expected in (('claude-sonnet-5-5', 'claude-opus-5-5'), ('claude-opus-fixture-1', 'claude-opus-5-5'), ('claude-sonnet-fixture-1', 'claude-opus-5-5')):
             with self.subTest(implementer=implementer):
                 got = select_reviewer(run, 'claude', implementer, [], require_different=False)
                 self.assertEqual((got['model'], got['independence']), (expected, 'different-model'))
         # Codex lists models: the available set is the shipped models that discovery also lists.
         two = {'schema_version': 1, 'effort': 'high', 'profile': 'deep-reasoning', 'hosts': {
-            'claude': {'provider': 'anthropic', 'models': ['opus', 'sonnet']},
+            'claude': {'provider': 'anthropic', 'models': ['claude-opus-5-5', 'claude-sonnet-5-5']},
             'codex': {'provider': 'openai', 'models': ['gpt-6.1-sol', 'gpt-fixture-2']}}}
         with patch('workflow_lib.reviewer_selection._mappings', return_value=two):
             got = select_reviewer(run, 'codex', 'gpt-6.1-sol', ['gpt-6.1-sol', 'gpt-fixture-2'], require_different=False)
@@ -117,13 +117,13 @@ class ShippedReviewerMappingTests(unittest.TestCase):
         self.assertNotIn('rationale', plain)
 
     def test_review_evidence_carries_independence_and_rationale(self):
-        run = run_with_receipts(('impl', 'opus'))
-        reviewer, proposal = propose(run, data_for(binding('impl', 'claude')), available=['opus', 'sonnet'])
+        run = run_with_receipts(('impl', 'claude-opus-5-5'))
+        reviewer, proposal = propose(run, data_for(binding('impl', 'claude')), available=['claude-opus-5-5', 'claude-sonnet-5-5'])
         run = auth.record_authorization(run, {'proposal': proposal, 'confirmed_hash': proposal['proposal_hash'], **HUMAN})
         key = proposal['proposal_hash']
         run['reviews'] = {'item': [{'verdict': 'pass', 'model_invocation_id': 'r1', 'fresh': True}]}
         run['model_receipts']['r1'] = {'review_authorization_hash': key, 'eligibility': {'basis': auth.DECLARED_BASIS},
-            'resolved': {'model': 'sonnet'}, 'observed': {'model': 'sonnet', 'effort': None}, 'observation_source': 'declared',
+            'resolved': {'model': 'claude-sonnet-5-5'}, 'observed': {'model': 'claude-sonnet-5-5', 'effort': None}, 'observation_source': 'declared',
             'declared': {'effort': 'high'}, 'scope': {'binding_id': 'rev'}}
         row = auth.authorized_review_provenance(run)[0]
         self.assertEqual((row['reviewer_independence'], row['rationale']), ('different-model', reviewer['rationale']))
@@ -139,14 +139,17 @@ class ShippedReviewerMappingTests(unittest.TestCase):
         self.assertEqual(proposal['reviewer_independence'], 'same-model')
         self.assertEqual((reviewer['effort'], reviewer['profile']), ('high', 'deep-reasoning'))
         one = {'schema_version': 1, 'effort': 'high', 'profile': 'deep-reasoning', 'hosts': {
-            'claude': {'provider': 'anthropic', 'models': ['opus']}, 'codex': {'provider': 'openai', 'models': ['gpt-6.1-sol']}}}
+            'claude': {'provider': 'anthropic', 'models': ['claude-opus-5-5']}, 'codex': {'provider': 'openai', 'models': ['gpt-6.1-sol']}}}
         with patch('workflow_lib.reviewer_selection._mappings', return_value=one):  # a single shipped Claude model
-            got = select_reviewer(run, 'claude', 'opus', [], require_different=False)
-            self.assertEqual((got['model'], got['independence']), ('opus', 'same-model'))
+            got = select_reviewer(run, 'claude', 'claude-opus-5-5', [], require_different=False)
+            self.assertEqual((got['model'], got['independence']), ('claude-opus-5-5', 'same-model'))
         # Empty or unavailable Codex discovery: the implementer's own model, never an unlisted one.
         reviewer, _ = propose(run, data, available=[])
         self.assertEqual((reviewer['model'], reviewer['independence']), ('gpt-6.1-sol', 'same-model'))
         self.assertIn('Discovery listed no models', reviewer['rationale'])
+        with self.assertRaises(WorkflowError) as caught:  # an unshipped implementer model is never reused as the reviewer
+            propose(run_with_receipts(('impl', 'gpt-unshipped')), data, available=[])
+        self.assertEqual(caught.exception.details['discovery'], 'unavailable')
         with patch('workflow_lib.native_runtime.discover', side_effect=OSError('no host')):
             self.assertEqual(review_proposals.available_models(Path('/control'), binding('impl', 'codex'), {}), [])
 
@@ -170,6 +173,7 @@ class ShippedReviewerMappingTests(unittest.TestCase):
         reviewer, proposal = propose(run, data_for(binding('impl', 'claude')), available=[])
         self.assertEqual(reviewer['independence'], 'same-model')
         self.assertIn('implementer model unknown', reviewer['rationale'])
+        self.assertNotIn('The implementer model unknown', reviewer['rationale'])
         self.assertEqual(proposal['rationale'], reviewer['rationale'])
         with self.assertRaises(WorkflowError) as caught:
             propose(run, data_for(binding('impl', 'claude')), available=[], require=True)
@@ -193,8 +197,8 @@ class ShippedReviewerMappingTests(unittest.TestCase):
         self.assertEqual((entry['kind'], entry['key'], entry['file']), ('settings-change', 'review.require_different_model', 'docs/devflow-settings.json'))
         self.assert_entry_parses(entry)
         # An alternative model satisfies the setting.
-        run = run_with_receipts(('impl', 'opus'))
-        reviewer, _ = propose(run, data_for(binding('impl', 'claude')), available=['opus', 'sonnet'], require=True)
+        run = run_with_receipts(('impl', 'claude-opus-5-5'))
+        reviewer, _ = propose(run, data_for(binding('impl', 'claude')), available=['claude-opus-5-5', 'claude-sonnet-5-5'], require=True)
         self.assertEqual(reviewer['independence'], 'different-model')
 
     def test_codex_project_uses_codex_reviewers(self):
@@ -209,22 +213,22 @@ class ShippedReviewerMappingTests(unittest.TestCase):
         run = run_with_receipts(('impl', 'gpt-6.1-sol'))
         selection = {**SHIPPED, 'host': 'claude'}
         both = data_for(binding('impl', 'codex'), binding('other', 'claude', 'item-reviewer'))
-        reviewer, proposal = propose(run, both, selection, available=['opus', 'sonnet'])
-        self.assertEqual((reviewer['host'], reviewer['model'], reviewer['independence']), ('claude', 'opus', 'cross-harness'))
+        reviewer, proposal = propose(run, both, selection, available=['claude-opus-5-5', 'claude-sonnet-5-5'])
+        self.assertEqual((reviewer['host'], reviewer['model'], reviewer['independence']), ('claude', 'claude-opus-5-5', 'cross-harness'))
         self.assertEqual(proposal['reviewer_independence'], 'cross-harness')
         # Never invented: no authorized binding on the other harness refuses.
         with self.assertRaises(WorkflowError) as caught:
-            propose(run, data_for(binding('impl', 'codex')), selection, available=['opus'])
+            propose(run, data_for(binding('impl', 'codex')), selection, available=['claude-opus-5-5'])
         self.assertEqual(caught.exception.code, 'REVIEW_AUTHORIZATION_BLOCKED')
         self.assertIn('binding:cross-harness-host-binding-required', caught.exception.details['blocker_ids'])
 
     def test_binding_id_is_required_for_a_shipped_mapping(self):
-        run = run_with_receipts(('impl', 'opus'))
+        run = run_with_receipts(('impl', 'claude-opus-5-5'))
         for binding_id in (None, 'missing'):
             with self.subTest(binding_id=binding_id), self.assertRaises(WorkflowError):
-                propose(run, data_for(binding('impl', 'claude')), available=['opus'], binding_id=binding_id)
+                propose(run, data_for(binding('impl', 'claude')), available=['claude-opus-5-5'], binding_id=binding_id)
         with self.assertRaises(WorkflowError):  # a reviewer binding is not the implementer's
-            propose(run, data_for(binding('impl', 'claude', 'item-reviewer')), available=['opus'])
+            propose(run, data_for(binding('impl', 'claude', 'item-reviewer')), available=['claude-opus-5-5'])
 
     def test_model_proposal_cli_accepts_binding_id(self):
         import run as devflow_run
@@ -234,17 +238,106 @@ class ShippedReviewerMappingTests(unittest.TestCase):
 
     def test_selection_is_a_pure_function_of_its_inputs(self):
         run = subject()
-        with patch('workflow_lib.native_runtime.discover', side_effect=AssertionError('no discovery')), \
-                patch('workflow_lib.limits.settings_for', side_effect=AssertionError('no settings')):
-            first = select_reviewer(run, 'claude', 'opus', ['opus', 'sonnet'], require_different=False)
-            self.assertEqual(first, select_reviewer(run, 'claude', 'opus', ['opus', 'sonnet'], require_different=False))
-        self.assertEqual(first['model'], 'sonnet')
+        shipped_mappings()
+        from workflow_lib import reviewer_selection
+
+        def touches_the_outside():
+            Path(ROOT / 'definitions/reviewer-mappings.json').read_text()
+
+        def guarded(call):
+            with patch('pathlib.Path.read_text', side_effect=AssertionError('read')), \
+                    patch('builtins.open', side_effect=AssertionError('open')), \
+                    patch('subprocess.run', side_effect=AssertionError('process')), \
+                    patch('subprocess.Popen', side_effect=AssertionError('process')):
+                return call()
+        with self.assertRaises(AssertionError):  # the guard can fail
+            guarded(touches_the_outside)
+        reviewer_selection._mappings.cache_clear()
+        reviewer_selection._mappings()  # the packaged definitions are the one allowed read, before the guard
+        args = (run, 'claude', 'claude-opus-5-5', ['claude-opus-5-5'])
+        first = guarded(lambda: select_reviewer(*args, require_different=False))
+        self.assertEqual(first, guarded(lambda: select_reviewer(*args, require_different=False)))
+        self.assertEqual(first['model'], 'claude-sonnet-5-5')
+
+    def test_implementer_model_is_the_latest_receipt_and_none_is_unknown(self):
+        run = run_with_receipts(('impl', 'claude-opus-5-5'), ('other', 'x'), ('impl', None))
+        self.assertIsNone(review_proposals.implementer_model(run, 'impl'))
+        run = run_with_receipts(('impl', 'older'), ('impl', 'claude-opus-5-5'))
+        self.assertEqual(review_proposals.implementer_model(run, 'impl'), 'claude-opus-5-5')
+
+    def test_backend_repin_receipts_are_not_the_implementer_model(self):
+        run = run_with_receipts(('impl', 'claude-opus-5-5'))
+        run['model_receipts']['repin'] = {'kind': 'backend-repin', 'scope': {'binding_id': 'impl'}, 'backend': {},
+                                          'observed': {'model': 'claude-sonnet-5-5'}}
+        self.assertEqual(review_proposals.implementer_model(run, 'impl'), 'claude-opus-5-5')
+
+    def test_shipped_claude_ids_pass_declared_admission_exactly(self):
+        from workflow_lib.model_policy import check_declared_receipt
+        for model in shipped_mappings()['hosts']['claude']['models']:
+            resolved = {'provider': 'anthropic', 'model': model, 'effort': 'high'}
+            receipt = {'status': 'allow', 'resolved': resolved, 'declared': dict(resolved), 'observation_source': 'declared',
+                       'observed': {'provider': 'anthropic', 'model': model, 'effort': None}}  # modelUsage key is the requested ID
+            self.assertEqual(check_declared_receipt(receipt)['status'], 'allow', model)
+            alias = {**receipt, 'observed': {'provider': 'anthropic', 'model': model.split('-')[1], 'effort': None}}
+            self.assertEqual(check_declared_receipt(alias)['reason_code'], 'MODEL_SUBSTITUTED')
+
+    def test_missing_binding_recovery_points_to_the_shipped_proposal_command(self):
+        run = run_with_receipts(('impl', 'claude-opus-5-5'))
+        with self.assertRaises(WorkflowError) as caught:
+            propose(run, data_for(binding('impl', 'claude')), available=[], binding_id=None)
+        entries = attach(caught.exception.code, caught.exception.details, CTX)['recovery']
+        self.assertEqual(entries[0]['kind'], 'command')
+        self.assertEqual(entries[0]['argv'][:2], ['review', 'model-proposal'])
+        self.assertIn('--binding-id', entries[0]['argv'])
+        self.assertNotEqual(entries[0].get('decision'), 'reviewer-authorization')
+        self.assert_entry_parses(entries[0])
+
+    def test_proposal_reads_the_bindings_on_both_storage_layouts(self):
+        import tempfile
+        from test_declared_effort_reviewers import claude_walkthrough
+        from commands import review as review_command
+        import argparse
+        for layout in (1, 2):
+            with self.subTest(layout=layout):
+                walk = claude_walkthrough(layout)
+                path = Path(walk['base']) / f'shipped-input-{layout}.json'
+                path.write_text(json.dumps(SHIPPED))
+                parsed = argparse.Namespace(review_command='model-proposal', root=str(walk['root']), run_id='run',
+                                            input=str(path), binding_id='writer')
+                with patch.object(review_proposals, 'available_models', return_value=[]), \
+                        patch('workflow_lib.limits.settings_for', return_value={}):
+                    proposal = review_command.dispatch(parsed)
+                self.assertEqual(proposal['selection']['host'], 'claude')
+                self.assertIn(proposal['selection']['model'], shipped_mappings()['hosts']['claude']['models'])
+                self.assertIn(proposal['reviewer_independence'], ('different-model', 'same-model'))
+                self.assertTrue(proposal['rationale'])
+
+    def test_one_run_item_branch_acceptance_with_a_single_approval(self):
+        # The orchestrator fixtures drive item review only; they stop at the branch step with no approval stop.
+        from test_declared_effort_reviewers import claude_walkthrough
+        import copy
+        walk = claude_walkthrough(2)
+        self.assertEqual(walk['result']['next_action']['scope']['role'], 'branch', walk['result'])
+        self.assertEqual(len(walk['run']['review_model_authorizations']), 1)
+        run = copy.deepcopy(walk['run'])
+        run['review_model_authorizations'] = {}
+        run['review_model_revocations'] = {}
+        run['model_receipts'] = {k: v for k, v in run['model_receipts'].items() if not v.get('review_authorization_hash')}
+        run['reviews'] = {}
+        reviewer, proposal = propose(run, data_for({**binding('writer', 'claude'), 'run_id': 'run'}), available=[], binding_id='writer')
+        run = auth.record_authorization(run, {'proposal': proposal, 'confirmed_hash': proposal['proposal_hash'], **HUMAN})
+        self.assertEqual(len(run['review_model_authorizations']), 1)
+        for scope in ({'role': 'item', 'perspective': 'code'}, {'role': 'branch', 'perspective': 'architecture'},
+                      {'role': 'acceptance'}):
+            self.assertEqual(auth.current_authorization(run, proposal['proposal_hash'],
+                {**scope, 'host': 'claude', 'model': reviewer['model']})['confirmed_hash'], proposal['proposal_hash'])
+        self.assertEqual(len(run['review_model_authorizations']), 1)
 
     def test_discovery_models_come_from_the_cached_binding_discovery(self):
-        found = {'discovery': {'models': {'opus': 'available', 'sonnet': 'available', 'gone': 'unavailable'}}}
+        found = {'discovery': {'models': {'claude-opus-5-5': 'available', 'claude-sonnet-5-5': 'available', 'gone': 'unavailable'}}}
         with patch('workflow_lib.native_runtime.discover', return_value=found) as discover:
             models = review_proposals.available_models(Path('/control'), binding('impl', 'claude'), {'x': 1})
-        self.assertEqual(models, ['opus', 'sonnet'])
+        self.assertEqual(models, ['claude-opus-5-5', 'claude-sonnet-5-5'])
         discover.assert_called_once_with(Path('/control'), binding('impl', 'claude'), refresh=False, data={'x': 1})
 
 

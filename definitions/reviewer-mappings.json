@@ -3,7 +3,7 @@
   "hosts": {
     "claude": {
       "provider": "anthropic",
-      "models": ["opus", "sonnet"]
+      "models": ["claude-opus-5-5", "claude-sonnet-5-5"]
     },
     "codex": {
       "provider": "openai",

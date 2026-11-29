@@ -1,0 +1,5 @@
+{
+  "mapping": "shipped",
+  "roles": ["item", "branch", "acceptance", "pr"],
+  "perspectives": ["code", "test", "architecture", "security"]
+}

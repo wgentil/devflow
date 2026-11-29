@@ -1,5 +1,5 @@
 {
-  "aggregate_entry_bytes": 28668,
+  "aggregate_entry_bytes": 28721,
   "baseline": {
     "aggregate_entry_bytes": 65937
   },
@@ -11,7 +11,7 @@
     "skills/migrate/SKILL.md": 1707,
     "skills/plan-work/SKILL.md": 2419,
     "skills/project-context/SKILL.md": 2333,
-    "skills/review-work/SKILL.md": 3602,
+    "skills/review-work/SKILL.md": 3655,
     "skills/specify/SKILL.md": 2244,
     "skills/stats/SKILL.md": 2101,
     "skills/ux-reviewer/SKILL.md": 1872,
@@ -29,8 +29,8 @@
     "plan-work": 9021,
     "planning": 9021,
     "project-context": 6499,
-    "review": 10150,
-    "review-work": 10150,
+    "review": 10203,
+    "review-work": 10203,
     "specification": 9858,
     "specify": 9858,
     "stats": 8027,
@@ -151,7 +151,7 @@
     "skill.migrate#1e6f0adae858d8e7": 1707,
     "skill.plan-work#1e6f0adae858d8e7": 2419,
     "skill.project-context#1e6f0adae858d8e7": 2333,
-    "skill.review-work#1e6f0adae858d8e7": 3602,
+    "skill.review-work#1e6f0adae858d8e7": 3655,
     "skill.specify#1e6f0adae858d8e7": 2244,
     "skill.stats#1e6f0adae858d8e7": 2101,
     "skill.ux-reviewer#1e6f0adae858d8e7": 1872,

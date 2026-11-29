@@ -277,7 +277,10 @@ also validate the current authorization; consent alone is not execution evidence
 #### Shipped same-harness reviewer mappings
 
 `definitions/reviewer-mappings.json` ships eligible reviewer models per host:
-Claude `opus` and `sonnet`, Codex `gpt-6.1-sol`, each at deep-reasoning/high. A
+Claude `claude-opus-5-5` and `claude-sonnet-5-5` (the concrete IDs the host
+reports, so declared-receipt admission keeps its exact model comparison), Codex
+`gpt-6.1-sol`, each at deep-reasoning/high. The shipped list is updated for each
+new model family. A
 proposal input of `{"mapping": "shipped", "roles": [...], "perspectives": [...]}`
 with `--binding-id` (the implementer's binding) is filled from them, so the run
 needs one reviewer authorization and no custom model. The mapping only fills the
@@ -286,23 +289,28 @@ and an agent cannot approve it. That one approval covers item, branch and
 acceptance review, with no further reviewer approval per review.
 
 The reviewer defaults to the implementer's host. Claude's discovery lists no
-models before launch, so its available set is the shipped models (`opus`,
-`sonnet`): an `opus` implementer gets a `sonnet` reviewer and the reverse,
-recorded `different-model`. Where discovery lists models (Codex), the available
-set is the shipped models that discovery also lists. The reviewer is the first
-available model that differs from the implementer's observed model; with none it
-is the implementer's model (`same-model`), which is also the Codex fallback when
-discovery lists nothing. Codex ships one model, so same-model applies there until
-a second one is added. A model that is neither shipped nor discovered is never
-chosen. If the implementer's model is unknown, the selection is recorded
-`same-model` with the rationale "implementer model unknown" (with no available
-model on a listing host, the proposal is refused with a
-`host model-discover --refresh` recovery). The proposal and review evidence record `reviewer_independence`
-(`different-model`, `same-model` or `cross-harness`) and a `rationale`.
-`review.require_different_model` (`docs/devflow-settings.json`, default `false`)
-refuses the same-model case, and an unknown implementer model, with a recovery that names the setting. Naming a
-`host` that differs from the implementer's is an explicit opt-in and is recorded
-`cross-harness`; it needs a binding on that host already in the run.
+models before launch, so its available set is the shipped models: a
+`claude-opus-5-5` implementer gets a `claude-sonnet-5-5` reviewer and the
+reverse, recorded `different-model`. Where discovery lists models (Codex), the
+available set is the shipped models that discovery also lists. Models compare
+exactly. The reviewer is the first available model that differs from the
+implementer's observed model; with none it is the implementer's model
+(`same-model`). When Codex discovery lists nothing, the same-model fallback
+applies only if the implementer's model is itself shipped; otherwise the proposal
+is refused with a `host model-discover --refresh` recovery. Codex ships one model,
+so same-model applies there until a second one is added. A model that is neither
+shipped nor discovered is never chosen. If the implementer's model is unknown
+(its latest receipt observed none), the selection is recorded `same-model` with
+the rationale "implementer model unknown".
+
+The proposal and review evidence record `reviewer_independence`
+(`different-model`, `same-model` or `cross-harness`) and a `rationale`. They are
+the claim the human approved with the proposal hash; admission does not
+re-verify them. `review.require_different_model` (`docs/devflow-settings.json`,
+default `false`) refuses the same-model case, and an unknown implementer model,
+with a recovery that names the setting. Naming a `host` that differs from the
+implementer's is an explicit opt-in and is recorded `cross-harness`; it needs a
+binding on that host already in the run.
 
 Authorized review requests must supply an explicit positive context budget before reservation or launch. Acceptance after scope opt-in can use either the selected authorization or a genuinely released-validated native route; both must bind the independent requirement verdicts and citations to actual output. Default historical acceptance hashes are unchanged.
 

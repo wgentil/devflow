@@ -46,9 +46,7 @@ def select_reviewer(run: dict, host: str, implementer_model: str | None, availab
         return {**base, 'model': model, 'independence': independence, 'rationale': rationale}
 
     def same(model):
-        # Claude reports a concrete model ID for an alias (claude-opus-...): the alias is the implementer's model.
-        return implementer_model is not None and (model == implementer_model
-                                                  or prelaunch and model in implementer_model.lower())
+        return model == implementer_model  # exact: shipped IDs are the concrete IDs the host reports
 
     if cross:
         if not candidates:
@@ -64,13 +62,13 @@ def select_reviewer(run: dict, host: str, implementer_model: str | None, availab
             _refuse('The implementer model is unknown, so a different reviewer model cannot be established and '
                     + SETTING + ' requires one.', setting=SETTING, host=host, blocker_ids=['setting:' + SETTING])
         return result(candidates[0], 'same-model',
-                      'The implementer model unknown, so independence of model is not established; first available shipped model.')
+                      'Reviewer chosen with implementer model unknown, so independence of model is not established; first available shipped model.')
     different = [m for m in candidates if not same(m)]
     if different:
         return result(different[0], 'different-model',
                       f'{different[0]} is the first available shipped model that differs from implementer model {implementer_model}.')
-    if not prelaunch and listed and implementer_model not in listed:
-        _refuse('Discovery does not list the implementer model or a shipped model for host ' + host + '.',
+    if not prelaunch and (implementer_model not in entry['models'] or listed and implementer_model not in listed):
+        _refuse('Neither a listed shipped model nor a shipped implementer model is available for host ' + host + '.',
                 host=host, discovery='unavailable')
     if require_different:
         _refuse('Only one capable model is available and ' + SETTING + ' requires a different one.',

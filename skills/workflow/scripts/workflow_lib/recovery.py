@@ -394,6 +394,16 @@ def _review_authorization(details, context):
         return [setting('review.require_different_model', False, ctx.rerun(),
                         note='Set false to accept same-model review at the required effort, or make a second capable '
                              'model available to the host; then run `then` again.')]
+    if details.get('binding') == 'implementer-required':
+        return [command(['review', 'model-proposal', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<selection.json>',
+                         '--binding-id', ctx.binding_id], {'--input': {'schema': 'review-shipped-selection', 'run_id': ctx.run_id}},
+                        then=ctx.rerun(),
+                        note='Name the run\'s implementer binding with --binding-id (see `host brief`); the input is '
+                             '{"mapping": "shipped", "roles": [...], "perspectives": [...]}.')]
+    if details.get('binding') == 'cross-harness-required':
+        return [command(['run', 'status', '--root', ctx.root, '--run-id', ctx.run_id], {}, then=ctx.rerun(),
+                        note='Cross-harness review needs a session already attached to this run on that host; attach one, '
+                             'or leave `host` out of the selection to review on the implementer\'s host.')]
     if details.get('discovery') == 'unavailable':
         binding = str(details.get('binding_id') or ctx.binding_id)
         revision = str(details.get('revision') if type(details.get('revision')) is int else ctx.revision)

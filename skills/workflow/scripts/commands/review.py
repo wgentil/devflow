@@ -99,6 +99,11 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
     impact.add_argument("--changed-inputs-json", required=True)
 
 
+def _shipped_input(parsed) -> bool:
+    selection = cli_json_file(parsed.input)
+    return isinstance(selection, dict) and selection.get('mapping') == 'shipped'
+
+
 def dispatch(parsed: argparse.Namespace) -> dict:
     if parsed.review_command in {'model-proposal', 'authorize-model', 'revoke-model', 'model-authorizations'}:
         from workflow_lib.review_authorizations import propose_authorization
@@ -107,13 +112,19 @@ def dispatch(parsed: argparse.Namespace) -> dict:
             record = cli_json_file(parsed.input)
             action = 'review-model-authorize' if parsed.review_command == 'authorize-model' else 'review-model-revoke'
             return commit(parsed, 'domain.enforcement.' + action, {'run_id': parsed.run_id, 'record': record})
-        state = read_current(Path(parsed.root), run_id=parsed.run_id)
+        shipped = parsed.review_command == 'model-proposal' and _shipped_input(parsed)
+        if shipped:  # a v2 scoped read omits host bindings: read the implementer's and the run's others explicitly
+            from workflow_lib.storage_scopes import EntityQuery
+            state = read_current(Path(parsed.root), run_id=parsed.run_id, binding_id=getattr(parsed, 'binding_id', None),
+                                 queries=(EntityQuery('host_bindings', (('run_id', parsed.run_id),)),))
+        else:
+            state = read_current(Path(parsed.root), run_id=parsed.run_id)
         run = state['data'].get('runs', {}).get(parsed.run_id)
         if run is None:
             raise WorkflowError('RUN_NOT_FOUND', 'Select an actual workflow run.')
         if parsed.review_command == 'model-proposal':
             selection = cli_json_file(parsed.input)
-            if isinstance(selection, dict) and selection.get('mapping') == 'shipped':
+            if shipped:
                 from workflow_lib.review_proposals import shipped_reviewer
                 return propose_authorization(run, selection, reviewer=shipped_reviewer(
                     Path(parsed.root), state['data'], run, selection, getattr(parsed, 'binding_id', None)))
