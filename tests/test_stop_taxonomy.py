@@ -83,7 +83,10 @@ class Taxonomy(unittest.TestCase):
                  ('REVIEW_AUTHORIZATION_BLOCKED', {}, 'reviewer-authorization'),
                  ('HUMAN_APPROVAL_REQUIRED', {'approval_kind': 'limit-override', 'subject_hash': 'a' * 64}, 'limit-override-approval'),
                  ('EXTERNAL_FINDING_HUMAN_DECISION', {}, 'external-finding-decision'),
-                 ('WAIVER_SEVERITY_FORBIDDEN', {}, 'waiver-severity')]
+                 ('WAIVER_SEVERITY_FORBIDDEN', {}, 'waiver-severity'),
+                 ('WAIVER_PROVENANCE_REQUIRED', {}, 'waiver-provenance'),
+                 ('WAIVER_INDEPENDENCE_REQUIRED', {}, 'waiver-independence'),
+                 ('PROTECTED_CHANGE_BLOCKED', {}, 'protected-change-approval')]
         for code, details, decision in cases:
             with self.subTest(code=code):
                 result = classify_stop(refusal(code, details), [])
@@ -272,6 +275,14 @@ class Report(unittest.TestCase):
         other = acceptance_report(root, 'another-run', approval_limits={})
         self.assertEqual((other['stops'], other['passed']), ([], True))
 
+    def test_a_hook_stop_before_the_run_is_known_is_listed_as_unattributed(self):
+        root = self.fixture_root()
+        record_stop(root, {'source': 'hook', 'reason_code': 'BINDING_DETACHED', 'recovery': [], 'ts': '2026-11-28T10:00:40.000000Z'})
+        report = acceptance_report(root, RUN, approval_limits={'W1': 1, '(run)': 2})
+        late = [s for s in report['stops'] if s['reason_code'] == 'BINDING_DETACHED']
+        self.assertEqual([(s['class'], s.get('unattributed')) for s in late], [('defect', True)])
+        self.assertFalse(report['passed'])
+
     def test_a_discarded_run_is_a_defect_even_without_a_refusal(self):
         root = self.fixture_root()
         with (root / 'offload.jsonl').open('a', encoding='utf-8') as handle:
@@ -323,6 +334,25 @@ class Recording(unittest.TestCase):
         self.assertEqual(safe_argv(argv), ['run', 'approve', '--root', 'ctl', '--input', 'approval.json',
                                            '--evidence-refs-json', '<inline-json>', '--token', '<redacted>',
                                            '--authorization-json', 'auth.json', '--why', 'text'])
+
+    def test_a_hook_block_on_a_missing_control_root_creates_nothing(self):
+        from test_hosts import host_state, attachment
+        from control_store_fixtures import legacy_root
+        from workflow_lib.store import transact
+        from workflow_lib.host_locators import write_locator, write_task_index
+        from workflow_lib.host_hook import evaluate
+        project = self.base / 'project'
+        project.mkdir()
+        subprocess.run(['git', 'init', '-q', str(project)], check=True)
+        root = legacy_root(project / '.devflow/control')
+        transact(root, 0, 'seed', {'kind': 'fixture', 'payload': host_state(str(project))})
+        transact(root, 1, 'attach', {'kind': 'domain.host.attach', 'payload': {'request': attachment(str(project), host='claude')}})
+        write_locator(project, 'claude', 's1', root, 'b1')
+        write_task_index(project, 'claude', 's1', root, ['task'])
+        shutil.rmtree(root)
+        decision = evaluate(str(project), 's1', 'TaskCompleted', 'task')
+        self.assertEqual((decision['status'], decision['reason_code']), ('block', 'CONTROL_ROOT_UNAVAILABLE'))
+        self.assertFalse(root.exists(), 'a hook records no stop under a control root that does not exist')
 
     def run_cli(self, *argv):
         return subprocess.run([sys.executable, '-B', str(ROOT / 'skills/workflow/scripts/run.py'), *argv],

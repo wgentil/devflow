@@ -20,4 +20,4 @@ exactly one class.
 
 `scripts/autonomy_acceptance_report.py --root R --run-id X --approval-limits <json> --output <json>` lists every stop
 with its class and code, counts human approvals per item, and passes only with zero defects and no item above its
-limit. An item with no limit entry (and no `"*"`) is allowed none; run-level approvals count under `(run)`.
+limit. A hook stop recorded before its run was known is listed with `unattributed: true`. An item with no limit entry (and no `"*"`) is allowed none; run-level approvals count under `(run)`.

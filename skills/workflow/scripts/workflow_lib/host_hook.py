@@ -26,9 +26,9 @@ def _record_stops(result, context):
     """AUT-10: a block and an advisory append a stop record to the control root's stops log. Best effort: a hook never
     fails, blocks or waits on its own telemetry."""
     try:
-        if not isinstance(result,dict) or not context.get('root'):return
-        from .stop_taxonomy import record_stop
         from pathlib import Path
+        if not isinstance(result,dict) or not context.get('root') or not Path(context['root']).is_dir():return  # never create a root
+        from .stop_taxonomy import record_stop
         base={'source':'hook','run_id':context.get('run_id'),'binding_id':context.get('binding_id')}
         if result.get('status')=='block':
             recovery=result.get('recovery')

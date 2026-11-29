@@ -36,8 +36,6 @@ APPROVAL_KINDS = {'limit-override-approval': 'limit-override', 'amend-item-appro
 # specification-approval family. The others cannot occur in a clean acceptance run, so they never pass silently.
 SPEC_FAMILY = {'document-approval': frozenset({'DOCUMENT_APPROVAL_REQUIRED'})}
 OUTSIDE_SPEC_LIST = frozenset({'restore-release-files', 'release-refresh-approval', 'repair-limit-reached'})
-DEFECT_KINDS = ('fixed-limit', 'hook-deadlock', 'late-prerequisite', 'opaque-error', 'run-restart')
-UNRECOVERABLE_CHANGES = frozenset({'WORKER_BACKEND_CHANGED', 'GATE_RUNNER_CHANGED'})
 READ_ONLY = frozenset({'status', 'inspect', 'list', 'show', 'verify'})
 # Commands that record a human's decision. A stop's own human-decision entries are added to these.
 HUMAN_COMMANDS = frozenset({('spec', 'approve'), ('run', 'approve'), ('review', 'authorize-model'), ('document', 'approve'),
@@ -284,7 +282,9 @@ def _read_jsonl(path: Path) -> list:
 def _telemetry(root: Path, run_id: str) -> list:
     """The run's CLI measurements (a refused or blocked command's row carries its code and recovery: it is a stop) and the
     hook and delivery stop records, in time order."""
-    stops = [row for row in _read_jsonl(root / 'stops.jsonl') if row.get('run_id') == run_id]
+    # A hook that blocks before the binding is known has no run; its stop still belongs in the evidence, marked.
+    stops = [row if row.get('run_id') else {**row, 'unattributed': True} for row in _read_jsonl(root / 'stops.jsonl')
+             if row.get('run_id') in (run_id, None, '')]
     calls = [{'source': 'cli', **row} for row in _read_jsonl(root / 'offload.jsonl') if row.get('run_id') == run_id]
     merged = [(row.get('ts') or '', index, row) for index, row in enumerate(calls + stops)]
     return [row for _, _, row in sorted(merged, key=lambda item: item[:2])]
@@ -311,7 +311,7 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
         else:
             classified = classify_stop(row, sequence[index + 1:], sequence[:index])
             entry = {**classified, 'operation_id': row.get('operation_id'), 'source': row.get('source'),
-                     'work_item': row.get('work_item'), 'ts': row.get('ts')}
+                     'work_item': row.get('work_item'), 'ts': row.get('ts'), **({'unattributed': True} if row.get('unattributed') else {})}
             stops.append(entry)
             if classified['class'] == 'human-approval':
                 item = row.get('work_item') or '(run)'
