@@ -18,7 +18,7 @@ from .store import WorkflowError,_exclusive
 from .platform_lock import sync_directory
 
 PHYSICAL_RECORD_KINDS=frozenset(('projection-json-record','event-json-record','run-history-record'))
-ADVISORY=frozenset(('offload.jsonl','.offload.lock','context-metrics.jsonl','.context-metrics.lock'))
+ADVISORY=frozenset(('offload.jsonl','.offload.lock','context-metrics.jsonl','.context-metrics.lock','stops.jsonl','.stops.lock'))
 
 def planned_files(root):
     result=[]

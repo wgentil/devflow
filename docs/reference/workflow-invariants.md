@@ -61,3 +61,5 @@ or costs require explicit runtime/pricing evidence. Semantic omissions and hidde
 host/history context remain unknown.
 
 Limits come from one registry and committed project settings; a run override above the project value needs a human approval. See [limits](limits.md).
+
+Every stop is a human approval, an agent recovery or a defect; see [autonomy acceptance](autonomy-acceptance.md).

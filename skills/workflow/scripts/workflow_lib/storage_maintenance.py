@@ -82,7 +82,7 @@ def compaction_plan(root):
     pins = _pins(root)
     files = []
     for relative, path in source_files(root):
-        if relative in {'offload.jsonl','.offload.lock','context-metrics.jsonl','.context-metrics.lock'} or relative.startswith(('maintenance-receipts/pending/','maintenance-receipts/progress/')):continue
+        if relative in {'offload.jsonl','.offload.lock','context-metrics.jsonl','.context-metrics.lock','stops.jsonl','.stops.lock'} or relative.startswith(('maintenance-receipts/pending/','maintenance-receipts/progress/')):continue
         stat = path.stat()
         files.append({'path':relative,'size_bytes':stat.st_size,'sha256':file_hash(path),
                       'device':stat.st_dev,'inode':stat.st_ino})
@@ -92,7 +92,7 @@ def compaction_plan(root):
         'layout':layout['layout'],'head':state['version'], **metadata,
         'policy_hash':digest(state['data'].get('maintenance_policy',{})), 'pins':pins,'files':files,
         'terminal_candidates': sorted(key for key,run in state['data'].get('runs',{}).items() if run.get('status') in TERMINAL),
-        'telemetry_excluded':['offload.jsonl','.offload.lock','context-metrics.jsonl','.context-metrics.lock'],
+        'telemetry_excluded':['offload.jsonl','.offload.lock','context-metrics.jsonl','.context-metrics.lock','stops.jsonl','.stops.lock'],
         'blockers':_blockers(state['data'],pins),'source_bytes':size,'required_free_bytes':max(16*1024*1024,size*3)}
     if layout['layout'] == 'uninitialized': body['blockers'].append('initialize a project before maintenance')
     return {**body,'plan_hash':digest(body)}

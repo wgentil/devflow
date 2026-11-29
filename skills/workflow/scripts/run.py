@@ -95,12 +95,14 @@ def _measure_cli(parsed, result: dict, result_code: str, started: float, stdout_
                 record_context_measurement(Path(root_value), event)
         except Exception as exc:
             warn_utf8('devflow: context measurement gap: ' + str(exc)[:200])
-    if parsed and parsed.command == "host": return
+    stop = _stop_facts(parsed, result)
+    if parsed and parsed.command == "host" and not (stop or getattr(parsed, "host_command", None) == "backend-repin"):
+        return  # other host calls are not measured; a refused one, and the re-pin a recovery names, are (AUT-10)
     root_value = getattr(parsed, "root", None) if parsed else None
     if not root_value:
         return
     command_parts = [parsed.command]
-    for key in ("context_command", "repo_command", "spec_command", "plan_command", "run_command", "review_command", "delivery_command"):
+    for key in ("context_command", "repo_command", "spec_command", "plan_command", "run_command", "review_command", "delivery_command", "host_command"):
         value = getattr(parsed, key, None)
         if value:
             command_parts.append(value)
@@ -120,7 +122,37 @@ def _measure_cli(parsed, result: dict, result_code: str, started: float, stdout_
         "input_bytes": input_bytes,
         "output_bytes": stdout_bytes,
     }
-    record_offload(Path(root_value), measurement)
+    measurement["argv"] = _measured_argv(parsed)
+    measurement["ts"] = _stop_now()
+    if stop:
+        measurement.update(reason_code=stop["reason_code"], recovery=stop["recovery"])
+    record_offload(Path(root_value), measurement)  # a refusal's row carries its code and recovery: that row is the stop
+
+
+def _stop_now() -> str:
+    from workflow_lib.stop_taxonomy import now
+    return now()
+
+
+def _measured_argv(parsed) -> list:
+    """The command line as given, without inline JSON or secret values (a path to an input file stays, its content never)."""
+    from workflow_lib.stop_taxonomy import safe_argv
+    return safe_argv(getattr(parsed, "measured_argv", None) or [])
+
+
+def _stop_facts(parsed, result) -> dict | None:
+    """A refusal or a blocked decision names its code and the recovery it printed; anything else is not a stop."""
+    if not parsed or not isinstance(result, dict):
+        return None
+    if isinstance(result.get("error"), str):
+        code = result["error"]
+    elif "blocked" in (result.get("status"), result.get("kind")) and isinstance(result.get("reason_code"), str):
+        code = result["reason_code"]
+    else:
+        return None
+    recovery = result.get("recovery")
+    return {"reason_code": code, "recovery": recovery if isinstance(recovery, list) else []}
+
 
 
 def _input_bytes(parsed) -> int:
@@ -390,6 +422,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     try:
         parsed = parser.parse_args(argv)
+        parsed.measured_argv = list(sys.argv[1:] if argv is None else argv)
         from workflow_lib.store import HOST_CONTEXT
         HOST_CONTEXT.set(None)
         try:
@@ -979,7 +1012,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("select a supported command")
         result = _decorate_blocked(result, parsed, argv)
     except _OperationReplay as exc:
-        result = exc.result
+        result = _decorate_blocked(exc.result, parsed, argv)  # a replayed blocked decision names its recovery too (AUT-9)
     except WorkflowError as exc:
         code = "error"
         result = _refusal(exc, parsed, argv)

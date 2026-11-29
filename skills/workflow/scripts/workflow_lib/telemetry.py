@@ -11,31 +11,35 @@ from .utf8_io import warn_utf8
 REQUIRED = {"operation_id", "operation", "duration_ms", "result", "input_bytes", "output_bytes"}
 
 
+def locked_append(root: Path, log_name: str, lock_name: str, entry: dict) -> dict:
+    """Append one JSON line under an exclusive lock; a repeated ``operation_id`` is not written twice."""
+    root.mkdir(parents=True, exist_ok=True)
+    log_path = root / log_name
+    lock_path = root / lock_name
+    with lock_path.open("a+") as lock, exclusive_file(lock):
+        if log_path.exists() and entry.get("operation_id") is not None:
+            for line in log_path.read_text(encoding="utf-8").splitlines():
+                if json.loads(line).get("operation_id") == entry["operation_id"]:
+                    return {"recorded": True, "duplicate": True}
+        with log_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+    return {"recorded": True, "duplicate": False}
+
+
 def record_offload(root: Path, measurement: dict) -> dict:
     """Append one measurement without changing the operation's result on failure."""
     try:
         if not isinstance(measurement, dict) or not REQUIRED.issubset(measurement):
             return {"recorded": False, "gap": "invalid_measurement"}
         entry = {key: measurement[key] for key in REQUIRED}
-        for key in ("run_id", "attempt_id", "work_item", "stage", "model"):
+        for key in ("run_id", "attempt_id", "work_item", "stage", "model", "argv", "reason_code", "recovery", "ts"):
             if measurement.get(key) is not None:
                 entry[key] = measurement[key]
         if any(not isinstance(entry[key], int) or entry[key] < 0 for key in ("duration_ms", "input_bytes", "output_bytes")):
             return {"recorded": False, "gap": "invalid_measurement"}
-        root = Path(root)
-        root.mkdir(parents=True, exist_ok=True)
-        log_path = root / "offload.jsonl"
-        lock_path = root / ".offload.lock"
-        with lock_path.open("a+") as lock, exclusive_file(lock):
-            if log_path.exists():
-                for line in log_path.read_text(encoding="utf-8").splitlines():
-                    if json.loads(line).get("operation_id") == entry["operation_id"]:
-                        return {"recorded": True, "duplicate": True}
-            with log_path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(entry, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-        return {"recorded": True, "duplicate": False}
+        return locked_append(Path(root), "offload.jsonl", ".offload.lock", entry)
     except Exception as exc:  # telemetry never masks the measured operation
         warn_utf8(f"devflow: warning: offload telemetry gap: {exc}")
         return {"recorded": False, "gap": str(exc)}

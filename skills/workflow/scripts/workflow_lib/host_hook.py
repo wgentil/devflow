@@ -18,7 +18,25 @@ def evaluate(project_dir, session_id, event, task_id=None):
     result=_evaluate(project_dir,session_id,event,task_id,notes)
     result=_with_recovery(result,notes['context'])
     if notes.get('advisory') and isinstance(result,dict):result={**result,'advisory':notes['advisory']}
+    _record_stops(result,notes['context'])
     return result
+
+
+def _record_stops(result, context):
+    """AUT-10: a block and an advisory append a stop record to the control root's stops log. Best effort: a hook never
+    fails, blocks or waits on its own telemetry."""
+    try:
+        if not isinstance(result,dict) or not context.get('root'):return
+        from .stop_taxonomy import record_stop
+        from pathlib import Path
+        base={'source':'hook','run_id':context.get('run_id'),'binding_id':context.get('binding_id')}
+        if result.get('status')=='block':
+            recovery=result.get('recovery')
+            record_stop(Path(context['root']),{**base,'reason_code':result.get('reason_code') or 'HOST_CHECK_FAILED',
+                'recovery':recovery if isinstance(recovery,list) else []})
+        if result.get('advisory'):
+            record_stop(Path(context['root']),{**base,'kind':'advisory','reason_code':'SETTINGS_ADVISORY','recovery':[]})
+    except Exception:pass
 
 
 def _with_recovery(result, context):

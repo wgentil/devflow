@@ -1,0 +1,2 @@
+{"operation_id": "op-13", "reason_code": "DELIVERY_CONFIRMATION", "recovery": [{"argv": ["delivery", "record", "--root", "<root>", "--run-id", "run-acc-1"], "decision": "delivery-approval", "kind": "human-decision"}], "run_id": "run-acc-1", "source": "delivery", "ts": "2026-11-28T10:13:00.000000Z"}
+{"kind": "advisory", "reason_code": "SETTINGS_ADVISORY", "recovery": [], "run_id": "run-acc-1", "source": "hook", "ts": "2026-11-28T10:00:30.000000Z"}
