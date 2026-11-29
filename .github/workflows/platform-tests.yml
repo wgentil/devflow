@@ -18,7 +18,7 @@ jobs:
       - name: Reject undefined names
         run: python scripts/check_undefined_names.py skills scripts tests
   python:
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 180 || 90 }}
     strategy:
       fail-fast: false
       matrix:
