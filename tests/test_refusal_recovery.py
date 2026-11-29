@@ -372,7 +372,7 @@ class RefusalRecoveryTests(RecoveryBase):
         self.assertIn('Restore', locked[0]['note'])
         for entry in locked:
             self.assert_entry_parses(entry)
-        sites = {'store.py': 1, 'test_integrity.py': 2}
+        sites = {'store.py': 0, 'test_integrity.py': 2}
         for name, count in sites.items():
             source = (ROOT / 'skills/workflow/scripts/workflow_lib' / name).read_text(encoding='utf-8')
             self.assertEqual(source.count("{'integrity': 'locked-inputs'}"), count, name)

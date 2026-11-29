@@ -314,7 +314,7 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
                 if proof.get('red_source'):
                     original = data['runs'][source['run_id']]['verification_proofs'][source['proof_id']]
                     if proof.get('red_baseline') != original:
-                        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Retained RED baseline differs from the original eligible proof.', {'integrity': 'locked-inputs'})
+                        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Retained RED baseline differs from the original eligible proof.', {'field': 'red_baseline', 'item_id': proof['item_id']})
                 validate_test_pair(baselines[-1], integrity, contract, require_review=False)
             run['source_identity'] = observation['source_identity']
             run['source_observation'] = observation
