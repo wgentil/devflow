@@ -288,9 +288,9 @@ class VerifyArgvTests(unittest.TestCase):
                         ["uv", "run", "--with", "pytest", "--isolated", "pytest"]):
             self.assertIsNone(forbidden_interpreter(command), command)
         self.update_run(verify_interpreter_allow=["env -S"])
-        # env -S reads backslashes as escape sequences (a Windows path's `\h` is "invalid sequence"); single quotes keep
-        # each path literal on every platform.
-        split = f"'{sys.executable}' '{self.reporter}' failed"
+        # GNU env -S reads backslashes as escape sequences even inside single quotes (Windows CI: "invalid sequence '\h'
+        # in -S"), so the split string uses forward-slash paths, which Windows accepts; quotes keep spaces literal.
+        split = f"'{Path(sys.executable).as_posix()}' '{self.reporter.as_posix()}' failed"
         split_result = self.capture("RED", ["env", "-S", split, "test_target.py"])
         self.assertTrue(split_result["passed"], self.describe(split_result))
         from workflow_lib.subprocess_env import validate_interpreter_allow
