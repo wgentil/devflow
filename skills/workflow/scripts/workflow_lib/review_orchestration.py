@@ -116,8 +116,10 @@ def _proofs(subject,scope,phase,worker=None):
                 if proof.get('id') not in worker.get('baseline_proof_ids',[]):continue
             elif proof.get('source_identity')!=subject.get('source_identity') and proof.get('id') not in ((_active_cycle(subject) or {}).get('carried_baseline_ids',[])):continue
             integrity=proof.get('integrity',{});contract=integrity.get('contract',{});targets=contract.get('targets',[])
-            from .clarifications import clarification_binding
-            if contract.get('clarification_binding')!=clarification_binding(subject,{'item_id':item} if item else {}):continue
+            from .clarifications import clarification_binding,verification_clarification_binding
+            # An item RED binds the verification projection (AL3); a session RED keeps the full session binding.
+            bind=verification_clarification_binding if item else clarification_binding
+            if contract.get('clarification_binding')!=bind(subject,{'item_id':item} if item else {}):continue
             if item and contract.get('spec_hash')!=subject.get('plan',{}).get('spec_hash'):continue
             if not item and contract.get('session_contract_hash')!=subject.get('review_contract_hash'):continue
             if not targets or not any(integrity.get('outcomes',{}).get(t)=='failed' and integrity.get('classification',{}).get(t)=='assertion' for t in targets):continue

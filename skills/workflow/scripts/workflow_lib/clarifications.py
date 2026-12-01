@@ -90,6 +90,24 @@ def clarification_binding(subject: dict, scope: dict) -> str:
     return digest({row['id']: row for row in current_questions(subject, scope)})
 
 
+def verification_clarification_binding(subject: dict, scope: dict) -> str:
+    """The question binding of an item's RED/GREEN verification contract (D12, ruling AL3).
+
+    A question answered material=false is left out: such an answer changes no test path, target id, test bytes, runner,
+    argv or verification input, and each of those is bound in the contract on its own, so a change to any of them still
+    changes the contract. A pending question, a material answer and a reopened question stay in, so each of them still
+    changes the contract and still needs a new RED."""
+    from .document_units import digest
+    rows = {}
+    for row in current_questions(subject, scope):
+        answer = row.get('answer') if isinstance(row.get('answer'), dict) else {}
+        if (row.get('status') == 'answered' and answer.get('question_version') == row.get('version')
+                and answer.get('material') is False):
+            continue
+        rows[row['id']] = row
+    return digest(rows)
+
+
 def clarification_blockers(subject: dict, scope: dict) -> list[dict]:
     blockers = []
     authority_key, authority_hash = authority_binding(subject)

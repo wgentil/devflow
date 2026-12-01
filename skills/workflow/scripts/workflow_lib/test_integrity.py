@@ -73,11 +73,11 @@ def verification_integrity_contract(subject: dict, item: dict, input_hashes: dic
     authority = item.get('requirement_ids')
     if not subject.get('plan', {}).get('spec_hash') or not isinstance(authority, list) or not authority:
         raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Approved specification and requirement authority required before runtime capture.', {'item_id': item['id'], 'contract': 'authority'})
-    from .clarifications import clarification_binding
+    from .clarifications import verification_clarification_binding
     from .document_units import digest
     return {**({'test_extension_hash':extension['extension_hash']} if extension else {}),'schema_version': 2, 'targets': sorted(set(targets)), 'input_hashes': input_hashes,
             'tool': list(argv), 'report_format': report_format, 'input_bindings': input_bindings,
             'oracle_authority': [{'spec_hash': subject['plan']['spec_hash'], 'requirement_id': rid} for rid in authority],
-            'clarification_binding': clarification_binding(subject, {'item_id': item['id']}),
+            'clarification_binding': verification_clarification_binding(subject, {'item_id': item['id']}),
             'spec_hash': subject['plan']['spec_hash'], 'item_id': item['id'], 'item_contract_hash': digest(item),
             **({'protection_context_hash': digest(protection_receipts)} if protection_receipts is not None else {})}
