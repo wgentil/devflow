@@ -433,7 +433,10 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
                 sources = [source_run['verification_proofs'][red_source['proof_id']]]
                 from copy import deepcopy
                 proof['red_baseline'] = deepcopy(sources[0])
-            if not sources: raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Linked versioned RED proof required.', {'item_id': item_id})
+            if not sources:
+                from .test_integrity import LINKED_RED_MISSING_BLOCKER  # AL4: no RED for the current contract
+                raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Linked versioned RED proof required.',
+                                    {'item_id': item_id, 'blocker_ids': [LINKED_RED_MISSING_BLOCKER, 'item:' + item_id]})
             baseline = sources[-1].get('integrity')
             if not isinstance(baseline, dict): raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Versioned RED evidence required; legacy execution cannot be relabeled.', {'item_id': item_id})
             integrity['baseline_source'] = baseline['source_identity']

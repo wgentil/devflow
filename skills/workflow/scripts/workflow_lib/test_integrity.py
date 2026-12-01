@@ -3,6 +3,8 @@ import json
 from .store import WorkflowError
 
 CONTRACT_MISMATCH_BLOCKER = 'test-integrity:red-green-contract-mismatch'
+# AL4: GREEN found no RED proof of the attempt under the current contract (evidence.py).
+LINKED_RED_MISSING_BLOCKER = 'test-integrity:linked-red-missing'
 # D12, AL3: the question binding a new item verification contract carries (see clarifications.verification_clarification_binding).
 CLARIFICATION_BINDING_KIND = 'verification'
 

@@ -33,8 +33,10 @@ exactly one class.
      `GATE_RUNNER_UNRESOLVED`, `GATE_RUNNER_HASH_DIFFERS`, `PROTECTED_PATHS_UNCOMMITTED`, `RUNNER_REPORT_UNSTRUCTURED`;
      plus `EFFECT_LIMITS_MISSING`, `EFFECT_BLOCKED`, `INVALID_GATE_ENV_ALLOW` and `GATE_ENV_NOT_ALLOWED`), which after
      run start is a late-prerequisite surprise by definition, and (ruling AL2) `TEST_INTEGRITY_BLOCKED` for a RED/GREEN
-     contract mismatch (blocker `test-integrity:red-green-contract-mismatch`): once the implementation is committed only
-     a manufactured RED can meet it. A `TEST_INTEGRITY_BLOCKED` row without blocker IDs fails closed.
+     contract mismatch (blocker `test-integrity:red-green-contract-mismatch`) and (ruling AL4) for a GREEN with no RED
+     under the current contract ("Linked versioned RED proof required.", blocker `test-integrity:linked-red-missing`):
+     once the implementation is committed only a manufactured RED can meet either. A `TEST_INTEGRITY_BLOCKED` row without
+     blocker IDs fails closed.
 
   The report lists each agent-recovered stop with its code and the command that resolved it (`resolved_by`). A human
   refusal is agent-recovered when the same action (below) later succeeds and no decision record resolves it.

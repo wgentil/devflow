@@ -87,6 +87,19 @@ class AgentRecovered(unittest.TestCase):
         later = [call(['run', 'next'] + ROOT_ARG), call(['review', 'package'] + ROOT_ARG + ['--role', 'item'])]
         self.assertEqual(classify_stop(stop, later)['class'], 'defect')
 
+    def test_a_missing_linked_red_then_red_then_green_is_a_defect(self):
+        # AL4: evidence.py's "Linked versioned RED proof required." means no RED for the current contract; like AL2,
+        # only a manufactured RED can meet it once the implementation is committed.
+        from workflow_lib import evidence
+        import inspect
+        self.assertTrue('LINKED_RED_MISSING_BLOCKER' in inspect.getsource(evidence), 'evidence.py names the refusal')
+        from workflow_lib.test_integrity import LINKED_RED_MISSING_BLOCKER
+        details = {'item_id': 'W1', 'blocker_ids': [LINKED_RED_MISSING_BLOCKER, 'item:W1']}
+        stop = stop_row('TEST_INTEGRITY_BLOCKED', details, GREEN)
+        self.assertIn(LINKED_RED_MISSING_BLOCKER, stop['blocker_ids'])
+        self.assertTrue(stop['recovery'])
+        self.assertEqual(classify_stop(stop, [call(RED), call(GREEN[:-1] + ['g2'])])['class'], 'defect')
+
     def test_an_old_test_integrity_row_without_blocker_ids_fails_closed(self):
         stop = stop_row('TEST_INTEGRITY_BLOCKED', mismatch_details(), GREEN)
         stop.pop('blocker_ids')

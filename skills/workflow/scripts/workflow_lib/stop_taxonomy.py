@@ -17,8 +17,9 @@ Agent-recovered (ruling AL1). A non-human refusal R is agent-recovered only when
    even when the in-run recovery covers them; a run restart (a recovery that starts a new run, a later ``run discard``);
    ``PREFLIGHT_CODES``, every code the AUT-4 run-start preflight surfaces before item work, which after run start is a
    late-prerequisite surprise by definition; and, by ruling AL2, ``TEST_INTEGRITY_BLOCKED`` for a RED/GREEN contract
-   mismatch (``CONTRACT_MISMATCH_BLOCKER``; a row with no blocker ids fails closed), because once the implementation is
-   committed only a manufactured RED can meet it.
+   mismatch (``CONTRACT_MISMATCH_BLOCKER``) and, by ruling AL4, for a GREEN with no RED under the current contract
+   (``LINKED_RED_MISSING_BLOCKER``; a row with no blocker ids fails closed), because once the implementation is
+   committed only a manufactured RED can meet either.
 
 Otherwise R is classified as before: a defect of kind ``_defect_kind``. The report lists every agent-recovered stop with
 its code and the command that resolved it (``resolved_by``).
@@ -287,7 +288,7 @@ def _preflight_codes() -> frozenset:
 
 PREFLIGHT_CODES = _preflight_codes()
 ALWAYS_DEFECT_CODES = frozenset({'WORKER_BACKEND_CHANGED', 'GATE_RUNNER_CHANGED', 'RUN_RESTARTED', 'RUN_DISCARDED'}) | PREFLIGHT_CODES
-from .test_integrity import CONTRACT_MISMATCH_BLOCKER  # noqa: E402  (AL2: the RED/GREEN contract-equality refusal)
+from .test_integrity import CONTRACT_MISMATCH_BLOCKER, LINKED_RED_MISSING_BLOCKER  # noqa: E402  (AL2, AL4)
 SUBJECT_IDENTITY_FLAGS = ('--item', '--attempt-id', '--perspective', '--package-hash')
 
 
@@ -298,7 +299,8 @@ def always_defect(stop: dict, entries: list, later: list) -> bool:
         return True
     if code == 'TEST_INTEGRITY_BLOCKED':
         blockers = stop.get('blocker_ids')
-        if not isinstance(blockers, list) or not blockers or CONTRACT_MISMATCH_BLOCKER in blockers:
+        if (not isinstance(blockers, list) or not blockers or CONTRACT_MISMATCH_BLOCKER in blockers
+                or LINKED_RED_MISSING_BLOCKER in blockers):
             return True  # a row that cannot say which integrity gate fired fails closed
     return _defect_kind(stop, entries, later) == 'run-restart'
 

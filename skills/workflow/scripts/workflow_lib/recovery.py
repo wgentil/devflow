@@ -700,7 +700,7 @@ SCOPE_FIELDS = {'run': ('run_id',), 'proof': ('item_id', 'run_id'), 'repair': ('
 BLOCKER_FIELDS = {code: tuple(getattr(builder, 'ids', ())) or SCOPE_FIELDS.get(getattr(builder, 'scope', None), ())
                   for code, builder in RECOVERY.items()}
 BLOCKER_FIELDS.update({
-    'TEST_INTEGRITY_BLOCKED': ('field', 'item_id'),
+    'TEST_INTEGRITY_BLOCKED': ('field', 'item_id', 'blocker_ids'),  # blocker_ids: a refusal that names its gate (AL2, AL4)
     'PROTECTED_CHANGE_BLOCKED': ('changed_paths', 'observation_hash', 'protected_content_hash'),
     'GATE_RUNNER_CHANGED': ('gate_ids',),
     'REVIEW_AUTHORIZATION_BLOCKED': ('run_id',),

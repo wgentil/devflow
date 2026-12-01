@@ -89,6 +89,8 @@ class NonMaterialAnswer(unittest.TestCase):
             self.capture('GREEN')
         self.assertEqual((caught.exception.code, caught.exception.message),
                          ('TEST_INTEGRITY_BLOCKED', 'Linked versioned RED proof required.'))
+        from workflow_lib.test_integrity import LINKED_RED_MISSING_BLOCKER
+        self.assertIn(LINKED_RED_MISSING_BLOCKER, caught.exception.details['blocker_ids'])  # AL4
 
     def test_red_then_a_non_material_answer_and_a_test_byte_change_then_green_refuses(self):
         self.capture('RED')
