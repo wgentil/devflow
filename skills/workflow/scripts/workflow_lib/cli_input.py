@@ -111,11 +111,18 @@ def input_refusal(exc, argv, option):
     given = [str(a) for a in argv]
     label = option or ('an inline JSON argument' if exc.inline else 'an input file')
     expects = INLINE_EXPECTS if exc.inline else RELEASE_EXPECTS if option == '--loaded-release' else EXPECTS
-    shown = exc.value if len(exc.value) <= SHOWN else exc.value[:SHOWN] + '...'
+    # Inline text is never echoed (it can hold an authorization or provenance); only its size is named.
+    shown = f'<{len(exc.value)} characters of inline JSON>' if exc.inline else (
+        exc.value if len(exc.value) <= SHOWN else exc.value[:SHOWN] + '...')
     reason = 'it is not valid JSON' if exc.inline else REASONS[exc.reason]
-    message = f"{label} {shown!r}: {reason}. {label} expects {expects}. ({exc})"
+    message = f"{label} {shown!r}: {reason}. {label} expects {expects}. ({'JSON parse error' if exc.inline else exc})"
     details = {'option': option, 'value': shown, 'reason': exc.reason, 'expects': expects}
-    if option is None:
+    if exc.inline:
+        from .stop_taxonomy import safe_argv
+        again = _replace_value(safe_argv(given), option, '<json-value>') if option else safe_argv(given)
+        details['recovery'] = [command(again, {option or 'arguments': {'needs': expects}},
+                                       note=f'Write {option or "the inline JSON argument"} as one valid JSON value, then run this again.')]
+    elif option is None:
         details['recovery'] = [command(given, {'arguments': {'fix': expects}}, note='Correct the input that failed.')]
     elif option == '--loaded-release':
         again = _replace_value(given, option, 'release.json')

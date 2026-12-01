@@ -664,6 +664,7 @@ register({
     'SESSION_EXISTS': steps(step(SESSION_STATUS, {}, 'The session exists: read it instead of starting it again.', then=None)),
     'INVALID_OPERATION_ID': steps(rerun({'--operation-id': {'needs': 'a bounded operation id (letters, digits, dot, dash, colon)'}})),
     'EFFECT_BLOCKED': effect_blocked,
+    'REVIEW_DISPATCH_BLOCKED': steps(step(STATUS, {}, 'Dispatch is blocked ({reason_code}) and no recovery is registered for that block: read the run and report it.', then=None)),
     'REVIEW_PREPARATION_CHANGED': preparation_changed,
     'EFFECT_LIMITS_MISSING': steps(_EFFECT_LIMITS),
     'EFFECT_ALREADY_CLAIMED': steps(RECONCILE_TOOL),

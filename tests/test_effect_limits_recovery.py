@@ -74,6 +74,21 @@ class EffectLimitsRecovery(unittest.TestCase):
             self.assertEqual(result['effect_limits_pending']['recovery'][0]['decision'], 'effect-limits-approval')
             self.assertEqual(result['effect_limits_pending']['recovery'][0]['argv'][:2], ['enforcement', 'configure-effects'])
 
+    def test_run_start_reports_pending_limits_beside_an_ok_preflight(self):
+        import test_run_preflight as fixtures
+        case = fixtures.PreflightTests('test_run_start_without_declared_commands_is_ok')
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        self.addCleanup(case.temp.cleanup)
+        case.seed([fixtures.declared('W1', 'R1', 'tests/test_a.py'), fixtures.declared('W2', 'R2', 'tests/test_b.py'),
+                   fixtures.declared('W3', 'R3', 'tests/test_c.py')])
+        started = case.cli('run', 'start', '--root', case.control, '--run-id', 'r1')
+        self.assertEqual(started['preflight'], {'status': 'ok', 'problems': []})
+        pending = started['effect_limits_pending']
+        self.assertEqual(pending['code'], 'EFFECT_LIMITS_MISSING')
+        self.assertEqual(pending['recovery'][0]['decision'], 'effect-limits-approval')
+        self.assertEqual(pending['recovery'][0]['argv'][:2], ['enforcement', 'configure-effects'])
+
 
 if __name__ == '__main__':
     unittest.main()

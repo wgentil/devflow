@@ -534,6 +534,18 @@ class InputFileRefusalTests(RecoveryBase):
         for entry in error['recovery']:
             assert_entry_parses(self, entry)
 
+    def test_a_malformed_inline_argument_is_never_echoed(self):
+        secret = 'sk-secret-value-1234'
+        error = self.refusal('build', 'verify', '--root', '/control', '--run-id', 'run', '--attempt-id', 'a1', '--phase', 'red',
+                             '--argv-json', '[' + secret, '--env-allow-json', '{"TOKEN": "' + secret + '"}', '--test-path', 't.py',
+                             '--target-id', 'T1', '--operation-id', 'op')
+        self.assertNotIn(secret, json.dumps(error))
+        self.assertEqual(error['recovery'][0]['argv'][error['recovery'][0]['argv'].index('--argv-json') + 1], '<json-value>')
+        self.assertEqual(error['option'], '--argv-json')
+        self.assertTrue(error['blocker_ids'])
+        for entry in error['recovery']:
+            assert_entry_parses(self, entry)
+
     def test_every_registered_json_option_goes_through_the_named_refusal(self):
         """Walk the argparse tree: each registered destination is a real option, each source call site is registered, and
         a missing path for each one gets the named refusal, so a caller that bypasses the boundary fails here."""
