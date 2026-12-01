@@ -294,7 +294,7 @@ for unknown impact), `source_identity` and `spec_hash`. Answers need `id`,
 `question_version`, `answer`, `actor_id`, `spec_hash`, explicit boolean `material`
 to unblock work, and `provenance` with `kind: user-message` and actual message `ref`.
 
-Protection inventory capture requires exact governing-inventory approval. Proposals
+Protection inventory capture requires exact governing-inventory approval. The acceptance report counts it as one human approval under `(run)` for each protected repository, derived from the run's `protected_inventories` ([autonomy acceptance](autonomy-acceptance.md)). Proposals
 capture actual current observations; approval names `repo_id`, `observation_hash`,
 reason and user-message provenance. `extend-effects` names `previous_policy_hash`,
 a complete replacement `policy` and actual authorization. These developer records

@@ -37,9 +37,14 @@ limit. A hook stop recorded before its run was known is listed with `unattribute
 - A second run started in the root, a discarded run, and any restart without a human specification approval before it
   are `run-restart` defects; with one they are listed under `deviations`.
 - Human approvals count per decision: refusals repeated before the decision is recorded are one approval. Run-level
-  decisions (specification, reviewer authorization, limit override, delivery) count under `(run)`.
+  decisions (specification, reviewer authorization, limit override, governing-inventory authorization, delivery) count under `(run)`.
 - Task 27 checks: pre-flight and argument-parse refusals are never recorded, so scan the transcript for them; the
   approval limits need `"*"` and `"(run)"`.
+- Governing-inventory approvals are derived like delivery: each repository in the run's `protected_inventories` is one
+  `protection-inventory-approval` (code `PROTECTION_INVENTORY_BLOCKED`) under `(run)`, marked
+  `evidence: derived-from-protected-inventory`, whether or not a refusal came first. A `PROTECTION_INVENTORY_BLOCKED`
+  refusal is listed with `counted: false` and is never a second approval. Count it in the approval limits:
+  `(run)` is 3 plus one per protected repository on an enforced run.
 - Delivery approvals are derived, not recorded: each successful `delivery record` (else `pr complete`, never both for one
   outcome) is one `delivery-approval` under `(run)`, marked `evidence: derived-from-delivery-record`, never a defect.
   The operator confirms in the transcript that a person chose the delivery outcome before that call.

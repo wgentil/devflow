@@ -823,5 +823,78 @@ class DeliveryApproval(unittest.TestCase):
         self.assertEqual(self.report()['human_approvals_per_item'], {'(run)': 1})
 
 
+class ProtectionInventoryApproval(unittest.TestCase):
+    """AUT-10 (task 27a, D2): the governing-inventory authorization is a human approval derived from the run's recorded
+    protected inventories, one per repository, whether or not a refusal came first."""
+    PROTECT = ['enforcement', 'protect-inventory', '--root', '/control', '--input', 'inventory.json', '--operation-id', 'inv']
+
+    def make(self, repos=()):
+        from control_store_fixtures import legacy_root
+        from workflow_lib.store import transact
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = legacy_root(Path(temp.name))
+        run = {'status': 'active', 'protected_inventories': {r: {'inventory': {}, 'baseline': {}} for r in repos}}
+        transact(root, 0, 'seed', {'kind': 'fixture', 'payload': {'runs': {RUN: run}}})
+        return root
+
+    def row(self, root, argv, result='ok', n=[0], **extra):
+        from workflow_lib.telemetry import record_offload
+        n[0] += 1
+        record_offload(root, {'operation_id': f'p{n[0]}', 'operation': '.'.join(argv[:2]), 'duration_ms': 1, 'result': result,
+                              'input_bytes': 0, 'output_bytes': 1, 'run_id': RUN, 'argv': argv,
+                              'ts': f'2026-11-28T14:00:{n[0] % 60:02d}.{n[0]:06d}Z', **extra})
+
+    def report(self, root, limits=None):
+        return acceptance_report(root, RUN, approval_limits=limits if limits is not None else {'(run)': 1})
+
+    def approvals(self, report):
+        return [(s['decision'], s['reason_code']) for s in report['stops']
+                if s.get('decision') == 'protection-inventory-approval' and s.get('counted') is not False]
+
+    def test_a_recorded_authorization_without_a_refusal_is_one_approval_under_run(self):
+        root = self.make(['repo-1'])
+        self.row(root, self.PROTECT)
+        report = self.report(root)
+        self.assertEqual(report['human_approvals_per_item'], {'(run)': 1})
+        self.assertEqual(self.approvals(report), [('protection-inventory-approval', 'PROTECTION_INVENTORY_BLOCKED')])
+        self.assertTrue(report['passed'], report)
+
+    def test_a_refusal_followed_by_the_authorization_is_one_approval_not_two(self):
+        root = self.make(['repo-1'])
+        stop = refusal('PROTECTION_INVENTORY_BLOCKED', {}, argv=self.PROTECT)
+        self.row(root, stop['argv'], 'error', reason_code=stop['reason_code'], recovery=stop['recovery'])
+        self.row(root, self.PROTECT)
+        report = self.report(root)
+        self.assertEqual(report['human_approvals_per_item'], {'(run)': 1})
+        self.assertEqual(len(self.approvals(report)), 1)
+        self.assertEqual(report['defects'], [])
+        self.assertTrue(report['passed'], report)
+
+    def test_each_protected_repository_is_one_approval(self):
+        root = self.make(['repo-a', 'repo-b'])
+        report = self.report(root, {'(run)': 2})
+        self.assertEqual(report['human_approvals_per_item'], {'(run)': 2})
+        self.assertEqual(len(self.approvals(report)), 2)
+        self.assertFalse(self.report(root, {'(run)': 1})['passed'])
+
+    def test_a_run_with_no_protected_inventory_counts_none(self):
+        root = self.make([])
+        self.assertEqual(self.report(root)['human_approvals_per_item'], {})
+        self.assertEqual(self.approvals(self.report(root)), [])
+
+    def test_the_report_fails_when_the_limit_is_tighter_than_the_derived_count(self):
+        root = self.make(['repo-1'])
+        report = self.report(root, {'(run)': 0})
+        self.assertEqual(report['approvals_over_limit'], {'(run)': 1})
+        self.assertFalse(report['passed'])
+        self.assertFalse(self.report(root, {})['passed'], 'an uncapped run fails closed')
+
+    def test_the_decision_is_registered_with_its_refusal_code_and_is_run_level(self):
+        from workflow_lib.stop_taxonomy import DERIVED_APPROVALS, RUN_LEVEL
+        self.assertEqual(DERIVED_APPROVALS['protection-inventory-approval'], frozenset({'PROTECTION_INVENTORY_BLOCKED'}))
+        self.assertIn('protection-inventory-approval', RUN_LEVEL)
+
+
 if __name__ == '__main__':
     unittest.main()

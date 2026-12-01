@@ -31,6 +31,13 @@ HUMAN_APPROVALS: dict[str, frozenset[str]] = {
     # Delivery has no refusal: acceptance_report derives this approval from the run's successful delivery record.
     'delivery-approval': frozenset({'DELIVERY_CONFIRMATION'}),
 }
+# Human decisions the report derives from the run's record, never from a stop: the agent asks for them before anything
+# refuses, so no stop is raised. protection-inventory-approval is the exact governing-inventory authorization carried by
+# each recorded `protect-inventory` (the run's `protected_inventories`, one per repository). A PROTECTION_INVENTORY_BLOCKED
+# refusal that precedes it is the same approval, so the refusal is listed but never counted.
+DERIVED_APPROVALS: dict[str, frozenset[str]] = {
+    'protection-inventory-approval': frozenset({'PROTECTION_INVENTORY_BLOCKED'}),
+}
 APPROVAL_KINDS = {'limit-override-approval': 'limit-override', 'amend-item-approval': 'amend-item'}
 # Human decisions the registry has that the AUT-10 list does not. Governing-document content approval belongs to the
 # specification-approval family. The others cannot occur in a clean acceptance run, so they never pass silently.
@@ -45,7 +52,7 @@ APPROVAL_CODES = frozenset({'HUMAN_APPROVAL_REQUIRED', 'HUMAN_APPROVAL_INVALID'}
 SPECIFIC_CODES = frozenset().union(*HUMAN_APPROVALS.values()) - {'HUMAN_APPROVAL_REQUIRED'}
 # Decisions that belong to the run, not to one item; their approvals count under '(run)'.
 RUN_LEVEL = frozenset({'specification-approval', 'document-approval', 'reviewer-authorization', 'limit-override-approval',
-                       'delivery-approval', 'restore-release-files', 'release-refresh-approval', 'repair-limit-reached'})
+                       'delivery-approval', 'protection-inventory-approval', 'restore-release-files', 'release-refresh-approval', 'repair-limit-reached'})
 PLACEHOLDER = re.compile(r'^<[^<>\s]+>$')
 SECRET_FLAG = re.compile(r'(token|secret|password|passwd|credential|api-?key)', re.IGNORECASE)
 
@@ -324,6 +331,9 @@ def classify_stop(stop: dict, later: list, earlier=()) -> dict:
     the run's telemetry before it; it only tells a human re-specification from a bare run restart (PLAN_STALE)."""
     code = stop.get('reason_code')
     entries = _entries(stop)
+    for decision, codes in DERIVED_APPROVALS.items():
+        if code in codes:  # the approval itself is derived from the run's record (acceptance_report); never a defect here
+            return {'class': 'human-approval', 'decision': decision, 'reason_code': code, 'derived': True}
     human = _human(stop, entries)
     if human:
         return human
@@ -431,6 +441,17 @@ def _restarts(root: Path, rows: list, run_id: str) -> tuple:
     return defects, deviations
 
 
+def _protected_repositories(root: Path, run_id: str) -> list:
+    """The repositories whose governing inventory the run recorded as protected (read-only). Unreadable state has none
+    here: `_restarts` already fails the report closed for it."""
+    try:
+        from .store import read_state
+        inventories = read_state(root).get('data', {}).get('runs', {}).get(run_id, {}).get('protected_inventories') or {}
+        return sorted(str(repo) for repo in inventories)
+    except Exception:
+        return []
+
+
 def _delivered(sequence: list) -> list:
     """One row per delivered outcome: each distinct successful `delivery record`, else each successful `pr complete`."""
     records, seen = [], set()
@@ -483,7 +504,9 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
     def record(row, classified, before, attributed):
         entry = {**classified, 'operation_id': row.get('operation_id'), 'source': row.get('source'),
                  'work_item': row.get('work_item'), 'ts': row.get('ts')}
-        if classified['class'] == 'human-approval':
+        if classified['class'] == 'human-approval' and classified.get('derived'):
+            entry['counted'] = False  # counted once per recorded protected inventory, below
+        elif classified['class'] == 'human-approval':
             decision = classified.get('decision')
             item = '(run)' if decision in RUN_LEVEL or not row.get('work_item') else row['work_item']
             key = (decision, row.get('reason_code'), item, _subject(row, _entries(row), decision in RUN_LEVEL))
@@ -518,6 +541,11 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
                  'evidence': 'derived-from-delivery-record', 'operation_id': row.get('operation_id'), 'source': 'cli',
                  'work_item': None, 'ts': row.get('ts')}
         stops.append(entry)
+        per_item['(run)'] = per_item.get('(run)', 0) + 1
+    for repo_id in _protected_repositories(root, run_id):
+        stops.append({'class': 'human-approval', 'decision': 'protection-inventory-approval',
+                      'reason_code': 'PROTECTION_INVENTORY_BLOCKED', 'evidence': 'derived-from-protected-inventory',
+                      'repo_id': repo_id, 'operation_id': None, 'source': 'state', 'work_item': None, 'ts': None})
         per_item['(run)'] = per_item.get('(run)', 0) + 1
     more_defects, more_deviations = _restarts(root, rows, run_id)
     defects += more_defects
