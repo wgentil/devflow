@@ -51,7 +51,12 @@ def _commit(root: Path, version: int, operation_id: str, event: dict) -> dict:
 
 
 def _operation_id(parsed, fallback: str) -> str:
-    return getattr(parsed, "operation_id", None) or fallback
+    chosen = getattr(parsed, "operation_id", None) or fallback
+    try:
+        parsed.journal_operation_id = chosen  # the measurement row carries the id the journal event got (AUT-10 ordering)
+    except AttributeError:
+        pass
+    return chosen
 
 
 class _OperationReplay(Exception):
@@ -112,7 +117,7 @@ def _measure_cli(parsed, result: dict, result_code: str, started: float, stdout_
     if not work_item and result.get("work_items") and len(result["work_items"]) == 1:
         work_item = result["work_items"][0].get("id")
     measurement = {
-        "operation_id": getattr(parsed, "operation_id", None) or uuid4().hex,
+        "operation_id": getattr(parsed, "operation_id", None) or getattr(parsed, "journal_operation_id", None) or uuid4().hex,
         "operation": operation,
         "run_id": _resolve_run_id(parsed, result),
         "attempt_id": attempt_id,
