@@ -78,6 +78,8 @@ class NonMaterialAnswer(unittest.TestCase):
         green = self.capture('GREEN')
         self.assertEqual(green['integrity']['baseline_source'], red['source_identity'])
         self.assertEqual(green['integrity']['contract'], red['integrity']['contract'])
+        self.assertEqual(red['integrity']['contract']['clarification_binding_kind'], 'verification')
+        read_state(self.root)  # the journal replays both proofs
 
     def test_red_then_a_material_answer_then_green_refuses_as_before(self):
         self.capture('RED')
@@ -103,6 +105,33 @@ class NonMaterialAnswer(unittest.TestCase):
         self.assertEqual(refused, self.BYTE_CHANGE_REFUSAL)
 
     BYTE_CHANGE_REFUSAL = ('PROTECTED_CHANGE_BLOCKED', 'Exact protected-change approval and independent review required.')
+
+
+class ReplayOfEarlierProofs(unittest.TestCase):
+    """A proof recorded before AL3 carries the full question binding and no binding kind: its journal still replays."""
+
+    def test_a_red_recorded_with_the_full_binding_after_a_non_material_answer_still_replays(self):
+        from unittest import mock
+        import test_evidence
+        from workflow_lib import clarifications
+        original = test_evidence.EvidenceTests.setUp
+        with mock.patch.object(test_evidence.EvidenceTests, 'setUp', lambda owned: original(owned, legacy=True)):
+            case = NonMaterialAnswer('test_red_then_a_non_material_answer_then_green_needs_no_new_red')
+            case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.ask_and_answer(False)
+        from workflow_lib import test_integrity
+        with mock.patch.object(test_integrity, 'CLARIFICATION_BINDING_KIND', None):  # the contract as recorded before AL3
+            red = case.capture('RED')
+        contract = red['integrity']['contract']
+        self.assertNotIn('clarification_binding_kind', contract)
+        run = read_state(case.root)['data']['runs']['run-1']  # replays every event, the RED among them
+        self.assertEqual(contract['clarification_binding'], clarifications.clarification_binding(run, {'item_id': 'W1'}))
+        # A new contract binds the projection, so the earlier RED is not this GREEN's baseline: one new RED is needed.
+        case.implement()
+        with self.assertRaises(WorkflowError) as caught:
+            case.capture('GREEN')
+        self.assertEqual(caught.exception.message, 'Linked versioned RED proof required.')
 
 
 class NonMaterialAnswerUnprotectedTest(NonMaterialAnswer):

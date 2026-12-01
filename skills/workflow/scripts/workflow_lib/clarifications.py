@@ -108,6 +108,12 @@ def verification_clarification_binding(subject: dict, scope: dict) -> str:
     return digest(rows)
 
 
+def clarification_binding_for(subject: dict, scope: dict, kind) -> str:
+    """The binding a verification contract of ``kind`` carries: the AL3 projection for 'verification', else (a contract
+    recorded before AL3) the full question binding."""
+    return verification_clarification_binding(subject, scope) if kind == 'verification' else clarification_binding(subject, scope)
+
+
 def clarification_blockers(subject: dict, scope: dict) -> list[dict]:
     blockers = []
     authority_key, authority_hash = authority_binding(subject)

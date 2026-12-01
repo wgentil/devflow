@@ -3,6 +3,8 @@ import json
 from .store import WorkflowError
 
 CONTRACT_MISMATCH_BLOCKER = 'test-integrity:red-green-contract-mismatch'
+# D12, AL3: the question binding a new item verification contract carries (see clarifications.verification_clarification_binding).
+CLARIFICATION_BINDING_KIND = 'verification'
 
 
 def parse_test_evidence(stdout: str, stderr: str, report_format: str, *, governing_receipt: dict | None = None) -> dict:
@@ -53,7 +55,9 @@ def validate_test_pair(red: dict, green: dict, contract: dict, *, require_review
     return {'passed': True, 'baseline_source': red['source_identity'], 'source_identity': green['source_identity']}
 
 
-def verification_integrity_contract(subject: dict, item: dict, input_hashes: dict, targets: list[str], argv: list[str], report_format: str, input_bindings: dict | None = None, protection_receipts: dict | None = None) -> dict:
+def verification_integrity_contract(subject: dict, item: dict, input_hashes: dict, targets: list[str], argv: list[str], report_format: str, input_bindings: dict | None = None, protection_receipts: dict | None = None, *, recorded: dict | None = None) -> dict:
+    """``recorded``: the contract of a proof being replayed. One recorded before AL3 (no ``clarification_binding_kind``) is
+    checked against the full question binding it was made with; every new contract binds the verification projection."""
     from .test_extensions import current_extension
     extension=current_extension(subject,item) if subject.get('test_extensions',{}).get(item['id']) else None
     declared = item.get('verification_inputs')
@@ -73,11 +77,13 @@ def verification_integrity_contract(subject: dict, item: dict, input_hashes: dic
     authority = item.get('requirement_ids')
     if not subject.get('plan', {}).get('spec_hash') or not isinstance(authority, list) or not authority:
         raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Approved specification and requirement authority required before runtime capture.', {'item_id': item['id'], 'contract': 'authority'})
-    from .clarifications import verification_clarification_binding
+    from .clarifications import clarification_binding_for
     from .document_units import digest
+    kind = CLARIFICATION_BINDING_KIND if recorded is None else (recorded or {}).get('clarification_binding_kind')
     return {**({'test_extension_hash':extension['extension_hash']} if extension else {}),'schema_version': 2, 'targets': sorted(set(targets)), 'input_hashes': input_hashes,
             'tool': list(argv), 'report_format': report_format, 'input_bindings': input_bindings,
             'oracle_authority': [{'spec_hash': subject['plan']['spec_hash'], 'requirement_id': rid} for rid in authority],
-            'clarification_binding': verification_clarification_binding(subject, {'item_id': item['id']}),
+            'clarification_binding': clarification_binding_for(subject, {'item_id': item['id']}, kind),
+            **({'clarification_binding_kind': kind} if kind else {}),
             'spec_hash': subject['plan']['spec_hash'], 'item_id': item['id'], 'item_contract_hash': digest(item),
             **({'protection_context_hash': digest(protection_receipts)} if protection_receipts is not None else {})}

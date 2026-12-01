@@ -1,7 +1,7 @@
 """Independent review of actual runtime proof, without an extra pre-test review round."""
 from .store import WorkflowError
 from .document_units import digest
-from .clarifications import verification_clarification_binding
+from .clarifications import clarification_binding_for
 from .test_integrity import validate_test_pair
 
 
@@ -63,7 +63,7 @@ def validate_oracle_acceptance(subject: dict, package: dict, review: dict) -> di
         _require(oracle.get('input_hashes') == contract.get('input_hashes')
                  and set(oracle.get('target_ids', [])) == set(contract.get('targets', []))
                  and oracle.get('clarification_binding') == contract.get('clarification_binding')
-                 == verification_clarification_binding(subject, {'item_id': item_id}), 'Exact inputs, targets and user-answer versions required.')
+                 == clarification_binding_for(subject, {'item_id': item_id}, contract.get('clarification_binding_kind')), 'Exact inputs, targets and user-answer versions required.')
         authorities = {'spec:' + row['spec_hash'] + '#' + row['requirement_id'] for row in contract.get('oracle_authority', [])}
         _require(authorities and authorities.issubset(set(oracle.get('authority_refs', [])))
                  and oracle.get('failure_relevance') and oracle.get('rationale'), 'Cite the independent authority and actual failure relevance.')
