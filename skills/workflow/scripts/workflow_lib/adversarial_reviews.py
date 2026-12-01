@@ -7,8 +7,14 @@ from .implementation_contracts import review_prerequisites
 from .store import WorkflowError
 
 
-def need(ok,message):
-    if not ok:raise WorkflowError('ADVERSARIAL_REVIEW_BLOCKED',message)
+def need(ok,message,details=None):
+    if not ok:raise WorkflowError('ADVERSARIAL_REVIEW_BLOCKED',message,details)
+
+
+def _differs(review):
+    """What a refusal for a report that is not the reviewer's actual output names: the perspective to dispatch again."""
+    return {'reason':'REPORT_DIFFERS_FROM_OUTPUT','perspective':review.get('perspective'),'package_hash':review.get('package_hash'),
+            'invocation_ref':review.get('invocation_ref')}
 
 
 def logical_scope(role,item_id=None):
@@ -75,7 +81,7 @@ def validate_adversarial_review(subject:dict,package:dict,review:dict)->dict:
     sealed={**review,'findings':reviewer_findings(package,review['findings'])}
     receipt=subject.get('model_receipts',{}).get(review.get('model_invocation_id'),{})
     if receipt.get('review_report_hash'):
-        need(receipt['review_report_hash']==semantic_report_hash(sealed,run=subject),'Recorded report differs from actual reviewer output.')
+        need(receipt['review_report_hash']==semantic_report_hash(sealed,run=subject),'Recorded report differs from actual reviewer output.',_differs(review))
     if passing:
         need(not diagnostic and prerequisites['status']=='allow','Diagnostic work or missing prerequisites cannot grant a pass.')
         reviewed=review.get('reviewed_inputs');expected=package.get('review_inputs')
@@ -85,7 +91,7 @@ def validate_adversarial_review(subject:dict,package:dict,review:dict)->dict:
         need(review.get('review_input_ref')==review_input_id(package),'Acknowledge the exact complete package artifact; a hash-only brief is insufficient.')
         receipt=subject.get('model_receipts',{}).get(review.get('model_invocation_id'),{})
         need(receipt.get('diagnostic') is False,'A diagnostic invocation cannot be relabelled as an accepted pass.')
-        need(receipt.get('review_report_hash')==semantic_report_hash(sealed,run=subject),'Recorded report differs from the actual independent reviewer output.')
+        need(receipt.get('review_report_hash')==semantic_report_hash(sealed,run=subject),'Recorded report differs from the actual independent reviewer output.',_differs(review))
         for finding in findings:
             need(finding['severity'] not in {'critical','important'},'Unresolved critical/important findings prevent a pass.')
             if finding['severity'] in {'minor','info'}:
@@ -197,7 +203,8 @@ def semantic_report_hash(report,*,run=None):
 def seal_actual_report(output,*,run=None):
     import json
     try:
-        report=json.loads(output)
+        from .review_report_text import report_text
+        report=json.loads(report_text(output))
         if isinstance(report,dict) and isinstance(report.get('review'),dict):report=report['review']
         return semantic_report_hash(report,run=run)
     except (WorkflowError,ValueError,TypeError,UnicodeError):return None
@@ -340,7 +347,7 @@ def report_contract(role=None):
 
 def specialist_prompt(prompt,*,interactive=False):
     return prompt+'\nRead the required review_input artifact and follow value.package.report_contract. Include review_input_ref and reviewed_inputs; never pass missing inputs. '+(
-        'Put the JSON review in the review field of the required worker report.' if interactive else 'Return only the structured JSON review.')
+        'Put the JSON review in the review field of the required worker report.' if interactive else 'Return only the raw JSON review: no code fence, no text before or after it.')
 
 
 def review_material(subject,scope):

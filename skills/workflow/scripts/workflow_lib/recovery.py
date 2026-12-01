@@ -704,6 +704,7 @@ BLOCKER_FIELDS.update({
     'PROTECTED_CHANGE_BLOCKED': ('changed_paths', 'observation_hash', 'protected_content_hash'),
     'GATE_RUNNER_CHANGED': ('gate_ids',),
     'REVIEW_AUTHORIZATION_BLOCKED': ('run_id',),
+    'ADVERSARIAL_REVIEW_BLOCKED': ('package_hash',),
     'HOOK_OUTPUT_OVERFLOW': ('limit',),
     'GATE_RUNNER_UNRESOLVED': ('gate_id',), 'GATE_RUNNER_HASH_DIFFERS': ('gate_id',),
     'PROTECTED_PATHS_UNCOMMITTED': ('paths',), 'VERIFY_ARGV_UNBOUND': ('unbound_test_paths',),

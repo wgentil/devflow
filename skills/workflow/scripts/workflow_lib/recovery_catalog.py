@@ -408,6 +408,20 @@ register({
 # -- enforcement, findings and effects -------------------------------------------------------------------------------------
 ENF = lambda name, schema, why, **kw: step(['enforcement', name, '--root', '$root', '--input', '<%s.json>' % name,
                                             '--operation-id', '$op:' + name], {'--input': {'schema': schema, **kw}}, why, then='rerun')
+_RECORD_AGAIN = step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report', 'needs': ['the adversarial assessment the policy requires']}}, 'Record the adversarial review again.', then='rerun')
+_REDISPATCH = step(['review', 'dispatch', '--root', '$root', '--run-id', '$run_id', '--input', '<dispatch.json>', '--operation-id', '$op:redispatch'],
+                   {'--input': {'schema': 'review-dispatch', 'perspective': '{perspective}', 'package_hash': '{package_hash}'}},
+                   'The recorded report is not the reviewer\'s actual output (a fence is tolerated, nothing else). Dispatch the {perspective} '
+                   'perspective again and record exactly the report it returns, unchanged.', then=RECORD_REVIEW)
+
+
+def adversarial_blocked(details, context):
+    """A report that differs from the actual output is cured by dispatching that perspective again, not by recording it again."""
+    ctx = _Ctx(context)
+    return [_build(_REDISPATCH if details.get('reason') == 'REPORT_DIFFERS_FROM_OUTPUT' else _RECORD_AGAIN, details, ctx)]
+
+
+adversarial_blocked.scope, adversarial_blocked.ids, adversarial_blocked.invariant = None, (), False
 EFFECT_LIMITS = ['enforcement', 'configure-effects', '--root', '$root', '--input', '<effect-limits.json>',
                  '--operation-id', '$op:configure-effects']
 EFFECT_LIMITS_INPUT = {'--input': {'schema': 'configure-effects', 'run_id': '$run_id',
@@ -598,7 +612,7 @@ register({
     'ORCHESTRATION_BLOCKED': steps(step(STATUS, {}, 'Read the orchestration state and its next action.', then=None), rerun({'--input': {'fix': 'a known orchestration transition'}})),
     'IMPLEMENTATION_CONTRACT_BLOCKED': steps(step(['review', 'contract', '--root', '$root', '--run-id', '$run_id', '--input', '<contract.json>', '--operation-id', '$op:contract'],
                                                   {'--input': {'schema': 'implementation-contract', 'item_id': '$item_id'}}, 'Record the implementation contract the refusal names.', then='rerun')),
-    'ADVERSARIAL_REVIEW_BLOCKED': steps(step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report', 'needs': ['the adversarial assessment the policy requires']}}, 'Record the adversarial review again.', then='rerun')),
+    'ADVERSARIAL_REVIEW_BLOCKED': adversarial_blocked,
     'ORACLE_REVIEW_REQUIRED': steps(step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report', 'needs': ['the oracle (independent) review of the verification contract']}}, 'Record the oracle review.', then='rerun')),
     'PROTECTION_RECEIPT_REQUIRED': steps(ENF('protect-inventory', 'protect-inventory', 'Record the protection receipts for the declared inventory.', run_id='$run_id')),
     'STANDALONE_REVIEW_BLOCKED': steps(step(SESSION_STATUS, {}, 'Read the standalone review session.', then=None)),

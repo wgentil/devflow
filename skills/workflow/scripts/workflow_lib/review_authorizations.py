@@ -324,7 +324,8 @@ def acceptance_report_hash(report, *, run=None):
 def seal_acceptance_output(output, *, run=None):
     import json
     try:
-        report = json.loads(output)
+        from .review_report_text import report_text
+        report = json.loads(report_text(output))
         if isinstance(report, dict) and isinstance(report.get('review'), dict): report = report['review']
         return acceptance_report_hash(report, run=run)
     except (WorkflowError, ValueError, TypeError, AttributeError):
