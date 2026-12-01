@@ -90,9 +90,10 @@ def adopt_enforcement(run: dict, authorization: dict) -> dict:
         raise WorkflowError('WORKER_ACTIVE', 'Stop and reconcile active work before adoption.')
     updated = deepcopy(run)
     updated['enforcement'] = {'protocol':'devflow.python-enforcement/v1', 'policy_version': 1, 'authorization': deepcopy(authorization)}
+    from .clarifications import invalidate_proof
     for collection in ('verification_proofs', 'verifier_proofs', 'hardening_proofs'):
         for proof in updated.get(collection, {}).values():
-            proof['fresh'] = False
+            invalidate_proof(proof, 'enforcement adoption')
             proof['passed'] = False
     for reviews in updated.get('reviews', {}).values():
         for review in reviews:

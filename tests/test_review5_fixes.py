@@ -165,42 +165,81 @@ class MarkerSitesAM3(unittest.TestCase):
                                            'provenance': {'kind': 'user-message', 'ref': 'm'}, 'contract_hash': replacement_hash})
         self.assertIs(answered['verification_proofs']['r']['fresh'], False)
 
-    def test_every_site_that_stales_a_red_clears_the_marker_or_changes_the_proof(self):
-        """Every loop over verification proofs that writes fresh=False must, in that loop, also call
-        clear_question_staleness or set passed=False (which changes the proof hash), or write only under a GREEN phase
-        test (only REDs are restored). A new site fails here until it does one of them."""
-        found = []
-        for path in sorted(LIBRARY.glob('*.py')):
-            for loop in [n for n in ast.walk(ast.parse(path.read_text(encoding='utf-8'))) if isinstance(n, ast.For)]:
-                if 'verification_proofs' not in ast.unparse(loop.iter):
-                    continue
-                writes = [n for n in ast.walk(loop) if _writes_fresh_false(n)]
-                if not writes:
-                    continue
-                site = f'{path.name}:{loop.lineno}'
-                found.append(path.name)
-                body = ast.unparse(loop).replace(' ', '')
-                if path.name == 'clarifications.py' and 'QUESTION_STALE' in body:
-                    continue  # the marker's own source (invalidate_question_evidence)
-                guarded = {id(n) for node in ast.walk(loop) if isinstance(node, ast.If)
-                           and "=='GREEN'" in ast.unparse(node.test).replace(' ', '').replace('"', "'")
-                           for n in ast.walk(node) if _writes_fresh_false(n)}
-                if all(id(n) in guarded for n in writes):
-                    continue
-                clears = 'clear_question_staleness(' in body
-                passed = ("passed=False" in body or "['passed']=False" in body or "'passed':False" in body)
-                self.assertTrue(clears or passed, f'{site}: stales a verification proof without clearing the AL5 marker')
-        self.assertTrue({'journal_domains.py', 'enforcement_events.py', 'action_policy.py', 'session_repair.py', 'store.py'}
-                        <= set(found), found)
+    def test_every_fresh_false_write_goes_through_the_helper_or_is_a_listed_non_red_write(self):
+        """AN1: the only write of fresh=False to a verification proof is clarifications.invalidate_proof, which also
+        clears the AL5 marker. Any other fresh=False write anywhere in workflow_lib (a subscript or attribute-free
+        assignment, .update(fresh=False), .update({'fresh': False}) or a dict literal with 'fresh': False) fails here
+        unless FRESH_WRITE_ALLOWLIST names it, with its count and the non-RED record it stales."""
+        found = fresh_false_writes(LIBRARY)
+        self.assertIn(('clarifications.py', 'invalidate_proof', "proof['fresh'] = False"), found)
+        unexpected = {}
+        for key, count in found.items():
+            if key == ('clarifications.py', 'invalidate_proof', "proof['fresh'] = False"):
+                continue
+            allowed = FRESH_WRITE_ALLOWLIST.get(key)
+            if allowed is None or count > allowed[0]:
+                unexpected[key] = count
+        self.assertEqual(unexpected, {}, 'fresh=False written outside invalidate_proof and the non-RED allowlist')
+        stale = set(FRESH_WRITE_ALLOWLIST) - set(found)
+        self.assertEqual(stale, set(), 'allowlist entries that no longer exist')
 
 
-def _writes_fresh_false(node):
-    if isinstance(node, ast.Assign):
-        return (any(isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant) and t.slice.value == 'fresh' for t in node.targets)
-                and isinstance(node.value, ast.Constant) and node.value.value is False)
-    if isinstance(node, ast.Call) and getattr(node.func, 'attr', None) == 'update':
-        return any(k.arg == 'fresh' and isinstance(k.value, ast.Constant) and k.value.value is False for k in node.keywords)
-    return False
+# AN1: fresh=False writes that never touch a RED (verification) proof, each with its count and reason.
+FRESH_WRITE_ALLOWLIST = {
+    ('action_policy.py', 'adopt_enforcement', "review['fresh'] = False"): (1, 'reviews: adoption requires new reviews'),
+    ('action_policy.py', 'adopt_enforcement', "acceptance['fresh'] = False"): (1, 'acceptances'),
+    ('clarifications.py', 'invalidate_question_evidence', 'proof.update(fresh=False, passed=False)'): (1, 'verifier_proofs only'),
+    ('clarifications.py', 'invalidate_question_evidence', "review['fresh'] = False"): (1, 'reviews'),
+    ('clarifications.py', 'invalidate_question_evidence', "acceptance['fresh'] = False"): (1, 'acceptances'),
+    ('enforcement_events.py', 'apply_enforcement', 'proof.update(fresh=False, passed=False)'): (1, 'verifier and hardening proofs only'),
+    ('enforcement_events.py', 'apply_enforcement', "review['fresh'] = False"): (1, 'reviews'),
+    ('enforcement_events.py', 'apply_enforcement', "acceptance['fresh'] = False"): (1, 'acceptances'),
+    ('gates.py', 'amend_item', "review['fresh'] = False"): (1, 'reviews'),
+    ('gates.py', 'amend_item', "acceptance['fresh'] = False"): (1, 'acceptances'),
+    ('journal_domains.py', '_reduce', "row['fresh'] = False"): (1, 'reviews (PR rework)'),
+    ('journal_domains.py', '_reduce', "acceptance['fresh'] = False"): (1, 'acceptances'),
+    ('reverification.py', 'invalidate_item_reviews', "row['fresh'] = False"): (2, 'reviews and acceptances'),
+    ('review_policy.py', 'adopt_review_policy', "review['fresh'] = False"): (1, 'reviews'),
+    ('review_policy.py', 'adopt_review_policy', "acceptance['fresh'] = False"): (1, 'acceptances'),
+    ('session_repair.py', 'reduce_repair', "row['fresh'] = False"): (1, 'reviews'),
+    ('store.py', '_apply_event_body', "review['fresh'] = False"): (1, 'reviews'),
+    ('store.py', '_apply_event_body', "acceptance['fresh'] = False"): (1, 'acceptances'),
+}
+
+
+def _is_false(node):
+    return isinstance(node, ast.Constant) and node.value is False
+
+
+def _fresh_dict(node):
+    return isinstance(node, ast.Dict) and any(isinstance(k, ast.Constant) and k.value == 'fresh' and _is_false(v)
+                                             for k, v in zip(node.keys, node.values))
+
+
+def fresh_false_writes(library):
+    """{(file, innermost function, statement): count} for every fresh=False write in ``library``."""
+    found = {}
+    for path in sorted(Path(library).glob('*.py')):
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        owner = {}
+        for fn in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+            for node in ast.walk(fn):
+                owner[id(node)] = fn.name  # inner functions are walked later, so the innermost name wins
+        for node in ast.walk(tree):
+            hit = False
+            if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                hit = any(isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant) and t.slice.value == 'fresh'
+                          for t in targets) and _is_false(node.value)
+                hit = hit or (_fresh_dict(node.value) if node.value is not None else False)
+            elif isinstance(node, ast.Call) and getattr(node.func, 'attr', None) == 'update':
+                hit = any(k.arg == 'fresh' and _is_false(k.value) for k in node.keywords) or any(_fresh_dict(a) for a in node.args)
+            elif isinstance(node, ast.Dict) and _fresh_dict(node):
+                hit = True  # a literal record written anywhere (comprehension, return, argument)
+            if hit:
+                key = (path.name, owner.get(id(node), '<module>'), ast.unparse(node).split('\n')[0])
+                found[key] = found.get(key, 0) + 1
+    return found  # a dict literal inside an assignment is reported twice (the assignment and the literal): both fail
 
 
 class AuthorityAM5(unittest.TestCase):

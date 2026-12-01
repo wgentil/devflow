@@ -8,6 +8,9 @@ LINKED_RED_MISSING_BLOCKER = 'test-integrity:linked-red-missing'
 # AM4: a proof binding field differs from the approved contract (store.py), and a legacy RED cannot be relabeled (evidence.py).
 BINDING_FIELD_BLOCKER = 'test-integrity:proof-binding-differs'
 LEGACY_RED_BLOCKER = 'test-integrity:legacy-red'
+# AN2: the reducer's twins of AL4 (no versioned RED baseline) and of a retained RED baseline that differs (store.py).
+BASELINE_MISSING_BLOCKER = 'test-integrity:red-baseline-missing'
+RETAINED_BASELINE_BLOCKER = 'test-integrity:retained-red-baseline-differs'
 # D12, AL3: the question binding a new item verification contract carries (see clarifications.verification_clarification_binding).
 CLARIFICATION_BINDING_KIND = 'verification'
 

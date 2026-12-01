@@ -59,12 +59,15 @@ def _expected_record(field):
     return RECORD_SHAPE
 
 
+CLOSURE_DISPOSITIONS = ('resolved', 'unresolved')
+
+
 def closure_contract() -> dict:
     """#19: the closure_dispositions entry finding_closure.validate_closure accepts, for the reviewer instructions."""
     return {'required_for': "every finding in package.closure_required that your perspective covers (its "
                             "required_perspectives empty or naming yours); when closure_required is absent or empty, no "
                             "finding awaits closure and closure_dispositions may be omitted or []",
-            'dispositions': ['resolved', 'unresolved'],
+            'dispositions': list(CLOSURE_DISPOSITIONS),
             'entry': {'finding_id': 'the closure_required finding_id', 'disposition': "'resolved' closes it after "
                       "independent checking; 'unresolved' keeps it open (give a reason)",
                       'source_identity': "this package's source_identity", 'finding_hash': 'the closure_required finding_hash',
@@ -385,8 +388,16 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict, *,
                                      package_hash=package_hash)
             review[field] = deepcopy(values)
         still_open = {f.get('id') for f in run.get('unresolved_findings', []) or [] if isinstance(f, dict) and f.get('status') != 'resolved'}
+        perspective = report.get('perspective') or reviewer.get('perspective')  # R3: the dispatched perspective otherwise
         pending = [row for row in package.get('closure_required', []) if row.get('finding_id') in still_open
-                   and (not row.get('required_perspectives') or report.get('perspective') in row['required_perspectives'])]
+                   and (not row.get('required_perspectives') or perspective in row['required_perspectives'])]
+        listed = {row['finding_id'] for row in pending}
+        invalid = sorted({row.get('finding_id') for row in report.get('closure_dispositions', [])
+                          if row.get('finding_id') in listed and row.get('disposition') not in CLOSURE_DISPOSITIONS})
+        if invalid:  # R2: an entry without a valid disposition is not an answer
+            raise report_invalid('Each closure_dispositions entry needs disposition resolved or unresolved: ' + ', '.join(invalid),
+                                 field='closure_dispositions', expected={'finding_ids': invalid, **closure_contract()},
+                                 package_hash=package_hash)
         answered = {row.get('finding_id') for row in report.get('closure_dispositions', [])}
         missing = [row['finding_id'] for row in pending if row['finding_id'] not in answered]
         if report.get('verdict') == 'pass' and missing:  # #19: never leave a corrected finding silently open

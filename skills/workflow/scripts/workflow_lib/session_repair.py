@@ -74,8 +74,11 @@ def reduce_repair(subject,record):
         governing_digest=digest(contract['scope']),standalone_scope=deepcopy(selection),editable_source=True,
         repositories={'repo-1':{'location':selection['repository']}},source_identity=observation['source_identity'],source_observation=deepcopy(observation),
         protected_inventories={'repo-1':{'inventory':deepcopy(record['inventory']),'baseline':deepcopy(record['baseline'])}})
+    from .clarifications import invalidate_proof
     for collection in ('verification_proofs','verifier_proofs','hardening_proofs'):
-        for row in updated.get(collection,{}).values():row.update(fresh=False,passed=False)
+        for row in updated.get(collection,{}).values():
+            invalidate_proof(row,'session repair authorization')
+            row['passed']=False
     for rows in updated.get('reviews',{}).values():
         for row in rows:row['fresh']=False
     return reduce_session(updated,'authorize-session-repair',{'contract_hash':record['review_contract_hash'],

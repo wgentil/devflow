@@ -41,7 +41,9 @@ exactly one class.
      under the current contract ("Linked versioned RED proof required.", blocker `test-integrity:linked-red-missing`):
      once the implementation is committed only a manufactured RED can meet either; by ruling AM4 also a proof binding
      field that differs from the approved contract (`test-integrity:proof-binding-differs`) and a legacy RED that cannot
-     be relabeled (`test-integrity:legacy-red`). A `TEST_INTEGRITY_BLOCKED` row without blocker IDs fails closed.
+     be relabeled (`test-integrity:legacy-red`); by ruling AN2 also the reducer's "Versioned RED baseline required."
+     (`test-integrity:red-baseline-missing`) and "Retained RED baseline differs from the original eligible proof."
+     (`test-integrity:retained-red-baseline-differs`). A `TEST_INTEGRITY_BLOCKED` row without blocker IDs fails closed.
 
   The report lists each agent-recovered stop with its code and the command that resolved it (`resolved_by`). A human
   refusal is agent-recovered when the same action (below) later succeeds and no decision record resolves it.

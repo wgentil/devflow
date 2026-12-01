@@ -157,10 +157,9 @@ def _reduce(data, kind, req, version, *, metrics_source_hash=None):
             require(False, 'human direction is only accepted after the automatic limit')
         for item in run.get('items', {}).values():
             item['status'] = 'pending'
-        from .clarifications import clear_question_staleness
+        from .clarifications import invalidate_proof
         for evidence in run.get('verification_proofs', {}).values():
-            evidence['fresh'] = False
-            clear_question_staleness(evidence)
+            invalidate_proof(evidence, 'PR rework')
         for entries in run.get('reviews', {}).values():
             for row in entries:
                 row['fresh'] = False

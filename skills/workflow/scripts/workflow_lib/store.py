@@ -315,11 +315,17 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
                 if proof.get('red_source'):
                     source = proof['red_source']
                     baselines = [data['runs'][source['run_id']]['verification_proofs'][source['proof_id']].get('integrity', {})]
-                if not baselines: raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Versioned RED baseline required.', {'item_id': proof['item_id']})
+                if not baselines:
+                    from .test_integrity import BASELINE_MISSING_BLOCKER
+                    raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Versioned RED baseline required.',
+                                        {'item_id': proof['item_id'], 'blocker_ids': [BASELINE_MISSING_BLOCKER, f"item:{proof['item_id']}"]})
                 if proof.get('red_source'):
                     original = data['runs'][source['run_id']]['verification_proofs'][source['proof_id']]
                     if proof.get('red_baseline') != original:
-                        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Retained RED baseline differs from the original eligible proof.', {'field': 'red_baseline', 'item_id': proof['item_id']})
+                        from .test_integrity import RETAINED_BASELINE_BLOCKER
+                        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Retained RED baseline differs from the original eligible proof.',
+                                            {'field': 'red_baseline', 'item_id': proof['item_id'],
+                                             'blocker_ids': [RETAINED_BASELINE_BLOCKER, 'proof-field:red_baseline', f"item:{proof['item_id']}"]})
                 validate_test_pair(baselines[-1], integrity, contract, require_review=False)
             run['source_identity'] = observation['source_identity']
             run['source_observation'] = observation
@@ -368,7 +374,8 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
         for affected_run in data.get("runs", {}).values():
             for proof_id, proof in affected_run.get("verification_proofs", {}).items():
                 if proof.get("phase") == "GREEN" and set(proposal.get("changed_paths", [])).intersection(proof.get("test_hashes", {})):
-                    proof["fresh"] = False
+                    from .clarifications import invalidate_proof
+                    invalidate_proof(proof, "an approved test change is being applied")
                     if proof_id in affected_run.get("verifier_proofs", {}):
                         affected_run["verifier_proofs"][proof_id]["passed"] = False
     elif kind == "test.change.applied":
@@ -385,7 +392,8 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
         for affected_run in data.get("runs", {}).values():
             for proof_id, proof in affected_run.get("verification_proofs", {}).items():
                 if proof.get("phase") == "GREEN" and changed.intersection(proof.get("test_hashes", {})):
-                    proof["fresh"] = False
+                    from .clarifications import invalidate_proof
+                    invalidate_proof(proof, "an approved test change was applied")
                     if proof_id in affected_run.get("verifier_proofs", {}):
                         affected_run["verifier_proofs"][proof_id]["passed"] = False
     elif kind == "verification.typed.recorded":

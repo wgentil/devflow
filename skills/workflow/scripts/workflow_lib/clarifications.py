@@ -97,8 +97,14 @@ def answer_authorized(subject: dict, answer: dict) -> bool:
     independent of the run). Only such a material=false answer is non-material for AL3 and AL5; any other counts as
     material, as before AL3."""
     from .finding_closure import validate_user_authority
+    answer = answer if isinstance(answer, dict) else {}
+    # R4: as human_approvals does, an actor who reviewed this run cannot answer for the user either.
+    reviewers = {r.get('actor_id') for rows in (subject.get('reviews') or {}).values() if isinstance(rows, list)
+                 for r in rows if isinstance(r, dict)}
+    if answer.get('actor_id') in reviewers:
+        return False
     try:
-        validate_user_authority(subject, answer if isinstance(answer, dict) else {})
+        validate_user_authority(subject, answer)
     except WorkflowError:
         return False
     return True
@@ -154,6 +160,16 @@ def settle_question_staleness(subject: dict, question_id: str, version, non_mate
                 proof['fresh'] = marker['fresh']
 
 
+def invalidate_proof(proof: dict, reason: str) -> None:
+    """AN1: the one way to make a verification proof stale. It sets fresh=False and clears the AL5 question-staleness
+    marker, so no later answer can make fresh again a RED that something else invalidated. ``reason`` names the
+    invalidation at the call site; the structural guard in tests/test_review5_fixes.py fails on any other write."""
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError('invalidate_proof needs the reason the proof is stale')
+    proof['fresh'] = False
+    proof.pop(QUESTION_STALE, None)
+
+
 def clear_question_staleness(proof: dict) -> None:
     """Another invalidation made this proof stale: no answer may make it fresh again."""
     proof.pop(QUESTION_STALE, None)
@@ -203,11 +219,15 @@ def invalidate_question_evidence(subject: dict, question_id: str) -> None:
         # AL5: remember that only questions made this RED stale, so a non-material answer can make it fresh again.
         marker = proof.get(QUESTION_STALE)
         if isinstance(marker, dict):
-            marker['questions'][question_id] = question['version']
+            marker = {**marker, 'questions': {**marker['questions'], question_id: question['version']}}
         elif proof.get('fresh') is not False and _restorable_red(proof):
-            proof[QUESTION_STALE] = {'questions': {question_id: question['version']}, 'fresh': proof.get('fresh'),
-                                     'proof_hash': _proof_hash(proof)}
-        proof['fresh'] = False
+            marker = {'questions': {question_id: question['version']}, 'fresh': proof.get('fresh'),
+                      'proof_hash': _proof_hash(proof)}
+        else:
+            marker = None
+        invalidate_proof(proof, 'a question was asked in its scope')
+        if marker is not None:  # only questions hold it stale: the marker is set again after the common invalidation
+            proof[QUESTION_STALE] = marker
     for proof in subject.get('verifier_proofs', {}).values():
         if affected(proof.get('item_id')): proof.update(fresh=False, passed=False)
     for rows in subject.get('reviews', {}).values():
