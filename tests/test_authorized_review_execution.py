@@ -185,20 +185,56 @@ class AuthorizedReviewExecutionTests(unittest.TestCase):
         self.assertEqual(entries[0]['argv'][:2], ['review', 'authorize-model'])
         backend.invoke.assert_not_called()
 
-    def test_every_dispatch_block_carries_blocker_ids_and_its_own_recovery_or_is_refused_by_name(self):
+    def cli_dispatch(self, root, request, backend, policy, operation):
+        """`review dispatch` through the real CLI entry, as the agent runs it (the live D3 path)."""
+        import contextlib, io, json, tempfile
+        from pathlib import Path
+        import run as devflow_run
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'dispatch.json'
+        path.write_text(json.dumps(request))
+        out = io.StringIO()
+        with patch('workflow_lib.native_runtime.policy', return_value=policy), \
+             patch('workflow_lib.native_runtime.CodexBackend', return_value=backend), contextlib.redirect_stdout(out):
+            code = devflow_run.main(['review', 'dispatch', '--root', str(root), '--run-id', 'run', '--input', str(path),
+                                     '--operation-id', operation])
+        return code, json.loads(out.getvalue().strip().splitlines()[-1])
+
+    def test_cli_dispatch_after_authorizing_uses_the_recorded_authorization(self):
+        root, request, backend, policy, recorded = self.unrouted()
+        code, result = self.cli_dispatch(root, request, backend, policy, 'cli-authorized')
+        self.assertEqual((code, result['status'], result['review_authorization_hash']), (0, 'allow', recorded), result)
+        self.assertNotIn('recovery', result)
+        receipt = store.read_state(root)['data']['runs']['run']['model_receipts'][result['invocation_id']]
+        self.assertEqual(receipt['review_authorization_hash'], recorded)
+
+    def test_cli_dispatch_without_any_authorization_prints_the_authorize_model_recovery(self):
+        root, request, backend, policy, recorded = self.unrouted(authorize=False)
+        code, result = self.cli_dispatch(root, request, backend, policy, 'cli-unauthorized')
+        self.assertEqual((code, result['status'], result['reason_code']), (0, 'block', 'NO_VALIDATED_PERMITTED_MODEL'))
+        self.assertTrue(result['blocker_ids'])
+        entries = [e for e in result['recovery'] if e['kind'] == 'human-decision']
+        self.assertEqual([e['decision'] for e in entries], ['reviewer-authorization'])
+        self.assertEqual(entries[0]['argv'][:2], ['review', 'authorize-model'])
+        backend.invoke.assert_not_called()
+
+    def test_every_dispatch_block_is_returned_undecorated_and_named_at_the_output_boundary(self):
         root, repo, request, backend, policy = self.fixture()
-        from workflow_lib.review_dispatch import dispatch_workflow_review
+        from workflow_lib.review_dispatch import dispatch_workflow_review, decorate_dispatch_block
         prerequisites = {'status': 'block', 'reason_codes': ['IMPLEMENTATION_CONTRACT_MISSING_OR_STALE'], 'questions': [], 'missing_checks': []}
-        with patch('workflow_lib.review_dispatch._dispatch_workflow_review', return_value={
-                'status': 'block', 'reason_code': 'REVIEW_PREREQUISITES_REQUIRED', 'prerequisites': prerequisites}):
+        block = {'status': 'block', 'reason_code': 'REVIEW_PREREQUISITES_REQUIRED', 'prerequisites': prerequisites}
+        with patch('workflow_lib.review_dispatch._dispatch_workflow_review', return_value=dict(block)):
             result = dispatch_workflow_review(root, request, 'x')
-        self.assertIn('prerequisite:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE', result['blocker_ids'])
-        self.assertEqual(result['recovery'][0]['argv'][:2], ['review', 'contract'])
+        self.assertEqual(result, block, 'The library result is never decorated.')
+        shown = decorate_dispatch_block(result, root, request)
+        self.assertIn('prerequisite:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE', shown['blocker_ids'])
+        self.assertEqual(shown['recovery'][0]['argv'][:2], ['review', 'contract'])
         # A block with no registered recovery is still returned (it may record a journaled invocation), named by its code.
         with patch('workflow_lib.review_dispatch._dispatch_workflow_review', return_value={'status': 'block', 'reason_code': 'SOMETHING_NEW'}):
             result = dispatch_workflow_review(root, request, 'x')
-        self.assertEqual((result['status'], result['blocker_ids']), ('block', ['review-dispatch:SOMETHING_NEW']))
-        self.assertIn('SOMETHING_NEW', result['recovery'][0]['note'])
+        self.assertEqual(result, {'status': 'block', 'reason_code': 'SOMETHING_NEW'})
+        shown = decorate_dispatch_block(result, root, request)
+        self.assertEqual((shown['status'], shown['blocker_ids']), ('block', ['review-dispatch:SOMETHING_NEW']))
+        self.assertIn('SOMETHING_NEW', shown['recovery'][0]['note'])
 
     def test_later_reviewer_attachment_cannot_use_consent_actor(self):
         from workflow_lib.hosts import apply_host_event

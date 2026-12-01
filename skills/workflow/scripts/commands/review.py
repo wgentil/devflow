@@ -189,10 +189,12 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         effective=result.pop('effective',{})
         return {**result,'effective_reviews':{p:{k:r.get(k) for k in ('review_id','package_hash','verdict','actor_id','invocation_ref','model_invocation_id')} for p,r in effective.items()}}
     if parsed.review_command=='dispatch':
-        from workflow_lib.review_dispatch import dispatch_workflow_review
+        from workflow_lib.review_dispatch import dispatch_workflow_review,decorate_dispatch_block
         request=cli_json_file(parsed.input)
         if request.get('run_id',parsed.run_id)!=parsed.run_id:raise WorkflowError('REVIEW_MODEL_BLOCKED','Review request run differs from CLI scope.')
-        return dispatch_workflow_review(root,{**request,'run_id':parsed.run_id},parsed.operation_id)
+        request={**request,'run_id':parsed.run_id}
+        # The agent-facing output names a block's blockers and recovery; the library result and journal stay undecorated.
+        return decorate_dispatch_block(dispatch_workflow_review(root,request,parsed.operation_id),root,request)
     if parsed.review_command in {'adopt','assess-risk','contract','rationale','prerequisites'}:
         from .journal import commit
         record=cli_json_file(parsed.input)

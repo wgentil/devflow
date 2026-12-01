@@ -110,22 +110,72 @@ class DispatchBlockCodes(unittest.TestCase):
         self.assertEqual(entries[0]['inputs']['--input']['package_hash'], 'b' * 64)
 
 
-class UnknownCodeFallback(unittest.TestCase):
-    def call(self, block):
-        with mock.patch.object(review_dispatch, '_dispatch_workflow_review', return_value=block):
-            return review_dispatch.dispatch_workflow_review(tempfile.gettempdir(), {'run_id': 'run'}, 'op')
+def cli(argv):
+    import contextlib, io, json
+    import run as devflow_run
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = devflow_run.main([str(a) for a in argv])
+    return code, json.loads(out.getvalue().strip().splitlines()[-1])
 
-    def test_an_unregistered_code_returns_the_block_named_never_raises(self):
-        out = self.call({'status': 'block', 'reason_code': 'SOME_FUTURE_CODE'})
-        self.assertEqual(out['status'], 'block')
-        self.assertEqual(out['blocker_ids'], ['review-dispatch:SOME_FUTURE_CODE'])
-        self.assertEqual(out['recovery'][0]['argv'][:2], ['run', 'status'])
-        self.assertIn('SOME_FUTURE_CODE', out['recovery'][0]['note'])
 
-    def test_the_fallback_names_the_next_action_when_present(self):
-        out = self.call({'status': 'block', 'reason_code': 'SOME_FUTURE_CODE', 'next_action': 'inspect-review-receipt-and-reconcile-if-uncertain'})
-        self.assertIn('inspect-review-receipt-and-reconcile-if-uncertain', out['recovery'][0]['note'])
-        self.assertIn('SOME_FUTURE_CODE', out['recovery'][0]['note'])
+class DispatchBoundary(unittest.TestCase):
+    """The agent sees blocker ids and the specific recovery at the CLI; the library and the journal stay undecorated."""
+
+    def setUp(self):
+        from host_isolation import isolate_hosts
+        isolate_hosts(self)  # fake codex/claude on PATH; a real host start fails the test
+
+    def dispatch(self, root, request, operation):
+        import json
+        path = Path(tempfile.mkdtemp()) / 'dispatch.json'
+        self.addCleanup(lambda: path.unlink(missing_ok=True))
+        path.write_text(json.dumps(request))
+        return cli(['review', 'dispatch', '--root', root, '--run-id', request.get('run_id', 'run'), '--input', path,
+                    '--operation-id', operation])
+
+    def test_an_unencodable_final_answer_prints_the_redispatch_and_journals_nothing_extra(self):
+        import test_codex_report_phase_corrections as corrections
+        import test_codex_report_phases as phases
+        from workflow_lib import native_runtime, store, sqlite_store
+        values = [phases.item('c', phases.FINAL, 'commentary'), phases.item('f', '\ud800', 'final_answer')]
+        for initialize in (corrections.legacy_root, sqlite_store.initialize_store):
+            with self.subTest(storage=initialize.__name__):
+                owner = corrections.CodexReportCorrectionTests()
+                self.addCleanup(owner.doCleanups)
+                helper, root, request, backend = owner.owned_review(initialize, values)
+                with mock.patch.object(native_runtime, 'policy', return_value=helper.policy()), \
+                     mock.patch.object(native_runtime, 'CodexBackend', return_value=backend):
+                    request = {**request, 'run_id': 'run'}  # what the CLI sends, so the CLI call replays this one
+                    library = review_dispatch.dispatch_workflow_review(root, request, 'specialist-op')
+                    code, out = self.dispatch(root, request, 'specialist-op')
+                self.assertEqual((code, out['status'], out['reason_code']), (0, 'block', 'UNENCODABLE_FINAL_ANSWER'))
+                self.assertIn('review-dispatch:UNENCODABLE_FINAL_ANSWER', out['blocker_ids'])
+                journaled = store.read_state(root)['data']['runs']['run']['model_receipts']['specialist']
+                self.assertEqual(out['recovery'][0]['argv'][:2], ['review', 'dispatch'])
+                self.assertEqual(out['recovery'][0]['inputs']['--input']['perspective'], journaled['scope']['perspective'])
+                # The library return is the journaled receipt; nothing decorates either.
+                self.assertEqual({k: v for k, v in library.items() if k != 'next_action'}, journaled)
+                for value in (library, journaled):
+                    self.assertNotIn('recovery', value)
+                    self.assertNotIn('blocker_ids', value)
+
+    def test_an_unregistered_code_prints_the_named_fallback_never_raises(self):
+        import test_review_dispatch as fixtures
+        helper = fixtures.ReviewDispatchTests()
+        self.addCleanup(helper.doCleanups)
+        root, _, request, _ = helper.native_fixture()
+        for next_action in (None, 'inspect-review-receipt-and-reconcile-if-uncertain'):
+            block = {'status': 'block', 'reason_code': 'SOME_FUTURE_CODE', **({'next_action': next_action} if next_action else {})}
+            with self.subTest(next_action=next_action), \
+                 mock.patch.object(review_dispatch, '_dispatch_workflow_review', return_value=dict(block)):
+                self.assertEqual(review_dispatch.dispatch_workflow_review(root, request, 'x'), block, 'The library never decorates.')
+                code, out = self.dispatch(root, request, 'future-' + str(bool(next_action)))
+                self.assertEqual((code, out['status'], out['blocker_ids']), (0, 'block', ['review-dispatch:SOME_FUTURE_CODE']))
+                self.assertEqual(out['recovery'][0]['argv'][:2], ['run', 'status'])
+                self.assertIn('SOME_FUTURE_CODE', out['recovery'][0]['note'])
+                if next_action:
+                    self.assertIn(next_action, out['recovery'][0]['note'])
 
 
 if __name__ == '__main__':

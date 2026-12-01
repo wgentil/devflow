@@ -124,7 +124,7 @@ def resolve_workflow_review(data,binding,context,policy,*,diagnostic=False,autho
 # selects (select_review_route, resolve_profile, resolve_authorized_review), native invoke (NativeError kinds included) and
 # the native-finish and native-abort receipts. Each has a specific recovery in recovery_catalog;
 # tests/test_review_dispatch_block_recovery.py keeps this list complete. A WorkflowError raised after a worker started is
-# journaled under its own code, an open set: those reach unregistered_block below.
+# journaled under its own code, an open set: those reach unregistered_block at the output boundary.
 DISPATCH_BLOCK_CODES=frozenset({
     'SPECIALIST_CONTROLS_REQUIRED','REVIEW_PREREQUISITES_REQUIRED','REVIEW_AUTHORIZATION_BLOCKED','SPECIALIST_NOT_DISPATCHED',
     'NO_VALIDATED_PERMITTED_MODEL','ADVISORY_NO_VALIDATED_MAPPING','NO_PERMITTED_MODEL','PIN_UNAVAILABLE','PROFILE_UNAVAILABLE',
@@ -149,25 +149,32 @@ def unregistered_block(result,context):
     return {**result,'blocker_ids':['review-dispatch:'+code],'recovery':fill([entry],context)}
 
 
+def decorate_dispatch_block(result,root,request):
+    """The agent-facing view of a dispatch block (AUT-9): its blocker ids and its own recovery, for the output
+    boundary only. The library result and the journaled receipt are never decorated, and a block is never raised:
+    a block can record a real, journaled invocation. A block that already names its recovery is passed on as is."""
+    if not (isinstance(result,dict) and result.get('status')=='block') or result.get('recovery'):
+        return result
+    from .recovery import attach
+    request=request if isinstance(request,dict) else {}
+    context={'root':str(root),'run_id':request.get('run_id'),'binding_id':request.get('binding_id'),'revision':request.get('revision')}
+    decorated={}
+    if isinstance(result.get('prerequisites'),dict):  # the failing checks themselves, with their own recovery
+        try:
+            from .prerequisite_recovery import decorate
+            named=decorate(result['prerequisites'],root,request.get('run_id') or '<run-id>')
+            decorated={**result,'blocker_ids':named.get('blocker_ids',[]),'recovery':named.get('recovery',[])}
+        except Exception:
+            decorated={}
+    if not decorated.get('recovery'):decorated=attach(result.get('reason_code'),result,context)
+    if not decorated.get('recovery'):decorated=unregistered_block(result,context)
+    return decorated
+
+
 def dispatch_workflow_review(root,request,operation_id):
-    """The dispatch, with every block it returns carrying blocker ids and a recovery (AUT-9). It never raises for a block:
-    a block can record a real, journaled invocation. The decoration is display-only and is never journaled."""
-    result=_dispatch_workflow_review(root,request,operation_id)
-    if isinstance(result,dict) and result.get('status')=='block' and not result.get('recovery'):
-        from .recovery import attach
-        context={'root':str(root),'run_id':request.get('run_id'),'binding_id':request.get('binding_id'),'revision':request.get('revision')}
-        decorated={}
-        if isinstance(result.get('prerequisites'),dict):  # the failing checks themselves, with their own recovery
-            try:
-                from .prerequisite_recovery import decorate
-                named=decorate(result['prerequisites'],root,request.get('run_id') or '<run-id>')
-                decorated={**result,'blocker_ids':named.get('blocker_ids',[]),'recovery':named.get('recovery',[])}
-            except Exception:
-                decorated={}
-        if not decorated.get('recovery'):decorated=attach(result.get('reason_code'),result,context)
-        if not decorated.get('recovery'):decorated=unregistered_block(result,context)
-        return decorated
-    return result
+    """The dispatch result exactly as recorded: undecorated, and never raised for a block. Output boundaries add the
+    agent-facing blocker ids and recovery with decorate_dispatch_block."""
+    return _dispatch_workflow_review(root,request,operation_id)
 
 
 def _dispatch_workflow_review(root,request,operation_id):

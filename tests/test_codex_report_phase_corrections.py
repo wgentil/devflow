@@ -102,18 +102,8 @@ class CodexReportCorrectionTests(unittest.TestCase):
                 run = store.read_state(root)['data']['runs']['run']
                 invocation = run['native_invocations']['specialist']
                 self.assertEqual(invocation['status'], 'interrupted')
-                journaled = run['model_receipts']['specialist']
-                # blocker_ids and recovery are display-only decoration added on the way out; never journaled.
-                self.assertEqual(journaled,
-                                 {key: value for key, value in receipt.items()
-                                  if key not in {'next_action', 'blocker_ids', 'recovery'}})
-                self.assertNotIn('recovery', journaled)
-                self.assertNotIn('blocker_ids', journaled)
-                self.assertIn('review-dispatch:UNENCODABLE_FINAL_ANSWER', receipt['blocker_ids'])
-                redispatch = [entry for entry in receipt['recovery'] if entry.get('argv', [])[:2] == ['review', 'dispatch']]
-                self.assertTrue(redispatch, 'The recovery re-dispatches the perspective.')
-                self.assertEqual(redispatch[0]['inputs']['--input']['perspective'],
-                                 journaled['scope']['perspective'])
+                self.assertEqual(run['model_receipts']['specialist'],
+                                 {key: value for key, value in receipt.items() if key != 'next_action'})
                 self.assertEqual(receipt['next_action'],
                                  'inspect-review-receipt-and-reconcile-if-uncertain')
                 self.assertEqual(run['effects']['specialist']['status'], 'completed',
