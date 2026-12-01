@@ -442,7 +442,7 @@ class InputFileRefusalTests(RecoveryBase):
         self.assertTrue(error['reason'])
         self.assertTrue(error['blocker_ids'])
         self.assertTrue(all(isinstance(b, str) and b for b in error['blocker_ids']))
-        self.assertIn('input-file:' + option, error['blocker_ids'])
+        self.assertIn('input:' + option, error['blocker_ids'])
         self.assertTrue(error['recovery'])
         for entry in error['recovery']:
             assert_entry_parses(self, entry)
@@ -492,6 +492,93 @@ class InputFileRefusalTests(RecoveryBase):
                                  (['issues', 'capture', '--root', str(base / 'control'), '--input', gone], '--input')):
                 with self.subTest(option=option):
                     self.assert_names_option(self.refusal(*argv), option, gone)
+
+    def test_the_option_is_the_destination_argparse_bound_not_the_first_matching_text(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            attach_file = Path(temporary) / 'a.json'
+            attach_file.write_text('{}', encoding='utf-8')
+            root = str(Path(temporary) / 'abc123')  # the control root has the same text as the bad release value
+            error = self.refusal('host', 'attach', '--root', root, '--file', str(attach_file), '--loaded-release', root)
+            self.assert_names_option(error, '--loaded-release', root)
+            self.assertEqual(error['recovery'][0]['argv'], ['version'])
+            error = self.refusal('host', 'attach', '--root', root, '--file', str(attach_file), '--loaded-release=' + root)
+            self.assertEqual(error['option'], '--loaded-release')
+
+    def test_the_loaded_release_recovery_prefers_the_descriptor_captured_at_session_start(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            valid = Path(temporary) / 'a.json'
+            valid.write_text('{}', encoding='utf-8')
+            error = self.refusal('host', 'attach', '--root', temporary, '--file', str(valid), '--loaded-release', 'abc123')
+            notes = ' '.join(e.get('note', '') for e in error['recovery'])
+            self.assertIn('captured when the skill instructions were loaded', notes)
+            self.assertIn('Only if none was captured', notes)
+            self.assertIn('reflects the current install', notes)
+
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'POSIX named pipes')
+    def test_a_named_pipe_is_still_read(self):
+        import threading
+        with tempfile.TemporaryDirectory() as temporary:
+            pipe = Path(temporary) / 'pipe.json'
+            os.mkfifo(pipe)
+            threading.Thread(target=lambda: pipe.write_text('{"a": 1}', encoding='utf-8'), daemon=True).start()
+            from workflow_lib.cli_input import cli_json_file
+            self.assertEqual(cli_json_file(pipe), {'a': 1})
+
+    def test_inline_json_failures_get_the_same_named_refusal(self):
+        error = self.refusal('build', 'verify', '--root', '/control', '--run-id', 'run', '--attempt-id', 'a1', '--phase', 'red',
+                             '--argv-json', '[bad', '--test-path', 't.py', '--target-id', 'T1', '--operation-id', 'op')
+        self.assertEqual((error['option'], error['reason']), ('--argv-json', 'not-json'))
+        self.assertIn('--argv-json', error['message'])
+        self.assertIn('input:--argv-json', error['blocker_ids'])
+        self.assertTrue(error['recovery'])
+        for entry in error['recovery']:
+            assert_entry_parses(self, entry)
+
+    def test_every_registered_json_option_goes_through_the_named_refusal(self):
+        """Walk the argparse tree: each registered destination is a real option, each source call site is registered, and
+        a missing path for each one gets the named refusal, so a caller that bypasses the boundary fails here."""
+        import re
+        from workflow_lib.cli_input import JSON_FILE_DESTS, JSON_INLINE_DESTS
+        parser = devflow_run.build_parser()
+        flags = {}
+
+        def walk(current):
+            for action in current._actions:
+                if action.option_strings and action.dest in JSON_FILE_DESTS | JSON_INLINE_DESTS:
+                    flags.setdefault(action.dest, action.option_strings[0])
+                for sub in (action.choices.values() if isinstance(getattr(action, 'choices', None), dict) else ()):
+                    walk(sub)
+        walk(parser)
+        self.assertEqual(set(flags), JSON_FILE_DESTS | JSON_INLINE_DESTS)
+        used = set()
+        for path in (ROOT / 'skills/workflow/scripts').rglob('*.py'):
+            used |= set(re.findall(r'(?:cli_json_file|_json_file|cli_json)\(parsed\.(\w+)\)', path.read_text(encoding='utf-8')))
+        self.assertEqual(used - JSON_FILE_DESTS - JSON_INLINE_DESTS, set(), 'a JSON option is read outside the registry')
+        from workflow_lib.cli_input import CliInputError, input_refusal, option_of
+        from types import SimpleNamespace
+        for dest, flag in sorted(flags.items()):
+            inline = dest in JSON_INLINE_DESTS
+            error = CliInputError('boom')
+            error.value, error.inline, error.reason = 'missing-thing', inline, 'not-json' if inline else 'missing'
+            self.assertEqual(option_of(parser, SimpleNamespace(**{dest: 'missing-thing'}), error), flag, dest)
+            message, details = input_refusal(error, ['x', flag, 'missing-thing'], flag)
+            self.assertIn(flag, message)
+            self.assertEqual(details['blocker_ids'], ['input:' + flag])
+            self.assertTrue(details['recovery'])
+
+    def test_attach_without_project_dir_is_a_named_refusal_not_a_traceback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            (base / 'a.json').write_text(json.dumps({'binding_id': 'b1'}), encoding='utf-8')
+            from workflow_lib.releases import release_descriptor
+            (base / 'release.json').write_text(json.dumps(release_descriptor()), encoding='utf-8')
+            error = self.refusal('host', 'attach', '--root', str(base / 'control'), '--file', str(base / 'a.json'),
+                                 '--loaded-release', str(base / 'release.json'), '--operation-id', 'attach-1')
+            self.assertEqual(error['field'], 'project_dir')
+            self.assertIn('project_dir', error['message'])
+            self.assertTrue(error['blocker_ids'])
+            for entry in error['recovery']:
+                assert_entry_parses(self, entry)
 
     def test_valid_input_files_are_unaffected(self):
         from workflow_lib.cli_input import cli_json_file

@@ -230,7 +230,19 @@ def _dispatch(parsed):
                      '--loaded-release':{'from':'the installed release descriptor'}},
                     note='A different plugin or protocol cannot refresh this binding: attach fresh under a new binding id.')]
                 raise WorkflowError('RELEASE_MISMATCH',details['message'],details)
-        target = request if parsed.host_command in {'attach','legacy-adopt'} else request['destination']
+        target = request if parsed.host_command in {'attach','legacy-adopt'} else request.get('destination')
+        where = 'the attachment' if target is request else 'its destination'
+        if not isinstance(target, dict) or not isinstance(target.get('project_dir'), str) or not target['project_dir']:
+            from workflow_lib.recovery import command
+            message = f"--file: {where} must name project_dir, the absolute path of the project checkout."
+            details = {'option': '--file', 'field': 'project_dir', 'reason': 'field-missing',
+                 'expects': 'a JSON object with project_dir set to the absolute path of the project checkout',
+                 'blocker_ids': ['input:--file:project_dir'],
+                 'recovery': [command(['host', parsed.host_command, '--root', parsed.root or '<root>', '--file', parsed.file,
+                                       '--loaded-release', parsed.loaded_release, '--operation-id', getattr(parsed, 'operation_id', None) or '<operation-id>'],
+                                      {'--file': {'needs': 'project_dir: the absolute path of the project checkout'}},
+                                      note='Add project_dir to the file, then run this command again.')]}
+            raise WorkflowError('INVALID_INPUT', message, details)
         target['project_dir'] = str(discover_project(Path(target['project_dir'])))
         target['release'] = installed
         from workflow_lib.releases import PACKAGE_ROOT, release_manifest
