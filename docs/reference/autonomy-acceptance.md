@@ -50,15 +50,16 @@ limit. A hook stop recorded before its run was known is listed with `unattribute
   approval limits need `"*"` and `"(run)"`.
 - Matching (AI1). A decision record carries its kind, subject (the finding, question, repository, observation or
   proposal hash, or limit it names; the run when none), item, and journal order. Events carry no clock, so a record is as
-  old as the successful command row with the same operation id; a record with no such row resolves nothing. A human
+  old as the successful command row that committed it: the row names its own `operation_id` and every journal id it committed
+  (`journal_operation_ids`, which covers ids a command derives, such as `document approve`); a record with no such row resolves nothing. A human
   refusal is resolved by the earliest later record of its own kind with an equal subject (a refusal that names no subject
   takes a record of the same kind and item). Nothing else resolves it: not an earlier record, not another subject, not an
   unrelated human command. Otherwise it is agent-recovered when the same action (same command, run, item, attempt,
   binding, phase, target, perspective, package, finding, proposal and limit) later succeeds, else a `late-prerequisite`
   defect. A refusal is never counted; the record that resolved it is.
-- Recorded approvals: specification approval (`spec.approved`), governing-document approval (`document.approved`), each
+- Recorded approvals: specification approval (`spec.approved`; a re-approval after a specification change is another decision), governing-document approval (`document.approved`), each
   reviewer authorization, each protected repository's inventory authorization, each effect-limits configuration (a second
-  configuration is a second decision), protected-change approvals, waivers, external-finding decisions, run-scoped limit
+  configuration is a second decision), protected-change approvals (`approve-protected-change` and `build test-change approve`), waivers, external-finding decisions, run-scoped limit
   overrides, amend-item approvals and reviewer question answers (under the question's item, else `(run)`). A record with
   no human actor (and, where the reducer demands it, user-message provenance) never counts. Two records collapse only when
   they are the same journal event. An unanswered question in a delivered run is a defect. `(run)` is 3 plus one for each
