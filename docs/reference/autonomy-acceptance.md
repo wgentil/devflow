@@ -18,12 +18,30 @@ exactly one class.
   (`effect-limits-approval`, `EFFECT_BLOCKED` for missing limits) and a reviewer question answer
   (`reviewer-question-answer`, `BUSINESS_CLARIFICATION_REQUIRED`). A dispatch with no recorded reviewer authorization
   (`NO_VALIDATED_PERMITTED_MODEL` with the `review authorize-model` recovery) is also a `reviewer-authorization` refusal.
-- Agent-recovered (not a stop): a later call in the same run is exactly the printed recovery (or its `then` chain,
-  step by step), succeeds, and no human decision came between. Placeholders and operation IDs match any value. A human
+- Agent-recovered (not a stop, ruling AL1): a gate that fires correctly and is cleared by the command its recovery
+  names. A non-human refusal is agent-recovered only when all of these hold:
+  1. it printed a non-empty recovery (an empty or missing one stays an `opaque-error` defect);
+  2. a later successful command in the same run is the command the recovery names: the same CLI command path (every
+     leading word, for example `build verify`, `review record` or `build test-change propose`) and, where the refusal
+     names them, the same item, attempt, perspective and package. When the recovery lists several steps, the success
+     of the final command step counts. A read (`status`, `list`, `inspect`, `show`) or an unrelated command never
+     counts, and no human decision may come between. A hook stop counts only when its exact printed chain ran;
+  3. its code is not in the always-defect set: `WORKER_BACKEND_CHANGED` and `GATE_RUNNER_CHANGED` (even when the
+     in-run recovery covers them), any run restart (a recovery that starts a new run, a later `run discard`), every
+     code the AUT-4 run-start preflight surfaces before item work (`run_preflight.PROBLEM_CODES`:
+     `VERIFICATION_DECLARATION_MISSING`, `VERIFY_ARGV_UNBOUND`, `VERIFY_INTERPRETER_FORBIDDEN`, `ENV_ALLOW_INVALID`,
+     `GATE_RUNNER_UNRESOLVED`, `GATE_RUNNER_HASH_DIFFERS`, `PROTECTED_PATHS_UNCOMMITTED`, `RUNNER_REPORT_UNSTRUCTURED`;
+     plus `EFFECT_LIMITS_MISSING`, `EFFECT_BLOCKED`, `INVALID_GATE_ENV_ALLOW` and `GATE_ENV_NOT_ALLOWED`), which after
+     run start is a late-prerequisite surprise by definition, and (ruling AL2) `TEST_INTEGRITY_BLOCKED` for a RED/GREEN
+     contract mismatch (blocker `test-integrity:red-green-contract-mismatch`): once the implementation is committed only
+     a manufactured RED can meet it. A `TEST_INTEGRITY_BLOCKED` row without blocker IDs fails closed.
+
+  The report lists each agent-recovered stop with its code and the command that resolved it (`resolved_by`). A human
   refusal is agent-recovered when the same action (below) later succeeds and no decision record resolves it.
 - Defect: every other stop. Its kind is `fixed-limit`, `hook-deadlock`, `late-prerequisite`, `opaque-error` (no
   recovery, or only `run inspect`) or `run-restart` (a new run or a discarded run, including `PLAN_STALE` without a
-  human re-specification before it, and a `WORKER_BACKEND_CHANGED` or `GATE_RUNNER_CHANGED` the agent cannot clear).
+  human re-specification before it). A `WORKER_BACKEND_CHANGED` or `GATE_RUNNER_CHANGED` stop is a defect whether or not
+  the agent clears it.
 
 `scripts/autonomy_acceptance_report.py --root R --run-id X --approval-limits <json> --output <json>` lists every stop
 with its class and code, counts human approvals per item, and passes only with zero defects and no item above its

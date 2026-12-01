@@ -71,6 +71,12 @@ ABANDON = ['run', 'abandon', '--root', '/control', '--run-id', RUN, '--attempt-i
 RETRY = ['run', 'retry', '--root', '/control', '--run-id', RUN, '--item', 'W1']
 
 
+def chained():
+    """A gate whose printed recovery is the two-step abandon-then-retry of a backend change. AL1: WORKER_BACKEND_CHANGED
+    itself is always a defect, so the recovery-matching tests use a code outside the always-defect set."""
+    return {**refusal('WORKER_BACKEND_CHANGED', BACKEND), 'reason_code': 'ATTEMPT_ACTIVE'}
+
+
 class Taxonomy(unittest.TestCase):
     def test_taxonomy_lists_every_spec_human_approval(self):
         self.assertEqual(set(HUMAN_APPROVALS), {
@@ -185,9 +191,12 @@ class Taxonomy(unittest.TestCase):
             self.assertEqual(report['defects'], [])
 
     def test_agent_recovered_backend_change_is_not_a_stop(self):
-        stop = refusal('WORKER_BACKEND_CHANGED', BACKEND)
+        # AL1: a backend change the in-run recovery covers is still a defect; the same recovery on another gate is not a stop.
         later = [call(ABANDON), call(['run', 'status'] + STEPS), call(RETRY, operation_id='x')]
-        self.assertEqual(classify_stop(stop, later), {'class': 'agent-recovered', 'reason_code': 'WORKER_BACKEND_CHANGED'})
+        self.assertEqual(classify_stop(refusal('WORKER_BACKEND_CHANGED', BACKEND), later)['class'], 'defect')
+        stop = chained()
+        self.assertEqual(classify_stop(stop, later), {'class': 'agent-recovered', 'reason_code': 'ATTEMPT_ACTIVE',
+                                                      'resolved_by': {'operation_id': 'x', 'command': 'run retry'}})
         # A placeholder, and an operation id, match any value.
         retry_with_id = RETRY + ['--operation-id', 'unique-1']
         later = [call(ABANDON + ['--operation-id', 'unique-0']), call(retry_with_id)]
@@ -201,14 +210,19 @@ class Taxonomy(unittest.TestCase):
         self.assertEqual(classify_stop(rerun, later)['class'], 'agent-recovered')
 
     def test_recovery_not_rerun_or_human_between_is_not_agent_recovered(self):
-        stop = refusal('WORKER_BACKEND_CHANGED', BACKEND)
+        stop = chained()
+        # AL1: the success of the final command-kind step counts, so an earlier step that failed, or a failed call
+        # between, no longer makes the stop a defect when the named command then succeeds.
+        for name, later in {'a failing first step': [call(ABANDON, result='error'), call(RETRY)],
+                            'a failing mutating call between': [call(ABANDON), call(['run', 'reverify'] + STEPS, result='error'),
+                                                                call(RETRY)]}.items():
+            with self.subTest(name):
+                self.assertEqual(classify_stop(stop, later)['class'], 'agent-recovered')
         cases = {
             'a different command': [call(['run', 'status'] + STEPS), call(['run', 'next'] + STEPS)],
             'only the first step': [call(ABANDON)],
             'a failing re-run': [call(ABANDON), call(RETRY, result='error')],
-            'a failing first step': [call(ABANDON, result='error'), call(RETRY)],
             'a different argument': [call(ABANDON), call(RETRY[:-1] + ['W9'])],
-            'a failing mutating call between': [call(ABANDON), call(['run', 'reverify'] + STEPS, result='error'), call(RETRY)],
             'a human decision between': [call(ABANDON), call(['spec', 'approve', '--root', '/control', '--confirm-hash', 'h',
                                                               '--actor-id', 'p']), call(RETRY)],
             'a recorded human decision between': [call(ABANDON), {'source': 'human-decision', 'run_id': RUN,
@@ -231,9 +245,9 @@ class Taxonomy(unittest.TestCase):
         runner = refusal('GATE_RUNNER_CHANGED', {})
         self.assertEqual(classify_stop(runner, [])['class'], 'defect')
         self.assertEqual(classify_stop(runner, [])['reason_code'], 'GATE_RUNNER_CHANGED')
-        # The same code, cleared by the printed recovery, is not a defect (T4 exception covers only an unmatched stop).
+        # AL1: the same code cleared by the printed recovery is still a defect (AUT-10 counts it even when covered in-run).
         argv = runner['recovery'][0]['argv']
-        self.assertEqual(classify_stop(runner, [call(argv)])['class'], 'agent-recovered')
+        self.assertEqual(classify_stop(runner, [call(argv)])['class'], 'defect')
 
     def test_fixed_limit_deadlock_late_prerequisite_opaque_and_restart_are_defects(self):
         fixtures = {
@@ -277,12 +291,14 @@ class Report(unittest.TestCase):
         self.assertEqual([(s['reason_code'], s['class'], s.get('decision')) for s in report['stops'] if s.get('evidence') != 'derived-from-record'], [
             ('SPEC_NOT_APPROVED', 'human-approval', 'specification-approval'),
             ('REVIEW_AUTHORIZATION_BLOCKED', 'human-approval', 'reviewer-authorization'),
-            ('WORKER_BACKEND_CHANGED', 'agent-recovered', None),
+            ('WORKER_BACKEND_CHANGED', 'defect', None),
             ('DELIVERY_CONFIRMATION', 'human-approval', 'delivery-approval')])
         self.assertEqual(report['human_approvals_per_item'], {'(run)': 3})
-        self.assertEqual(report['defects'], [])
+        # AL1: the fixture's backend change, cleared in-run by abandon and retry, is still a defect.
+        self.assertEqual([(d['defect_kind'], d['reason_code']) for d in report['defects']],
+                         [('late-prerequisite', 'WORKER_BACKEND_CHANGED')])
         self.assertEqual([a['reason_code'] for a in report['advisories']], ['SETTINGS_ADVISORY'])
-        self.assertTrue(report['passed'])
+        self.assertFalse(report['passed'])
         for stop in report['stops']:
             self.assertTrue(stop['operation_id'])
 
@@ -291,13 +307,15 @@ class Report(unittest.TestCase):
         self.assertFalse(acceptance_report(root, RUN, approval_limits={'(run)': 2})['passed'])
         self.assertFalse(acceptance_report(root, RUN, approval_limits={'(run)': 1})['passed'])
         self.assertFalse(acceptance_report(root, RUN, approval_limits={'W9': 1})['passed'], 'an uncapped item fails closed')
-        self.assertTrue(acceptance_report(root, RUN, approval_limits={'*': 3})['passed'])
+        # AL1: the fixture's in-run backend change is a defect, so no limit makes it pass.
+        self.assertFalse(acceptance_report(root, RUN, approval_limits={'*': 3})['passed'])
         with (root / 'stops.jsonl').open('a', encoding='utf-8') as handle:
             stop = refusal('HOOK_OUTPUT_OVERFLOW', {'limit': 'hook.wire_max_bytes', 'measured': 9000, 'source': 'hard-bound'})
             handle.write(json.dumps({**stop, 'ts': '2026-11-28T11:00:00.000000Z'}) + '\n')
         report = acceptance_report(root, RUN, approval_limits={'(run)': 3})
         self.assertFalse(report['passed'])
-        self.assertEqual([(d['defect_kind'], d['reason_code']) for d in report['defects']], [('fixed-limit', 'HOOK_OUTPUT_OVERFLOW')])
+        self.assertEqual([(d['defect_kind'], d['reason_code']) for d in report['defects']],
+                         [('late-prerequisite', 'WORKER_BACKEND_CHANGED'), ('fixed-limit', 'HOOK_OUTPUT_OVERFLOW')])
         # Another run's records are not this run's stops: a root whose state holds that run, over the same telemetry.
         other = acceptance_report(self.fixture_root('another-run'), 'another-run', approval_limits={})
         self.assertEqual((other['stops'], other['passed']), ([], True))
@@ -307,7 +325,7 @@ class Report(unittest.TestCase):
         record_stop(root, {'source': 'hook', 'reason_code': 'BINDING_DETACHED', 'recovery': [], 'ts': '2026-11-28T10:00:40.000000Z'})
         report = acceptance_report(root, RUN, approval_limits={'(run)': 3})
         self.assertEqual([(s['reason_code'], s['class']) for s in report['unattributed']], [('BINDING_DETACHED', 'defect')])
-        self.assertEqual([d['reason_code'] for d in report['defects']], ['BINDING_DETACHED'])
+        self.assertEqual([d['reason_code'] for d in report['defects']], ['WORKER_BACKEND_CHANGED', 'BINDING_DETACHED'])
         self.assertFalse(report['passed'])
 
     def test_a_discarded_run_is_a_defect_even_without_a_refusal(self):
@@ -317,7 +335,7 @@ class Report(unittest.TestCase):
                                      'operation': 'run.discard', 'duration_ms': 1, 'input_bytes': 0, 'output_bytes': 1,
                                      'ts': '2026-11-28T11:00:00.000000Z'}) + '\n')
         report = acceptance_report(root, RUN, approval_limits={'(run)': 3})
-        self.assertEqual([d['defect_kind'] for d in report['defects']], ['run-restart'])
+        self.assertEqual([d['defect_kind'] for d in report['defects']], ['run-restart', 'run-restart'])  # with AL1's backend change
         self.assertFalse(report['passed'])
 
     def test_script_writes_the_report_and_exits_by_the_verdict(self):
@@ -329,10 +347,11 @@ class Report(unittest.TestCase):
                    '    sys.argv = sys.argv[1:]\n    runpy.run_path(sys.argv[0], run_name="__main__")\n') % (
                        str(ROOT / 'skills/workflow/scripts'), json.dumps(FIXTURE_RECORDS))
         argv = [sys.executable, '-B', '-c', wrapper, str(SCRIPT), '--root', str(root), '--run-id', RUN, '--output', str(output)]
+        # AL1: the fixture's in-run backend change is a defect, so the script exits 1 even within the limits.
         passed = subprocess.run(argv + ['--approval-limits', json.dumps({'(run)': 3})], capture_output=True, text=True)
-        self.assertEqual(passed.returncode, 0, passed.stderr)
+        self.assertEqual(passed.returncode, 1, passed.stderr)
         self.assertTrue(output.exists(), passed.stdout)
-        self.assertTrue(json.loads(output.read_text(encoding='utf-8'))['passed'])
+        self.assertEqual([d['reason_code'] for d in json.loads(output.read_text(encoding='utf-8'))['defects']], ['WORKER_BACKEND_CHANGED'])
         failed = subprocess.run(argv + ['--approval-limits', json.dumps({'W1': 0})], capture_output=True, text=True)
         self.assertEqual(failed.returncode, 1, failed.stderr)
         self.assertFalse(json.loads(output.read_text(encoding='utf-8'))['passed'])
@@ -692,14 +711,14 @@ class FixRound1(unittest.TestCase):
                  'recovery': [human('amend-item-approval', ['run', 'approve'] + STEPS, inputs={'--input': {'kind': 'amend-item'}})]}
         self.assertEqual(classify_stop(other, [])['class'], 'defect')
         # review authorize-model is an agent step for a repair, so it never counts as a human decision between steps.
-        stop = refusal('WORKER_BACKEND_CHANGED', BACKEND)
+        stop = chained()
         between = [call(ABANDON), call(['review', 'authorize-model'] + STEPS), call(RETRY)]
         self.assertEqual(classify_stop(stop, between)['class'], 'agent-recovered')
         between = [call(ABANDON), call(['build', 'test-change', 'approve', '--root', '/control', '--run-id', RUN]), call(RETRY)]
         self.assertEqual(classify_stop(stop, between)['class'], 'defect')
-        # build verify records evidence: a failed one between steps breaks the chain.
+        # AL1: a failed build verify between the steps does not undo the named command's later success.
         between = [call(ABANDON), call(['build', 'verify', '--root', '/control'], result='error'), call(RETRY)]
-        self.assertEqual(classify_stop(stop, between)['class'], 'defect')
+        self.assertEqual(classify_stop(stop, between)['class'], 'agent-recovered')
         # --flag=value spellings are scanned too.
         self.assertEqual(safe_argv(['x', '--token=abc', '--evidence-refs-json=["a"]', '--input=a.json']),
                          ['x', '--token=<redacted>', '--evidence-refs-json=<inline-json>', '--input=a.json'])
@@ -717,13 +736,13 @@ class FixRound2(FixRound1):
     del _name
 
     def test_an_unattributed_stop_fails_the_report_even_when_it_looks_recovered(self):
-        stop = refusal('WORKER_BACKEND_CHANGED', BACKEND)
-        self.offload(stop['argv'], 'error', run_id=None, reason_code='WORKER_BACKEND_CHANGED', recovery=stop['recovery'])
+        stop = chained()
+        self.offload(stop['argv'], 'error', run_id=None, reason_code='ATTEMPT_ACTIVE', recovery=stop['recovery'])
         self.offload(ABANDON, run_id=None)
         self.offload(RETRY, run_id=None)
         report = acceptance_report(self.root, RUN, approval_limits={'*': 9})
-        self.assertEqual([(s['reason_code'], s['class']) for s in report['unattributed']], [('WORKER_BACKEND_CHANGED', 'agent-recovered')])
-        self.assertEqual([d['reason_code'] for d in report['defects']], ['WORKER_BACKEND_CHANGED'])
+        self.assertEqual([(s['reason_code'], s['class']) for s in report['unattributed']], [('ATTEMPT_ACTIVE', 'agent-recovered')])
+        self.assertEqual([d['reason_code'] for d in report['defects']], ['ATTEMPT_ACTIVE'])
         self.assertFalse(report['passed'])
 
     def finding_stop(self, finding):

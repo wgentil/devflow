@@ -2,8 +2,26 @@
 
 A stop is a refusal or a block (a CLI error or blocked decision, a hook block) that carries the recovery it printed.
 It is a human approval only when that recovery holds a ``human-decision`` entry whose decision is in
-``HUMAN_APPROVALS`` (or ``EXTRA_APPROVALS``) for the stop's code; a matching code alone is never enough. A refusal the
-agent cleared with its own printed recovery is ``agent-recovered`` and is not a stop. Every other stop is a defect.
+``HUMAN_APPROVALS`` (or ``EXTRA_APPROVALS``) for the stop's code; a matching code alone is never enough. Every other stop
+is a defect unless it is ``agent-recovered`` (and so not a stop).
+
+Agent-recovered (ruling AL1). A non-human refusal R is agent-recovered only when all of these hold:
+
+1. R printed a non-empty recovery (an empty or missing one is an opaque error, a defect);
+2. a later successful command of the same run is the command R's recovery names: the same CLI command path (every
+   leading word, such as ``build verify``, ``review record`` or ``build test-change propose``) and, where R names them,
+   the same item, attempt, perspective and package. When the recovery lists several steps, the success of the final
+   command-kind step counts; a read (status, list, inspect, show) proves nothing, an unrelated command never counts,
+   and no human decision may come between. A hook stop only counts when its exact printed chain ran (``_runs_chain``);
+3. R's code is not in the always-defect set (``always_defect``): ``WORKER_BACKEND_CHANGED`` and ``GATE_RUNNER_CHANGED``
+   even when the in-run recovery covers them; a run restart (a recovery that starts a new run, a later ``run discard``);
+   ``PREFLIGHT_CODES``, every code the AUT-4 run-start preflight surfaces before item work, which after run start is a
+   late-prerequisite surprise by definition; and, by ruling AL2, ``TEST_INTEGRITY_BLOCKED`` for a RED/GREEN contract
+   mismatch (``CONTRACT_MISMATCH_BLOCKER``; a row with no blocker ids fails closed), because once the implementation is
+   committed only a manufactured RED can meet it.
+
+Otherwise R is classified as before: a defect of kind ``_defect_kind``. The report lists every agent-recovered stop with
+its code and the command that resolved it (``resolved_by``).
 
 Approvals are counted from the run's decision records in the journal (``journal_records``), never from refusals: an agent
 asks for approvals before anything refuses. Every validly authorized record counts once, under its own item, whether or not
@@ -259,8 +277,107 @@ def _runs_chain(chain: list, later: list, human_words: frozenset) -> bool:
 
 
 def _agent_recovered(recovery: list, later: list) -> bool:
+    """Today's exact-chain match (a hook stop's only route): every step of one printed chain ran in order and succeeded."""
     human_words = frozenset(_words(e.get('argv')) for e in recovery if e.get('kind') == 'human-decision')
     return any(chain and _runs_chain(chain, later, human_words) for chain in map(_chain, recovery))
+
+
+# -- AL1: the command a recovery names ---------------------------------------------------------------------------
+
+def _preflight_codes() -> frozenset:
+    from .run_preflight import PROBLEM_CODES
+    # AUT-4's run-start checks, plus the env_allow and effect-limit refusals the same checks stand for at the command
+    # that meets them: an env_allow refused by a gate or verify command, and missing effect limits at dispatch.
+    return frozenset(PROBLEM_CODES) | {'EFFECT_LIMITS_MISSING', 'EFFECT_BLOCKED', 'INVALID_GATE_ENV_ALLOW', 'GATE_ENV_NOT_ALLOWED'}
+
+
+PREFLIGHT_CODES = _preflight_codes()
+ALWAYS_DEFECT_CODES = frozenset({'WORKER_BACKEND_CHANGED', 'GATE_RUNNER_CHANGED', 'RUN_RESTARTED', 'RUN_DISCARDED'}) | PREFLIGHT_CODES
+from .test_integrity import CONTRACT_MISMATCH_BLOCKER  # noqa: E402  (AL2: the RED/GREEN contract-equality refusal)
+SUBJECT_IDENTITY_FLAGS = ('--item', '--attempt-id', '--perspective', '--package-hash')
+
+
+def always_defect(stop: dict, entries: list, later: list) -> bool:
+    """AL1 condition 3 (and AL2): a stop no in-run recovery turns into an agent recovery."""
+    code = stop.get('reason_code')
+    if code in ALWAYS_DEFECT_CODES:
+        return True
+    if code == 'TEST_INTEGRITY_BLOCKED':
+        blockers = stop.get('blocker_ids')
+        if not isinstance(blockers, list) or not blockers or CONTRACT_MISMATCH_BLOCKER in blockers:
+            return True  # a row that cannot say which integrity gate fired fails closed
+    return _defect_kind(stop, entries, later) == 'run-restart'
+
+
+def _path(argv) -> tuple:
+    """The CLI command path: every word before the first flag."""
+    words = []
+    for token in (str(a) for a in argv or []):
+        if token.startswith('-'):
+            break
+        words.append(token)
+    return tuple(words)
+
+
+def _is_read(argv) -> bool:
+    path = _path(argv)
+    if path[:2] == ('build', 'verify'):  # records evidence
+        return False
+    return any(word in READ_ONLY for word in path)
+
+
+def _flag_values(argv) -> dict:
+    tokens = [str(a) for a in argv or []]
+    out = {}
+    for index, token in enumerate(tokens[:-1]):
+        if token in SUBJECT_IDENTITY_FLAGS and not PLACEHOLDER.match(tokens[index + 1]):
+            out.setdefault(token, tokens[index + 1])
+    for token in tokens:
+        if token.startswith('--') and '=' in token and token.split('=', 1)[0] in SUBJECT_IDENTITY_FLAGS:
+            flag, value = token.split('=', 1)
+            if not PLACEHOLDER.match(value):
+                out.setdefault(flag, value)
+    return out
+
+
+def _final_chain(entries: list) -> list:
+    """The steps of the recovery's last command-kind entry (a command, or a settings change and its rerun)."""
+    for entry in reversed(entries):
+        if entry.get('kind') in ('command', 'settings-change'):
+            return _chain(entry)
+    return []
+
+
+def _final_step(entries: list):
+    """The final command-kind step the recovery names: the last step of its last command-kind entry."""
+    chain = _final_chain(entries)
+    return chain[-1] if chain else None
+
+
+def _names_resolution(stop: dict, entries: list, later: list):
+    """AL1 condition 2: the earliest later success that is the command the recovery names, as ``resolved_by``."""
+    final = _final_step(entries)
+    if not isinstance(final, list) or not _path(final) or _is_read(final):
+        return None
+    path = _path(final)
+    printed = _flag_values(final)
+    own = _flag_values(stop.get('argv'))
+    # R's subject: what R names, on the flags the named command takes; the printed step fills any R does not name.
+    subject = {flag: own.get(flag, value) for flag, value in printed.items()}
+    subject.update({flag: value for flag, value in own.items() if flag in [str(t) for t in final]})
+    human_words = frozenset(_words(e.get('argv')) for e in entries if e.get('kind') == 'human-decision')
+    for entry in later:
+        if not isinstance(entry, dict):
+            continue
+        if _is_human_decision(entry, human_words):
+            return None
+        argv = entry.get('argv')
+        if not isinstance(argv, list) or not _succeeded(entry) or _path(argv) != path:
+            continue
+        theirs = _flag_values(argv)
+        if all(theirs.get(flag) == value for flag, value in subject.items()):
+            return {'operation_id': entry.get('operation_id'), 'command': ' '.join(path)}
+    return None
 
 
 # -- classification -----------------------------------------------------------------------------------------------
@@ -353,9 +470,18 @@ def classify_stop(stop: dict, later: list, earlier=()) -> dict:
             return {'class': 'human-approval', 'decision': 'specification-approval', 'reason_code': code,
                     'deviation': 'respecification-new-run'}
         return {'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': code}
-    if _agent_recovered(entries, later or []):
-        return {'class': 'agent-recovered', 'reason_code': code}
-    return {'class': 'defect', 'defect_kind': _defect_kind(stop, entries, later or []), 'reason_code': code}
+    later = later or []
+    if entries and not always_defect(stop, entries, later):  # AL1 conditions 1 and 3
+        if stop.get('source') == 'hook':  # a hook block is cleared only by its exact printed chain (no deadlock)
+            chain = _final_chain(entries)
+            human_words = frozenset(_words(e.get('argv')) for e in entries if e.get('kind') == 'human-decision')
+            if chain and not _is_read(chain[-1]) and _runs_chain(chain, later, human_words):
+                return {'class': 'agent-recovered', 'reason_code': code, 'resolved_by': {'command': ' '.join(_path(chain[-1]))}}
+        else:
+            resolved = _names_resolution(stop, entries, later)
+            if resolved:
+                return {'class': 'agent-recovered', 'reason_code': code, 'resolved_by': resolved}
+    return {'class': 'defect', 'defect_kind': _defect_kind(stop, entries, later), 'reason_code': code}
 
 
 # -- the evidence report ------------------------------------------------------------------------------------------

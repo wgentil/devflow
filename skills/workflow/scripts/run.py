@@ -129,6 +129,9 @@ def _measure_cli(parsed, result: dict, result_code: str, started: float, stdout_
         measurement["journal_operation_ids"] = list(dict.fromkeys(JOURNAL_COMMITS.get()))
     if stop:
         measurement.update(reason_code=stop["reason_code"], recovery=stop["recovery"])
+        blockers = result.get("blocker_ids")
+        if isinstance(blockers, list) and blockers and all(isinstance(b, str) for b in blockers):
+            measurement["blocker_ids"] = list(blockers)  # which gate fired, for the AUT-10 always-defect set (AL2)
         from workflow_lib.stop_taxonomy import stop_subject
         subject = stop_subject(result, measurement["argv"])
         if subject:

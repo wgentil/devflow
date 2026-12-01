@@ -2,6 +2,8 @@
 import json
 from .store import WorkflowError
 
+CONTRACT_MISMATCH_BLOCKER = 'test-integrity:red-green-contract-mismatch'
+
 
 def parse_test_evidence(stdout: str, stderr: str, report_format: str, *, governing_receipt: dict | None = None) -> dict:
     from .evidence import _report
@@ -29,13 +31,15 @@ def parse_test_evidence(stdout: str, stderr: str, report_format: str, *, governi
 
 
 def validate_test_pair(red: dict, green: dict, contract: dict, *, require_review: bool = True) -> dict:
-    def require(ok, reason):
-        if not ok: raise WorkflowError('TEST_INTEGRITY_BLOCKED', reason)
+    def require(ok, reason, details=None):
+        if not ok: raise WorkflowError('TEST_INTEGRITY_BLOCKED', reason, details)
     require(contract.get('schema_version') == 2 and contract.get('targets') and contract.get('input_hashes')
             and contract.get('tool') and (contract.get('oracle_review') if require_review else contract.get('oracle_authority')), 'Complete independently reviewed verification contract required.')
     require(red.get('phase') == 'RED' and green.get('phase') == 'GREEN'
             and red.get('passed') is True and green.get('passed') is True
-            and red.get('contract') == contract == green.get('contract'), 'Matching linked proof contracts required.')
+            and red.get('contract') == contract == green.get('contract'), 'Matching linked proof contracts required.',
+            # AL2: named, so the acceptance taxonomy never counts a re-captured RED for a changed contract as recovered.
+            {'integrity': 'contract-mismatch', 'blocker_ids': [CONTRACT_MISMATCH_BLOCKER]})
     require(red.get('source_identity') and green.get('source_identity')
             and green.get('baseline_source') == red['source_identity'], 'Linked baseline and correction source identities required.')
     require(type(red.get('exit_code')) is int and red['exit_code'] != 0
