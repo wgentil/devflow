@@ -194,11 +194,11 @@ class AuthorizedReviewExecutionTests(unittest.TestCase):
             result = dispatch_workflow_review(root, request, 'x')
         self.assertIn('prerequisite:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE', result['blocker_ids'])
         self.assertEqual(result['recovery'][0]['argv'][:2], ['review', 'contract'])
-        # A block with no registered recovery is refused by name, not passed on with a generic note.
+        # A block with no registered recovery is still returned (it may record a journaled invocation), named by its code.
         with patch('workflow_lib.review_dispatch._dispatch_workflow_review', return_value={'status': 'block', 'reason_code': 'SOMETHING_NEW'}):
-            with self.assertRaises(store.WorkflowError) as caught:
-                dispatch_workflow_review(root, request, 'x')
-        self.assertEqual((caught.exception.code, caught.exception.details['blocker_ids']), ('REVIEW_DISPATCH_BLOCKED', ['review-dispatch:SOMETHING_NEW']))
+            result = dispatch_workflow_review(root, request, 'x')
+        self.assertEqual((result['status'], result['blocker_ids']), ('block', ['review-dispatch:SOMETHING_NEW']))
+        self.assertIn('SOMETHING_NEW', result['recovery'][0]['note'])
 
     def test_later_reviewer_attachment_cannot_use_consent_actor(self):
         from workflow_lib.hosts import apply_host_event

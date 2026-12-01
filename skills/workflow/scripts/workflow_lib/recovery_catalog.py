@@ -424,6 +424,46 @@ def adversarial_blocked(details, context):
 adversarial_blocked.scope, adversarial_blocked.ids, adversarial_blocked.invariant = None, (), False
 
 
+def _dispatch_again(why):
+    """A terminal reviewer invocation (its receipt replays as is) is cured by dispatching that perspective again under a
+    new invocation id: the fence re-dispatch shape (E1). Without a perspective the refused command runs again."""
+    again = step(['review', 'dispatch', '--root', '$root', '--run-id', '$run_id', '--input', '<dispatch.json>', '--operation-id', '$op:redispatch'],
+                 {'--input': {'schema': 'review-dispatch', 'perspective': '{perspective}', 'package_hash': '{package_hash}',
+                              'needs': ['a new invocation_id: the refused one is terminal and replays its block']}},
+                 why + ' Dispatch the {perspective} perspective again under a new invocation_id and record exactly the report it returns.',
+                 then=RECORD_REVIEW)
+    plain = rerun({'--input': {'needs': 'a new invocation_id: the refused one is terminal and replays its block'}}, why)
+
+    def build(details, context):
+        scope = details.get('scope') if isinstance(details.get('scope'), dict) else {}
+        named = {**details, **{k: details.get(k) or scope.get(k) for k in ('perspective', 'package_hash') if details.get(k) or scope.get(k)}}
+        return [_build(again if named.get('perspective') else plain, named, _Ctx(context))]
+    build.scope, build.ids, build.invariant = 'review-dispatch', (), False
+    return build
+
+
+_MODEL_OVERRIDE = ['host', 'model-override', '--root', '$root', '--file', '<override.json>', '--operation-id', '$op:override']
+register({
+    'UNENCODABLE_FINAL_ANSWER': _dispatch_again('The reviewer\'s final answer was not valid UTF-8: that invocation is terminal and '
+                                                'unsealed, and its output is never parsed.'),
+    'NATIVE_EXECUTION_INTERRUPTED': _dispatch_again('The invocation was interrupted after it started and is recorded as terminal.'),
+    'NO_PERMITTED_MODEL': steps(step(_MODEL_OVERRIDE, {'--file': {'schema': 'model-override', 'needs': ['model restrictions that permit at least one model for this stage']}},
+                                     'The run\'s model restrictions permit no model for this stage: permit one.', then='rerun')),
+    'PIN_UNAVAILABLE': steps(step(['host', 'model-discover', '--root', '$root', '--binding-id', '$binding_id', '--revision', '$revision', '--refresh'], {},
+                                  'The pinned model is not a validated, available model at this effort for the host: refresh discovery.', then=None),
+                             step(_MODEL_OVERRIDE, {'--file': {'schema': 'model-override', 'needs': ['a pin the host lists and the policy validates, or no pin']}},
+                                  'Pin another model, or remove the pin.', then='rerun')),
+    'BUDGET_INVALID': steps(step(_MODEL_OVERRIDE, {'--file': {'schema': 'model-override', 'needs': ['max_cost as a finite, non-negative number']}},
+                                 'The cost cap is not a finite, non-negative number: correct it.', then='rerun')),
+    'COST_UNKNOWN': steps(step(_MODEL_OVERRIDE, {'--file': {'schema': 'model-override', 'needs': ['a price_version with a rate for the model and estimated_tokens, or no max_cost']}},
+                               'A cost cap needs a recorded price and token estimate for the model: supply them, or drop the cap.', then='rerun')),
+    'ADVISORY_NO_VALIDATED_MAPPING': steps(ask('reviewer-authorization', ['review', 'authorize-model', '--root', '$root', '--run-id', '$run_id',
+                                                                           '--input', '<authorization.json>', '--operation-id', '$op:authorize'],
+                                               {'--input': {'schema': 'review-authorization', 'run_id': '$run_id'}},
+                                               'This release has no validated reviewer mapping for the host: a person authorizes the exact model.', then='rerun')),
+}, scope='review-dispatch')
+
+
 def preparation_changed(details, context):
     """Sibling reports for a changed preparation stay refused: answer what is pending, prepare again, dispatch each perspective."""
     ctx = _Ctx(context)

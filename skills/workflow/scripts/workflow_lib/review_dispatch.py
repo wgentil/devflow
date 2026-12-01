@@ -120,22 +120,52 @@ def resolve_workflow_review(data,binding,context,policy,*,diagnostic=False,autho
     return select_review_route(policy,request,context.get('capabilities',{}),context.get('discovery',{}),prices(data,request))
 
 
+# Every reason code a workflow review dispatch can return as a block from its closed paths: its own checks, the route it
+# selects (select_review_route, resolve_profile, resolve_authorized_review), native invoke (NativeError kinds included) and
+# the native-finish and native-abort receipts. Each has a specific recovery in recovery_catalog;
+# tests/test_review_dispatch_block_recovery.py keeps this list complete. A WorkflowError raised after a worker started is
+# journaled under its own code, an open set: those reach unregistered_block below.
+DISPATCH_BLOCK_CODES=frozenset({
+    'SPECIALIST_CONTROLS_REQUIRED','REVIEW_PREREQUISITES_REQUIRED','REVIEW_AUTHORIZATION_BLOCKED','SPECIALIST_NOT_DISPATCHED',
+    'NO_VALIDATED_PERMITTED_MODEL','ADVISORY_NO_VALIDATED_MAPPING','NO_PERMITTED_MODEL','PIN_UNAVAILABLE','PROFILE_UNAVAILABLE',
+    'BUDGET_INVALID','COST_UNKNOWN','STRICT_UNOBSERVABLE',
+    'MODEL_SUBSTITUTED','MODEL_INELIGIBLE','DECLARED_EVIDENCE_REQUIRED',
+    'UNENCODABLE_FINAL_ANSWER','NATIVE_EXECUTION_INTERRUPTED','INVOCATION_INTERRUPTED',
+    'NATIVE_AUTH','NATIVE_CONTEXT','NATIVE_NETWORK','NATIVE_QUOTA','NATIVE_RATE_LIMIT','NATIVE_RETIRED','NATIVE_UNAVAILABLE'})
+
+
+def unregistered_block(result,context):
+    """The safety net for a code without a catalog recovery: the block, named, with the step its own next_action points
+    to, else the read of the run. The enumeration test keeps every known dispatch code out of here."""
+    from .recovery import command,fill
+    code=str(result.get('reason_code') or 'unknown')
+    action=result.get('next_action')
+    if isinstance(action,dict) and action.get('kind') in {'command','human-decision'} and isinstance(action.get('argv'),list):
+        entry=action
+    else:
+        entry=command(['run','status','--root','<root>','--run-id','<run-id>'],{},
+            note=('Read the run state, then '+action+' to resolve the block ('+code+') before dispatching again.') if isinstance(action,str) and action
+                 else 'Read the run state, then resolve the named block ('+code+') before dispatching again.')
+    return {**result,'blocker_ids':['review-dispatch:'+code],'recovery':fill([entry],context)}
+
+
 def dispatch_workflow_review(root,request,operation_id):
-    """The dispatch, with every block it returns carrying blocker ids and a recovery (AUT-9)."""
+    """The dispatch, with every block it returns carrying blocker ids and a recovery (AUT-9). It never raises for a block:
+    a block can record a real, journaled invocation. The decoration is display-only and is never journaled."""
     result=_dispatch_workflow_review(root,request,operation_id)
     if isinstance(result,dict) and result.get('status')=='block' and not result.get('recovery'):
-        from .recovery import attach,command,fill
+        from .recovery import attach
         context={'root':str(root),'run_id':request.get('run_id'),'binding_id':request.get('binding_id'),'revision':request.get('revision')}
         decorated={}
         if isinstance(result.get('prerequisites'),dict):  # the failing checks themselves, with their own recovery
-            from .prerequisite_recovery import decorate
-            named=decorate(result['prerequisites'],root,request.get('run_id') or '<run-id>')
-            decorated={**result,'blocker_ids':named.get('blocker_ids',[]),'recovery':named.get('recovery',[])}
+            try:
+                from .prerequisite_recovery import decorate
+                named=decorate(result['prerequisites'],root,request.get('run_id') or '<run-id>')
+                decorated={**result,'blocker_ids':named.get('blocker_ids',[]),'recovery':named.get('recovery',[])}
+            except Exception:
+                decorated={}
         if not decorated.get('recovery'):decorated=attach(result.get('reason_code'),result,context)
-        if not decorated.get('recovery'):  # an unnamed block is refused by name, never passed on with an empty recovery
-            code=str(result.get('reason_code') or 'unknown')
-            raise WorkflowError('REVIEW_DISPATCH_BLOCKED','Review dispatch is blocked ('+code+') and has no registered recovery.',
-                {'reason_code':code,'blocker_ids':['review-dispatch:'+code],'next_action':result.get('next_action')})
+        if not decorated.get('recovery'):decorated=unregistered_block(result,context)
         return decorated
     return result
 
