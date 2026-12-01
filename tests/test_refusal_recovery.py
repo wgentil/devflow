@@ -425,5 +425,82 @@ class RefusalRecoveryTests(RecoveryBase):
             self.assertNotIn("'action_decision'] ==", source)
 
 
+class InputFileRefusalTests(RecoveryBase):
+    """AUT-9: a JSON-file argument that cannot be read names the option, the value and what it expects (task 27a, D1)."""
+
+    def refusal(self, *args):
+        result, error = self.command(*args)
+        self.assertEqual(result.returncode, 2, error)
+        self.assertEqual(error['error'], 'INVALID_INPUT', error)
+        return error
+
+    def assert_names_option(self, error, option, value):
+        self.assertIn(option, error['message'])
+        self.assertIn(value, error['message'])
+        self.assertEqual((error['option'], error['value']), (option, value))
+        self.assertTrue(error['expects'])
+        self.assertTrue(error['reason'])
+        self.assertTrue(error['blocker_ids'])
+        self.assertTrue(all(isinstance(b, str) and b for b in error['blocker_ids']))
+        self.assertIn('input-file:' + option, error['blocker_ids'])
+        self.assertTrue(error['recovery'])
+        for entry in error['recovery']:
+            assert_entry_parses(self, entry)
+            self.assertTrue(render([entry]))
+        self.assertEqual(error['recovery'][-1]['kind'], 'command')
+        self.assertIn(option, error['recovery'][-1]['inputs'])
+
+    def test_release_hash_for_loaded_release_names_the_version_command(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            attach_file = Path(temporary) / 'a.json'
+            attach_file.write_text('{}', encoding='utf-8')
+            error = self.refusal('host', 'attach', '--root', str(Path(temporary) / 'control'), '--file', str(attach_file),
+                                 '--loaded-release', 'abc123')
+            self.assert_names_option(error, '--loaded-release', 'abc123')
+            self.assertEqual(error['reason'], 'missing')
+            self.assertIn('run.py version > release.json', ' '.join(e.get('note', '') for e in error['recovery']))
+            self.assertEqual(error['recovery'][0]['argv'], ['version'])
+            self.assertEqual(error['recovery'][-1]['argv'][error['recovery'][-1]['argv'].index('--loaded-release') + 1],
+                             'release.json')
+
+    def test_each_unreadable_state_gets_its_own_reason(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            folder = base / 'folder'
+            folder.mkdir()
+            bad_utf8 = base / 'bad.json'
+            bad_utf8.write_bytes(b'{"a":"\xff"}')
+            malformed = base / 'malformed.json'
+            malformed.write_text('{not json', encoding='utf-8')
+            for path, reason in ((base / 'absent.json', 'missing'), (folder, 'not-a-file'),
+                                 (bad_utf8, 'not-utf-8'), (malformed, 'not-json')):
+                with self.subTest(reason=reason):
+                    error = self.refusal('review', 'coverage', '--root', str(base / 'control'), '--run-id', 'run',
+                                         '--input', str(path))
+                    self.assert_names_option(error, '--input', str(path))
+                    self.assertEqual(error['reason'], reason)
+
+    def test_other_json_file_options_are_covered_by_the_same_boundary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            valid = base / 'valid.json'
+            valid.write_text('{}', encoding='utf-8')
+            gone = str(base / 'gone.json')
+            for argv, option in ((['docs', '--catalog', str(valid), '--profiles', gone], '--profiles'),
+                                 (['ingest', '--scope', '.', '--profile-json', gone, '--repo-json', str(valid)], '--profile-json'),
+                                 (['host', 'task-bind', '--root', str(base / 'control'), '--file', gone], '--file'),
+                                 (['issues', 'capture', '--root', str(base / 'control'), '--input', gone], '--input')):
+                with self.subTest(option=option):
+                    self.assert_names_option(self.refusal(*argv), option, gone)
+
+    def test_valid_input_files_are_unaffected(self):
+        from workflow_lib.cli_input import cli_json_file
+        with tempfile.TemporaryDirectory() as temporary:
+            good = Path(temporary) / 'good.json'
+            good.write_text('{"a": [1]}', encoding='utf-8')
+            self.assertEqual(cli_json_file(good), {'a': [1]})
+            self.assertEqual(cli_json_file(str(good)), {'a': [1]})
+
+
 if __name__ == '__main__':
     unittest.main()

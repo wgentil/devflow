@@ -1081,6 +1081,10 @@ def main(argv: list[str] | None = None) -> int:
         # CLI JSON input that could not be read, decoded or parsed (raised at the cli_input boundary).
         code = "error"
         result = {"error": "INVALID_INPUT", "message": str(exc)}
+        if getattr(exc, "path", None) is not None:  # an input file: name the option and the recovery (AUT-9)
+            from workflow_lib.cli_input import input_file_refusal
+            message, details = input_file_refusal(exc, sys.argv[1:] if argv is None else argv)
+            result = _refusal(WorkflowError("INVALID_INPUT", message, details), parsed, argv)
         serialized = json.dumps(result, separators=(",", ":"), ensure_ascii=False)
         emitted_bytes = write_utf8(serialized + "\n")
         _measure_cli(parsed, result, code, started, emitted_bytes, input_bytes)
