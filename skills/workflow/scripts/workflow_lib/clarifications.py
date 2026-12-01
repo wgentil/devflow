@@ -60,6 +60,7 @@ def record_answer(subject: dict, request: dict) -> dict:
     updated = deepcopy(subject)
     row = updated['clarifications'][request['id']]
     row.update(answer=deepcopy(request), status='answered')
+    settle_question_staleness(updated, request['id'], request['question_version'], request.get('material') is False)
     updated['enforcement_revision'] = subject.get('enforcement_revision', 0)+1
     return updated
 
@@ -114,6 +115,37 @@ def clarification_binding_for(subject: dict, scope: dict, kind) -> str:
     return verification_clarification_binding(subject, scope) if kind == 'verification' else clarification_binding(subject, scope)
 
 
+def settle_question_staleness(subject: dict, question_id: str, version, non_material: bool) -> None:
+    """AL5: an answer settles the RED proofs its question made stale. A material answer leaves them stale, as before. A
+    non-material one makes a RED fresh again once no other question holds it, the proof is unchanged since the question,
+    and its contract's question binding equals the current AL3 projection, so no pending or material question and no
+    other change to the questions stands between it and its GREEN. Test paths, targets, bytes, runner and argv are bound
+    in the contract itself: a GREEN over any change to them still finds no RED and needs a new one."""
+    for proof in subject.get('verification_proofs', {}).values():
+        marker = proof.get(QUESTION_STALE)
+        if not isinstance(marker, dict) or marker['questions'].get(question_id) != version:
+            continue
+        if not non_material:
+            proof.pop(QUESTION_STALE)
+            continue
+        del marker['questions'][question_id]
+        if marker['questions']:
+            continue
+        proof.pop(QUESTION_STALE)
+        contract = (proof.get('integrity') or {}).get('contract') or {}
+        if (proof.get('fresh') is False and _restorable_red(proof) and marker.get('proof_hash') == _proof_hash(proof)
+                and contract.get('clarification_binding') == verification_clarification_binding(subject, {'item_id': proof['item_id']})):
+            if marker.get('fresh') is None:
+                proof.pop('fresh')
+            else:
+                proof['fresh'] = marker['fresh']
+
+
+def clear_question_staleness(proof: dict) -> None:
+    """Another invalidation made this proof stale: no answer may make it fresh again."""
+    proof.pop(QUESTION_STALE, None)
+
+
 def clarification_blockers(subject: dict, scope: dict) -> list[dict]:
     blockers = []
     authority_key, authority_hash = authority_binding(subject)
@@ -132,13 +164,37 @@ def clarification_blockers(subject: dict, scope: dict) -> list[dict]:
     return blockers
 
 
+QUESTION_STALE = 'question_stale'
+
+
+def _proof_hash(proof: dict) -> str:
+    from .document_units import digest
+    return digest({k: v for k, v in proof.items() if k not in ('fresh', QUESTION_STALE)})
+
+
+def _restorable_red(proof: dict) -> bool:
+    """An item RED whose contract binds the AL3 question projection (never a proof recorded before AL3)."""
+    contract = (proof.get('integrity') or {}).get('contract') or {}
+    return (proof.get('phase') == 'RED' and proof.get('passed') is True and proof.get('item_id')
+            and contract.get('clarification_binding_kind') == 'verification')
+
+
 def invalidate_question_evidence(subject: dict, question_id: str) -> None:
     question = subject['clarifications'][question_id]
     scoped = {**subject, 'clarifications': {question_id: question}}
     def affected(item_id):
         return bool(relevant_questions(scoped, {'item_id': item_id} if item_id else {}))
     for proof in subject.get('verification_proofs', {}).values():
-        if affected(proof.get('item_id')): proof['fresh'] = False
+        if not affected(proof.get('item_id')):
+            continue
+        # AL5: remember that only questions made this RED stale, so a non-material answer can make it fresh again.
+        marker = proof.get(QUESTION_STALE)
+        if isinstance(marker, dict):
+            marker['questions'][question_id] = question['version']
+        elif proof.get('fresh') is not False and _restorable_red(proof):
+            proof[QUESTION_STALE] = {'questions': {question_id: question['version']}, 'fresh': proof.get('fresh'),
+                                     'proof_hash': _proof_hash(proof)}
+        proof['fresh'] = False
     for proof in subject.get('verifier_proofs', {}).values():
         if affected(proof.get('item_id')): proof.update(fresh=False, passed=False)
     for rows in subject.get('reviews', {}).values():
