@@ -11,6 +11,37 @@ including both complete native Windows suites and actual installed Codex/Claude 
 The [review report](superpowers/reviews/2026-10-22-native-windows-compatibility.md)
 records corrections, requirement evidence and delivery status.
 
+## v0.3.21 branch CI (2026-12-01)
+
+Every [Platform tests job](https://github.com/wgentil/devflow/actions/runs/46483094452) passes at `f5b22d1`
+on `feat/devflow-autonomy-release`. Windows Python 3.11 and Ubuntu Python 3.11 passed on attempt 2: on attempt 1
+each failed one timing-bound test that this branch does not change. Windows 3.11's large-history `run next` hit the
+unchanged 5-second worker deadline (5,187 ms). Ubuntu 3.11's cancellation test saw a worker not yet marked stopped.
+
+| Job | Configuration | Result |
+| --- | --- | --- |
+| Complete ordinary Windows suite | Python 3.11.9, Git 2.56.1.windows.1, CP1252 | PASS: 2374 tests, 35 skipped, 8511.326s |
+| Complete ordinary Windows suite | Python 3.15.2, Git 2.56.1.windows.1, UTF-8 mode | PASS: 2374 tests, 35 skipped, 5779.121s |
+| Windows legacy-code-page checks | Python 3.11.9 and 3.15.2 | PASS: 22 groups, 201 tests each |
+| Claude plugin on Windows | `claude-plugin-windows`, npm Codex 0.172.0 and Claude Code 2.1.332 | PASS |
+| Complete Ubuntu suite | Python 3.11.18 / 3.15.2, Git 2.56.1 | PASS: 2374 tests, 7 skipped, 1198.172s / 1428.363s |
+| Complete macOS suite | Python 3.11.9 / 3.15.2, Git 2.56.1 | PASS: 2374 tests, 6 skipped, 1489.776s / 1483.657s |
+
+The 35 Windows skips are POSIX-only properties: stub hosts that are `#!` scripts or shell wrappers (Windows hosts
+are native `.exe` files), relative-PATH and spawn-path fixtures, newline filenames, executable bits, private-file
+permissions, and fork or inherited-lease ownership probes. The Ubuntu and macOS skips are the matching Windows-only
+properties: NTFS junctions, Job Objects, file handles and byte-range lock retries; only Ubuntu also skips the
+case-insensitive lookup.
+
+A venv interpreter is accepted in `<venv>\Scripts` (any case), as described under "What is implemented" below.
+`Targeted release validation` runs only on manual dispatch and was not run for `f5b22d1`.
+
+Windows-only fixes on this branch include git end-of-line conversion counted as committed protected content,
+a refused lock-file initialization reported as contention rather than a crash, and forward-slash paths in an
+allow-listed `env -S` command. Claude workers on Windows now also get permission rules in Claude Code's
+POSIX-normalised form (`//c/Users/...`). Neither rule form has been verified on a live Windows Claude host.
+Signed-in Windows acceptance remains NOT_RUN.
+
 ## Release package v0.3.13
 
 All five [release CI jobs](https://github.com/wgentil/devflow/actions/runs/39819785691) pass at `6793345`, with 733 tests
