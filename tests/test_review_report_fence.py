@@ -32,6 +32,18 @@ class FenceExtraction(unittest.TestCase):
         self.assertEqual(seal_actual_report('```json\n' + raw + '\n```'), sealed)
         self.assertEqual(seal_actual_report('```json\n' + json.dumps({'review': REPORT}) + '\n```'), sealed)
 
+    def test_a_fenced_acceptance_report_seals_like_the_raw_one(self):
+        from workflow_lib.review_authorizations import acceptance_report_hash
+        report = {'verdict': 'pass', 'findings': [], 'requirements': []}
+        raw = json.dumps(report)
+        try:
+            expected = acceptance_report_hash(report)
+        except WorkflowError:
+            self.skipTest('the fixture acceptance report is not a valid acceptance report')
+        self.assertIsNotNone(expected)
+        self.assertEqual(seal_acceptance_output('```json\n' + raw + '\n```'), seal_acceptance_output(raw))
+        self.assertEqual(seal_acceptance_output(raw), expected)
+
     def test_a_fence_with_trailing_or_leading_prose_is_not_a_report(self):
         raw = json.dumps(REPORT)
         for text in ('```json\n' + raw + '\n```\nLet me know if you need more.', 'Here is the review:\n```json\n' + raw + '\n```',

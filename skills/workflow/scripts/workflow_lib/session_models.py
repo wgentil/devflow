@@ -233,6 +233,17 @@ def session_roots(path,subject):
     return tuple(roots)
 
 
+def blocked_report(response,receipt,exc,path):
+    """A session review whose actual output could not be recorded: the check that failed, blockers and the exact next read (AUT-9)."""
+    from .recovery import command
+    code=getattr(exc,'code','SESSION_REPORT_INVALID')
+    return {**response,'model_status':receipt['status'],'status':'block','report_status':'blocked','reason_code':code,
+        'report_reason_code':code,'report_message':str(exc)[:2048],'next_action':'inspect-actual-output-and-renew-required-evidence',
+        'blocker_ids':['session-report:'+code,'invocation:'+str(receipt.get('invocation_id') or receipt.get('invocation_ref') or 'unknown')],
+        'recovery':[command(['review','status','--session',str(path)],{},
+            note='The reviewer\'s actual output was not accepted ('+code+'): read the session, then dispatch the perspective again and record exactly its output.')]}
+
+
 def finalize_receipt(path,identifier,*,replayed=False):
     from .storage_objects import read_object
     from .session_evidence import record_review
@@ -252,8 +263,7 @@ def finalize_receipt(path,identifier,*,replayed=False):
         recorded=record_review(path,report,identifier+':review')
         return {**response,'report_status':'recorded','review_id':recorded['review_id'],'verdict':recorded['verdict']}
     except (WorkflowError,ValueError,KeyError) as exc:
-        return {**response,'model_status':receipt['status'],'status':'block','report_status':'blocked',
-            'report_reason_code':getattr(exc,'code','SESSION_REPORT_INVALID'),'report_message':str(exc)[:2048],'next_action':'inspect-actual-output-and-renew-required-evidence'}
+        return blocked_report(response,receipt,exc,path)
 
 
 def session_preferences(subject,request,stage='review'):

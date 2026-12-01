@@ -149,9 +149,12 @@ class AuthorizedReviewExecutionTests(unittest.TestCase):
             request.pop('context_max_bytes')
             if omitted is None:
                 request['context_max_bytes'] = None
-            result = self.call(root, request, backend, policy)
+            from workflow_lib import native_runtime
+            with patch('workflow_lib.native_runtime.invoke', wraps=native_runtime.invoke) as spy:
+                result = self.call(root, request, backend, policy)
             self.assertEqual(result['status'], 'allow', result)
             self.assertEqual(result['review_authorization_hash'], request['review_authorization_hash'])
+            self.assertEqual(spy.call_args.args[1]['context_max_bytes'], effective_limit('context.brief_max_bytes')['value'])
 
     def unrouted(self, authorize=True):
         """The live sequence: no shipped route for the host, a reviewer authorization recorded, then dispatch with no hash."""
@@ -182,18 +185,20 @@ class AuthorizedReviewExecutionTests(unittest.TestCase):
         self.assertEqual(entries[0]['argv'][:2], ['review', 'authorize-model'])
         backend.invoke.assert_not_called()
 
-    def test_every_dispatch_block_carries_blocker_ids_and_a_recovery(self):
+    def test_every_dispatch_block_carries_blocker_ids_and_its_own_recovery_or_is_refused_by_name(self):
         root, repo, request, backend, policy = self.fixture()
-        state = store.read_state(root)
-        binding = state['data']['host_bindings']['review']
-        binding['role'] = 'item-reviewer'
-        request['perspective'] = binding.get('perspective')
-        from unittest.mock import patch as _patch
         from workflow_lib.review_dispatch import dispatch_workflow_review
-        with _patch('workflow_lib.review_dispatch._dispatch_workflow_review', return_value={'status': 'block', 'reason_code': 'SOMETHING_NEW'}):
+        prerequisites = {'status': 'block', 'reason_codes': ['IMPLEMENTATION_CONTRACT_MISSING_OR_STALE'], 'questions': [], 'missing_checks': []}
+        with patch('workflow_lib.review_dispatch._dispatch_workflow_review', return_value={
+                'status': 'block', 'reason_code': 'REVIEW_PREREQUISITES_REQUIRED', 'prerequisites': prerequisites}):
             result = dispatch_workflow_review(root, request, 'x')
-        self.assertEqual(result['blocker_ids'], ['review-dispatch:SOMETHING_NEW'])
-        self.assertEqual(result['recovery'][0]['argv'][:2], ['run', 'status'])
+        self.assertIn('prerequisite:IMPLEMENTATION_CONTRACT_MISSING_OR_STALE', result['blocker_ids'])
+        self.assertEqual(result['recovery'][0]['argv'][:2], ['review', 'contract'])
+        # A block with no registered recovery is refused by name, not passed on with a generic note.
+        with patch('workflow_lib.review_dispatch._dispatch_workflow_review', return_value={'status': 'block', 'reason_code': 'SOMETHING_NEW'}):
+            with self.assertRaises(store.WorkflowError) as caught:
+                dispatch_workflow_review(root, request, 'x')
+        self.assertEqual((caught.exception.code, caught.exception.details['blocker_ids']), ('REVIEW_DISPATCH_BLOCKED', ['review-dispatch:SOMETHING_NEW']))
 
     def test_later_reviewer_attachment_cannot_use_consent_actor(self):
         from workflow_lib.hosts import apply_host_event

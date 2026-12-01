@@ -126,12 +126,16 @@ def dispatch_workflow_review(root,request,operation_id):
     if isinstance(result,dict) and result.get('status')=='block' and not result.get('recovery'):
         from .recovery import attach,command,fill
         context={'root':str(root),'run_id':request.get('run_id'),'binding_id':request.get('binding_id'),'revision':request.get('revision')}
-        decorated=attach(result.get('reason_code'),result,context)
-        if not decorated.get('recovery'):
+        decorated={}
+        if isinstance(result.get('prerequisites'),dict):  # the failing checks themselves, with their own recovery
+            from .prerequisite_recovery import decorate
+            named=decorate(result['prerequisites'],root,request.get('run_id') or '<run-id>')
+            decorated={**result,'blocker_ids':named.get('blocker_ids',[]),'recovery':named.get('recovery',[])}
+        if not decorated.get('recovery'):decorated=attach(result.get('reason_code'),result,context)
+        if not decorated.get('recovery'):  # an unnamed block is refused by name, never passed on with an empty recovery
             code=str(result.get('reason_code') or 'unknown')
-            decorated={**result,'blocker_ids':['review-dispatch:'+code],'recovery':fill([command(
-                ['run','status','--root','<root>','--run-id','<run-id>'],{},
-                note='Read the run state, then resolve the named block ('+code+') before dispatching again.')],context)}
+            raise WorkflowError('REVIEW_DISPATCH_BLOCKED','Review dispatch is blocked ('+code+') and has no registered recovery.',
+                {'reason_code':code,'blocker_ids':['review-dispatch:'+code],'next_action':result.get('next_action')})
         return decorated
     return result
 
@@ -197,6 +201,17 @@ def _dispatch_workflow_review(root,request,operation_id):
     return result
 
 
+def session_route_block(path,request):
+    """A standalone session has no run to authorize a model for: name the missing route and the read of the session."""
+    from .recovery import command
+    host=str(request.get('host') or 'unknown')
+    return {'status':'block','reason_code':'NO_VALIDATED_PERMITTED_MODEL','next_action':'configure-eligible-review-route',
+        'blocker_ids':['review-route:'+host+':review'],
+        'message':'No validated, permitted reviewer model is configured for host '+host+' at the review stage; a session cannot authorize one.',
+        'recovery':[command(['review','status','--session',str(path)],{},
+            note='Read the session, then dispatch with a host that has a validated route, or configure one for '+host+' before dispatching again.')]}
+
+
 def dispatch_session_review(path:Path,request:dict,operation_id:str)->dict:
     from .review_sessions import read_session
     from .native_runtime import policy
@@ -207,6 +222,6 @@ def dispatch_session_review(path:Path,request:dict,operation_id:str)->dict:
     need(request.get('access','read-only')=='read-only','Session specialist review never authorizes source edits.')
     scope=specialist_scope(subject,{'role':'session-reviewer','perspective':request.get('perspective')})
     route_request={'host':request.get('host'),'stage':'review','perspective':scope['perspective'],'assessment':scope['assessment'],'mode':'strict'}
-    if not static_route_available(policy(),route_request):return {'status':'block','reason_code':'NO_VALIDATED_PERMITTED_MODEL','next_action':'configure-eligible-review-route'}
+    if not static_route_available(policy(),route_request):return session_route_block(path,request)
     from .session_models import dispatch
     return dispatch(path,request,operation_id)
