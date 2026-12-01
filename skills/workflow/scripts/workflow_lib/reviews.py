@@ -59,6 +59,42 @@ def _expected_record(field):
     return RECORD_SHAPE
 
 
+def closure_contract() -> dict:
+    """#19: the closure_dispositions entry finding_closure.validate_closure accepts, for the reviewer instructions."""
+    return {'required_for': "every finding in package.closure_required that your perspective covers (its "
+                            "required_perspectives empty or naming yours); when closure_required is absent or empty, no "
+                            "finding awaits closure and closure_dispositions may be omitted or []",
+            'dispositions': ['resolved', 'unresolved'],
+            'entry': {'finding_id': 'the closure_required finding_id', 'disposition': "'resolved' closes it after "
+                      "independent checking; 'unresolved' keeps it open (give a reason)",
+                      'source_identity': "this package's source_identity", 'finding_hash': 'the closure_required finding_hash',
+                      'obligations': 'exactly the closure_required obligations', 'proof_ids': 'exactly the closure_required proof_ids',
+                      'proof_applicability': '{proof_id: [obligations it proves]} covering every obligation, when proof_ids is not empty',
+                      'execution_inapplicable': "{reason, evidence_refs: ['package:<package_hash>']} when proof_ids is empty",
+                      'reason': "why, for 'unresolved'"}}
+
+
+def closure_pending(run: dict, role: str, item_id=None) -> list:
+    """#19: the open findings in this review's scope with a recorded correction candidate, awaiting closure."""
+    if role not in {'item', 'branch'}:
+        return []
+    from .finding_closure import finding_hash
+    out = []
+    for finding in run.get('unresolved_findings', []) or []:
+        if not isinstance(finding, dict) or finding.get('status') == 'resolved' or finding.get('id') not in (run.get('corrections') or {}):
+            continue
+        if role == 'item' and finding.get('item_id') != item_id:
+            continue
+        candidate = run['corrections'][finding['id']]
+        required = set(finding.get('required_perspectives', []))
+        if finding.get('required_perspective'):
+            required.add(finding['required_perspective'])
+        out.append({'finding_id': finding['id'], 'finding_hash': finding_hash(finding),
+                    'obligations': list(finding.get('obligations', [finding['id']])),
+                    'proof_ids': list(candidate.get('proof_ids', [])), 'required_perspectives': sorted(required)})
+    return out
+
+
 def report_invalid(message, *, field, expected, package_hash=None):
     """The named refusal for one failed report check: the field or fields, what each expects, and blocker ids naming the
     report (its package) and the field. ``field`` may be a list when one check covers several fields."""
@@ -202,6 +238,10 @@ def prepare_review(run: dict, role: str, repo_heads: dict,
                 body['protected_content_hashes'] = {key: protected_content_hash(o) for key, o in observed.items()}
         from .review_enforcement import review_bindings
         body['enforcement_bindings'] = review_bindings(run, role, item_id, live=True)
+        pending = closure_pending(run, role, item_id)
+        if pending:  # #19: name every corrected finding awaiting the reviewer's explicit disposition
+            body['closure_required'] = pending
+            body['closure_dispositions'] = closure_contract()
     from .review_policy import review_version
     if review_version(run) is not None:
         from .adversarial_reviews import adversarial_bindings,logical_scope
@@ -344,6 +384,15 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict, *,
                 raise report_invalid(field + ' must be an array of records', field=field, expected=_expected_record(field),
                                      package_hash=package_hash)
             review[field] = deepcopy(values)
+        still_open = {f.get('id') for f in run.get('unresolved_findings', []) or [] if isinstance(f, dict) and f.get('status') != 'resolved'}
+        pending = [row for row in package.get('closure_required', []) if row.get('finding_id') in still_open
+                   and (not row.get('required_perspectives') or report.get('perspective') in row['required_perspectives'])]
+        answered = {row.get('finding_id') for row in report.get('closure_dispositions', [])}
+        missing = [row['finding_id'] for row in pending if row['finding_id'] not in answered]
+        if report.get('verdict') == 'pass' and missing:  # #19: never leave a corrected finding silently open
+            raise report_invalid('A passing review must dispose of every corrected finding awaiting closure: ' + ', '.join(missing),
+                                 field='closure_dispositions', expected={'finding_ids': missing, **closure_contract()},
+                                 package_hash=package_hash)
     if item_id:
         review["item_id"] = item_id
     if package.get('schema_version') == 2:

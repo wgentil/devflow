@@ -325,7 +325,7 @@ def publish_review_input(root,package):
 
 def report_contract(role=None):
     from .reviews import (REVIEW_VERDICTS,PR_VERDICTS,FINDING_SHAPE,PERSPECTIVES,RECORD_FIELDS,LINEAGE_RECORD_FIELDS,
-                          RECORD_SHAPE)
+                          RECORD_SHAPE,closure_contract)
     from .oracle_acceptance import TEST_ORACLE_FIELDS
     contract={'schema_version':1,'common_required':['package_hash','verdict','findings','review_input_ref','reviewed_inputs'],
         'package_hash':'Exactly this package\'s package_hash (the hash review record --package-hash names); any other value is refused.',
@@ -335,6 +335,7 @@ def report_contract(role=None):
         'finding_shape':dict(FINDING_SHAPE),
         'record_arrays':{field:RECORD_SHAPE for field in RECORD_FIELDS+LINEAGE_RECORD_FIELDS},
         'reviewed_files':'Optional: a JSON array of nonempty path strings.',
+        'closure_dispositions':closure_contract(),
         'blockers':'Optional: a JSON array of objects with nonempty reason and next_action strings.',
         'input_coverage':'Echo the artifact ID as review_input_ref and every exact repo_id/path row from review_inputs.',
         'findings_required':['id','severity','path','line','evidence_refs','failure_scenario','impact','requested_correction OR question'],
