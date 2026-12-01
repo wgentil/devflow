@@ -507,6 +507,11 @@ class FixRound1(unittest.TestCase):
         self.assertFalse(report['passed'])
         human_root = seed_state(self.base / 'human', RUN)
         record_stop(human_root, {'source': 'hook', 'reason_code': 'SPEC_NOT_APPROVED', 'recovery': [human('specification-approval', ['spec', 'approve'])]})
+        # Task 27a (AH2): a human-decision refusal is an approval only once its decision is recorded afterwards.
+        from workflow_lib.telemetry import record_offload
+        record_offload(human_root, {'operation_id': 'decision-after', 'operation': 'spec.approve', 'duration_ms': 1, 'result': 'ok',
+                                    'input_bytes': 0, 'output_bytes': 1, 'argv': ['spec', 'approve', '--root', '/control'],
+                                    'ts': '2999-01-01T00:00:00.000000Z'})
         report = acceptance_report(human_root, RUN, approval_limits={'*': 9})
         self.assertEqual([s['class'] for s in report['unattributed']], ['human-approval'])
         self.assertTrue(report['passed'])
@@ -573,12 +578,14 @@ class FixRound1(unittest.TestCase):
             self.offload(['run', 'next', '--root', '/control'], 'error', reason_code='SPEC_NOT_APPROVED', work_item='W1', **spec)
         self.offload(['spec', 'approve', '--root', '/control', '--confirm-hash', 'h', '--actor-id', 'p'], run_id=None)
         self.offload(['run', 'next', '--root', '/control'], 'error', reason_code='SPEC_APPROVAL_STALE', work_item='W1', **spec)
+        self.offload(['spec', 'approve', '--root', '/control', '--confirm-hash', 'h2', '--actor-id', 'p'], run_id=None)  # AH2: decision recorded
         report = acceptance_report(self.root, RUN, approval_limits={'(run)': 2})
         self.assertEqual(report['human_approvals_per_item'], {'(run)': 2})
         self.assertEqual([s.get('counted', True) for s in report['stops']], [True, False, False, True])
         self.assertTrue(report['passed'])
         protected = {'recovery': [human('protected-change-approval', ['run', 'approve', '--root', '/control'])]}
         self.offload(['run', 'next', '--root', '/control'], 'error', reason_code='PROTECTED_CHANGE_BLOCKED', work_item='W2', **protected)
+        self.offload(['run', 'approve', '--root', '/control', '--run-id', RUN])  # AH2: decision recorded
         self.assertEqual(acceptance_report(self.root, RUN, approval_limits={'(run)': 2})['human_approvals_per_item'], {'(run)': 2, 'W2': 1})
 
     # -- U7 --------------------------------------------------------------------------------------------------
@@ -702,6 +709,7 @@ class FixRound2(FixRound1):
         self.finding_stop('f1')
         self.finding_stop('f1')
         self.finding_stop('f2')
+        self.offload(['enforcement', 'finding-disposition', '--root', '/control'])  # AH2: decision recorded
         report = acceptance_report(self.root, RUN, approval_limits={'W1': 2})
         self.assertEqual(report['human_approvals_per_item'], {'W1': 2})
         self.assertEqual([s.get('counted', True) for s in report['stops']], [True, False, True])
@@ -765,6 +773,8 @@ class FixRound3(unittest.TestCase):
             record_offload(root, {'operation_id': f'o{n}', 'operation': 'run.next', 'duration_ms': 1, 'result': 'error', 'input_bytes': 0,
                                   'output_bytes': 1, 'run_id': RUN, 'argv': argv, 'reason_code': 'SPEC_NOT_APPROVED', 'recovery': spec,
                                   'subject': stop_subject({'error': 'SPEC_NOT_APPROVED'}, argv), 'ts': f'2026-11-28T14:00:0{n}.000000Z'})
+        record_offload(root, {'operation_id': 'decision', 'operation': 'spec.approve', 'duration_ms': 1, 'result': 'ok', 'input_bytes': 0,
+                              'output_bytes': 1, 'argv': ['spec', 'approve', '--root', '/control'], 'ts': '2026-11-28T14:00:09.000000Z'})  # AH2
         report = acceptance_report(root, RUN, approval_limits={'(run)': 1})
         self.assertEqual(report['human_approvals_per_item'], {'(run)': 1})
         self.assertTrue(report['passed'])
@@ -984,6 +994,98 @@ class RecordedApprovals(unittest.TestCase):
         self.refuse(root, 'SPEC_NOT_APPROVED', ['plan', 'validate', '--root', '/control'], run_id=RUN)
         self.row(root, ['spec', 'approve', '--root', '/control', '--confirm-hash', 'x', '--actor-id', 'wayne'])
         self.assertEqual(self.report(root)['human_approvals_per_item'], {'(run)': 1})
+
+    # -- AH2: a refusal offering a human decision ------------------------------------------------------------
+    DISPATCH = ['review', 'dispatch', '--root', '/control', '--run-id', RUN, '--input', 'dispatch.json', '--operation-id', 'd1']
+    LIMIT = {'limit': 'context.brief_max_bytes', 'measured': 262144, 'effective': 65536, 'source': 'default'}
+
+    def limit_refusal(self, root):
+        stop = refusal('LIMIT_ABOVE_EFFECTIVE', self.LIMIT, argv=self.DISPATCH)
+        self.assertEqual([e['kind'] for e in stop['recovery']][:1], ['human-decision'])
+        self.row(root, self.DISPATCH, 'error', run_id=RUN, reason_code='LIMIT_ABOVE_EFFECTIVE', recovery=stop['recovery'])
+
+    def test_a_limit_refusal_counts_as_an_approval_only_when_the_decision_is_recorded(self):
+        root = self.make()
+        self.limit_refusal(root)
+        self.row(root, ['run', 'approve', '--root', '/control', '--run-id', RUN, '--input', 'approval.json', '--operation-id', 'a1'], run_id=RUN)
+        report = self.report(root)
+        self.assertEqual(report['human_approvals_per_item'], {'(run)': 1})
+        self.assertEqual(report['defects'], [])
+
+    def test_a_limit_refusal_cleared_by_the_same_action_without_the_decision_is_an_agent_recovery(self):
+        root = self.make()
+        self.limit_refusal(root)
+        self.row(root, [*self.DISPATCH[:-1], 'd2'], run_id=RUN)  # the same dispatch, now with the default 65536 budget
+        report = self.report(root)
+        self.assertEqual(report['human_approvals_per_item'], {})
+        self.assertEqual([s['class'] for s in report['stops']], ['agent-recovered'])
+        self.assertTrue(report['passed'], report)
+
+    def test_a_limit_refusal_with_neither_a_decision_nor_a_later_success_is_a_defect(self):
+        root = self.make()
+        self.limit_refusal(root)
+        report = self.report(root)
+        self.assertEqual(report['human_approvals_per_item'], {})
+        self.assertEqual([d['defect_kind'] for d in report['defects']], ['late-prerequisite'])
+        self.assertFalse(report['passed'])
+
+    def test_another_item_succeeding_does_not_clear_a_refused_item(self):
+        root = self.make()
+        self.limit_refusal(root)
+        other = [*self.DISPATCH[:4], '--run-id', 'another-run', *self.DISPATCH[6:]]
+        self.row(root, other, run_id=RUN)
+        self.assertFalse(self.report(root)['passed'])
+
+    # -- E5: reviewer question answers -----------------------------------------------------------------------
+    def with_questions(self, questions):
+        from control_store_fixtures import legacy_root
+        from workflow_lib.store import transact
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = legacy_root(Path(temp.name))
+        run = {'id': RUN, 'status': 'active', 'clarifications': questions}
+        transact(root, 0, 'seed', {'kind': 'fixture', 'payload': {'runs': {RUN: run}}})
+        return root
+
+    @staticmethod
+    def answered(item, actor='wayne', provenance=True):
+        return {'status': 'answered', 'scope': [item] if item else None, 'version': 1,
+                'answer': {'answer': 'yes', 'actor_id': actor, 'material': True,
+                           **({'provenance': {'kind': 'user-message', 'ref': 'm1'}} if provenance else {})}}
+
+    def test_an_answered_question_counts_under_its_item_and_under_run_without_one(self):
+        root = self.with_questions({'q1': self.answered('W1'), 'q2': self.answered('W1'), 'q3': self.answered(None)})
+        report = self.report(root, {'W1': 2, '(run)': 1})
+        self.assertEqual(report['human_approvals_per_item'], {'W1': 2, '(run)': 1})
+        self.assertTrue(report['passed'], report)
+        self.assertFalse(self.report(root, {'W1': 1, '(run)': 1})['passed'])
+
+    def test_an_unanswered_or_unauthorized_answer_never_counts(self):
+        root = self.with_questions({'q1': {'status': 'pending', 'scope': ['W1'], 'version': 1},
+                                    'q2': self.answered('W1', provenance=False), 'q3': self.answered('W1', actor='')})
+        self.assertEqual(self.report(root)['human_approvals_per_item'], {})
+
+    def test_a_question_refusal_then_its_answer_counts_once(self):
+        root = self.with_questions({'q1': self.answered('W1')})
+        argv = ['review', 'prerequisites', '--root', '/control', '--run-id', RUN, '--input', 'scope.json']
+        stop = refusal('BUSINESS_CLARIFICATION_REQUIRED', {}, argv=argv)
+        self.assertEqual([e['decision'] for e in stop['recovery'] if e['kind'] == 'human-decision'], [])  # catalog entry is on decorate()
+        from workflow_lib.prerequisite_recovery import decorate
+        entries = decorate({'status': 'block', 'reason_codes': ['BUSINESS_CLARIFICATION_REQUIRED'], 'questions': [{'id': 'q1', 'version': 1}],
+                            'missing_checks': []}, '/control', RUN)['recovery']
+        self.row(root, argv, 'ok', run_id=RUN, reason_code='BUSINESS_CLARIFICATION_REQUIRED', recovery=entries, work_item='W1')
+        self.row(root, ['enforcement', 'answer', '--root', '/control', '--input', 'answer.json', '--operation-id', 'ans'])
+        report = self.report(root, {'W1': 1})
+        self.assertEqual(report['human_approvals_per_item'], {'W1': 1})
+        self.assertEqual(report['defects'], [])
+
+    def test_an_unanswered_question_in_a_delivered_run_is_a_defect(self):
+        root = self.with_questions({'q1': {'status': 'pending', 'scope': ['W1'], 'version': 1}})
+        self.assertTrue(self.report(root)['passed'], 'nothing is delivered yet')
+        self.row(root, ['delivery', 'record', '--root', '/control', '--run-id', RUN, '--manifest-file', 'm.json', '--actual-result-file', 'r.json'], run_id=RUN)
+        report = self.report(root, {'(run)': 1})
+        self.assertFalse(report['passed'])
+        self.assertEqual([d['question_id'] for d in report['defects']], ['q1'])
 
     def test_the_decisions_are_registered(self):
         from workflow_lib.stop_taxonomy import EXTRA_APPROVALS, RUN_LEVEL

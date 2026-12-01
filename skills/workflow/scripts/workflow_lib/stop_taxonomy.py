@@ -43,9 +43,11 @@ HUMAN_APPROVALS: dict[str, frozenset[str]] = {
 EXTRA_APPROVALS: dict[str, frozenset[str]] = {
     'protection-inventory-approval': frozenset({'PROTECTION_INVENTORY_BLOCKED'}),
     'effect-limits-approval': frozenset({'EFFECT_BLOCKED'}),
+    'reviewer-question-answer': frozenset({'BUSINESS_CLARIFICATION_REQUIRED'}),
 }
 EXTRA_COMMANDS = {'protection-inventory-approval': ('enforcement', 'protect-inventory'),
-                  'effect-limits-approval': ('enforcement', 'configure-effects')}
+                  'effect-limits-approval': ('enforcement', 'configure-effects'),
+                  'reviewer-question-answer': ('enforcement', 'answer')}
 APPROVAL_KINDS = {'limit-override-approval': 'limit-override', 'amend-item-approval': 'amend-item'}
 # Human decisions the registry has that the AUT-10 list does not. Governing-document content approval belongs to the
 # specification-approval family. The others cannot occur in a clean acceptance run, so they never pass silently.
@@ -55,7 +57,8 @@ READ_ONLY = frozenset({'status', 'inspect', 'list', 'show', 'verify'})
 # Commands that record a human's decision. A stop's own human-decision entries are added to these.
 HUMAN_COMMANDS = frozenset({('spec', 'approve'), ('run', 'approve'), ('document', 'approve'),
                             ('run', 'waive-finding'), ('run', 'resolve-finding'),
-                            ('enforcement', 'protect-inventory'), ('enforcement', 'configure-effects')})
+                            ('enforcement', 'protect-inventory'), ('enforcement', 'configure-effects'),
+                            ('enforcement', 'answer')})
 HUMAN_COMMANDS_3 = frozenset({('build', 'test-change', 'approve')})
 APPROVAL_CODES = frozenset({'HUMAN_APPROVAL_REQUIRED', 'HUMAN_APPROVAL_INVALID'})
 SPECIFIC_CODES = frozenset().union(*HUMAN_APPROVALS.values()) - {'HUMAN_APPROVAL_REQUIRED'}
@@ -512,6 +515,10 @@ def recorded_approvals(root: Path, run_id: str) -> list:
     for record in run.get('pr_human_decisions') or []:
         if _authority(record):
             add('external-finding-decision', digest_of(record))
+    for key, question in sorted((run.get('clarifications') or {}).items()):
+        if isinstance(question, dict) and question.get('status') == 'answered' and _answer_authority(question):
+            scope = question.get('scope')
+            add('reviewer-question-answer', key, scope[0] if isinstance(scope, list) and len(scope) == 1 else None)
     for key, record in sorted((run.get('human_approvals') or {}).items()):
         decision = {'limit-override': 'limit-override-approval', 'amend-item': 'amend-item-approval'}.get((record or {}).get('kind'))
         if decision and _authority(record):
@@ -519,8 +526,42 @@ def recorded_approvals(root: Path, run_id: str) -> list:
     return out
 
 
+def _pending_questions(root: Path, run_id: str) -> list:
+    try:
+        from .store import read_state
+        run = read_state(root).get('data', {}).get('runs', {}).get(run_id) or {}
+        return sorted(str(k) for k, q in (run.get('clarifications') or {}).items() if isinstance(q, dict) and q.get('status') == 'pending')
+    except Exception:
+        return []
+
+
+def _answer_authority(question: dict) -> bool:
+    """A recorded answer names a human actor with user-message provenance and says something (``record_answer``'s own rule)."""
+    answer = question.get('answer')
+    return isinstance(answer, dict) and _authority(answer) and isinstance(answer.get('answer'), str) and bool(answer['answer'].strip())
+
+
 def digest_of(value) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode('utf-8')).hexdigest()[:16]
+
+
+IDENTITY_FLAGS = ('--run-id', '--item', '--attempt-id', '--binding-id', '--phase', '--target-id', '--perspective', '--package-hash')
+
+
+def _same_action_succeeded(row: dict, later: list) -> bool:
+    """The refused action ran again and succeeded: the same command words on the same run, item, attempt, binding, phase,
+    target, perspective and package. Other values (a lowered limit, a new operation id) are how the agent cleared it."""
+    argv = [str(a) for a in row.get('argv') or []]
+    words = _words(argv)
+    if not words:
+        return False
+    keep = {flag: argv[argv.index(flag) + 1] for flag in IDENTITY_FLAGS if flag in argv[:-1]}
+    for other in later:
+        theirs = [str(a) for a in other.get('argv') or []]
+        if (other.get('argv') and _succeeded(other) and not _read_only(theirs) and _words(theirs) == words
+                and all(flag in theirs[:-1] and theirs[theirs.index(flag) + 1] == value for flag, value in keep.items())):
+            return True
+    return False
 
 
 def _resolved(decision: str, recorded: list, rows: list, before: int) -> bool:
@@ -580,6 +621,17 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
     recorded = recorded_approvals(root, run_id)
 
     def record(row, classified, before, attributed):
+        if (classified['class'] == 'human-approval' and classified.get('decision') not in EXTRA_APPROVALS
+                and not classified.get('outside_spec_list') and not classified.get('deviation')):
+            # AH2: a refusal offering a human decision is an approval only when that decision is recorded afterwards.
+            words = frozenset(_words(e.get('argv')) for e in _entries(row) if e.get('kind') == 'human-decision')
+            if not (any(_succeeded(r) and _is_human_decision(r, words) for r in rows[before + 1:])
+                    or any(r['decision'] == classified.get('decision') for r in recorded)):
+                if _same_action_succeeded(row, rows[before + 1:]):  # the agent did it another way, no decision
+                    classified = {'class': 'agent-recovered', 'reason_code': classified.get('reason_code')}
+                else:
+                    classified = {'class': 'defect', 'defect_kind': 'late-prerequisite', 'reason_code': classified.get('reason_code'),
+                                  'unresolved_approval': classified.get('decision')}
         by_record = classified['class'] == 'human-approval' and classified.get('decision') in EXTRA_APPROVALS
         if by_record and not _resolved(classified['decision'], recorded, rows, before):
             # Its decision is never recorded after it: a defect, not a zero-count approval.
@@ -637,6 +689,11 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
             stops.append({'class': 'human-approval', 'decision': decision, 'evidence': 'derived-from-record', 'key': found['key'],
                           'reason_code': None, 'operation_id': None, 'source': 'state', 'work_item': found['item'], 'ts': None})
             per_item[item] = per_item.get(item, 0) + 1
+    delivered = _delivered(sequence)
+    if delivered:  # a question nobody answered cannot be part of a delivered run
+        for question in _pending_questions(root, run_id):
+            defects.append({'class': 'defect', 'defect_kind': 'late-prerequisite', 'reason_code': 'BUSINESS_CLARIFICATION_REQUIRED',
+                            'unresolved_approval': 'reviewer-question-answer', 'question_id': question})
     more_defects, more_deviations = _restarts(root, rows, run_id)
     defects += more_defects
     deviations += more_deviations

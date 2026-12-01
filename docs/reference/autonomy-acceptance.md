@@ -44,12 +44,17 @@ limit. A hook stop recorded before its run was known is listed with `unattribute
   decisions (specification, reviewer authorization, limit override, governing-inventory authorization, delivery) count under `(run)`.
 - Task 27 checks: pre-flight and argument-parse refusals are never recorded, so scan the transcript for them; the
   approval limits need `"*"` and `"(run)"`.
+- A refusal that offers a human decision counts only when that decision is recorded after it. If instead the same action
+  (same command, run, item, attempt, binding, phase, target, perspective and package) later succeeds without the decision
+  (for example the agent lowers a limit), the stop is an agent recovery; otherwise it is a `late-prerequisite` defect. An
+  approval that was never recorded is never counted.
 - Recorded approvals: the report reads the run's journal events and run record and counts each valid human decision
   once: specification approval (`spec.approved`), governing-document approval (`document.approved`), each reviewer
   authorization (`review_model_authorizations`), each protected repository's inventory authorization
   (`protected_inventories[repo].authorization`), the effect-limits configuration (`configure-effects` with its
   authorization), protected-change approvals, waivers, external-finding decisions, run-scoped limit overrides and
-  amend-item approvals. A record with no human actor (and, where the reducer demands it, user-message provenance)
+  amend-item approvals and reviewer question answers (`enforcement answer`, counted under the question's item, else `(run)`;
+  an unanswered question in a delivered run is a defect). A record with no human actor (and, where the reducer demands it, user-message provenance)
   never counts. A refusal followed by its recorded decision counts once, as the decision. The governing-inventory and
   effect-limits refusals never count themselves: unless their decision is recorded and its command succeeded after
   them, they are a `late-prerequisite` defect, never a zero-count approval. `(run)` is 3 plus one per protected
