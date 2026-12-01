@@ -115,7 +115,8 @@ def input_refusal(exc, argv, option):
     shown = f'<{len(exc.value)} characters of inline JSON>' if exc.inline else (
         exc.value if len(exc.value) <= SHOWN else exc.value[:SHOWN] + '...')
     reason = 'it is not valid JSON' if exc.inline else REASONS[exc.reason]
-    message = f"{label} {shown!r}: {reason}. {label} expects {expects}. ({'JSON parse error' if exc.inline else exc})"
+    # The path is shown exactly as given, in single quotes: repr would double each Windows backslash.
+    message = f"{label} '{shown}': {reason}. {label} expects {expects}. ({'JSON parse error' if exc.inline else exc})"
     details = {'option': option, 'value': shown, 'reason': exc.reason, 'expects': expects}
     if exc.inline:
         from .stop_taxonomy import safe_argv

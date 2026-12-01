@@ -259,7 +259,7 @@ def gate_problems(gates: dict, context: dict) -> list[dict]:
             continue
         if identity is None:
             problems.append(_problem('GATE_RUNNER_UNRESOLVED', ref,
-                                     unresolved_gate_runner(gate_id, command, f'resolves to {argv[0]!r}, which cannot be read').message,
+                                     unresolved_gate_runner(gate_id, command, f"resolves to '{argv[0]}', which cannot be read").message,
                                      context, command=command))
     return problems
 

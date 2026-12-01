@@ -50,6 +50,9 @@ class PatchBytes(unittest.TestCase):
         self.f = TestChangeTests('test_exact_approval_precedes_patch_application_and_records_hashes')
         self.f.setUp()
         self.addCleanup(self.f.tearDown)
+        # git apply writes the working tree under the user's EOL policy (GitHub's Windows runners set core.autocrlf=true
+        # globally). The byte assertions are about DevFlow, so pin the policy in the fixture repository.
+        subprocess.run(['git', 'config', 'core.autocrlf', 'false'], cwd=self.f.repo, check=True)
 
     def test_propose_hands_git_the_exact_patch_bytes_under_windows_text_mode(self):
         seen = []

@@ -480,6 +480,15 @@ class InputFileRefusalTests(RecoveryBase):
                     self.assert_names_option(error, '--input', str(path))
                     self.assertEqual(error['reason'], reason)
 
+    def test_a_path_is_shown_as_given_with_no_escaping(self):
+        """A backslash is a path separator on Windows: the message must hold the path the user can copy, never repr's doubled form."""
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            path = base / 'back\\slash.json'  # a literal backslash in the file name is legal on POSIX
+            error = self.refusal('review', 'coverage', '--root', str(base / 'control'), '--run-id', 'run', '--input', str(path))
+            self.assertIn(f"--input '{path}': ", error['message'])
+            self.assertEqual(error['value'], str(path))
+
     def test_other_json_file_options_are_covered_by_the_same_boundary(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
