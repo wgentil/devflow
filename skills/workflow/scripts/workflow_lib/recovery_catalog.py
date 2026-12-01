@@ -621,6 +621,7 @@ register({
     'SESSION_EXISTS': steps(step(SESSION_STATUS, {}, 'The session exists: read it instead of starting it again.', then=None)),
     'INVALID_OPERATION_ID': steps(rerun({'--operation-id': {'needs': 'a bounded operation id (letters, digits, dot, dash, colon)'}})),
     'EFFECT_BLOCKED': effect_blocked,
+    'EFFECT_LIMITS_MISSING': steps(_EFFECT_LIMITS),
     'EFFECT_ALREADY_CLAIMED': steps(RECONCILE_TOOL),
     'PRICE_UNKNOWN': fix('Give a known finite reservation cost before dispatch.'),
     'WORKER_RECONCILIATION_REQUIRED': steps(ENF('reconcile-tool', 'tool-reconciliation', 'Reconcile the stopped or uncertain worker.')),

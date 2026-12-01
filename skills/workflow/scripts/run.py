@@ -747,6 +747,10 @@ def main(argv: list[str] | None = None) -> int:
                 receipt = _commit(root, state["version"], _operation_id(parsed, f"run-start:{parsed.run_id}"),
                                   {"kind": "run.started", "payload": {"run": run_state}})
                 result = {**receipt, **run_summary(run_state,control_root=Path(parsed.root)), "preflight": preflight_report}
+                from workflow_lib.run_preflight import effect_limits_pending
+                pending = effect_limits_pending(root, run_state)  # AUT-4: a human sets the effect limits before any worker runs
+                if pending:
+                    result["effect_limits_pending"] = pending
         elif parsed.command == "run" and parsed.run_command in {"next", "retry"}:
             root = Path(parsed.root).expanduser().resolve()
             from workflow_lib.context_preparation import read_context_state,prepare_context,commit_prepared_attempt
@@ -932,8 +936,11 @@ def main(argv: list[str] | None = None) -> int:
             run = state["data"].get("runs", {}).get(parsed.run_id)
             if run is None:
                 raise WorkflowError("RUN_NOT_FOUND", f"unknown run {parsed.run_id}")
-            from workflow_lib.run_preflight import preflight
+            from workflow_lib.run_preflight import effect_limits_pending, preflight
             result = {"run_id": parsed.run_id, **preflight(Path(parsed.root), state["data"], run)}
+            pending = effect_limits_pending(Path(parsed.root), run)  # AUT-4: a human sets the effect limits before any worker runs
+            if pending:
+                result["effect_limits_pending"] = pending
         elif parsed.command == "run" and parsed.run_command == "amend-item":
             state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
             run = state["data"].get("runs", {}).get(parsed.run_id)

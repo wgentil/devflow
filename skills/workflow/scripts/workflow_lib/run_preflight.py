@@ -330,6 +330,27 @@ def protected_problems(data: dict, run: dict, context: dict) -> list[dict]:
     return problems
 
 
+def effect_limits_pending(root: Path, run: dict) -> dict | None:
+    """The pending human step of an enforced run without finite effect limits (AUT-4), or None.
+
+    It is reported beside the preflight report (``effect_limits_pending`` in the ``run start`` and ``run preflight``
+    results), not inside it: effect limits gate worker dispatch, not item verification, so they never turn the
+    preflight status to warn or block."""
+    from .action_policy import enforcement_version
+    from .effect_claims import validate_effect_policy
+    if enforcement_version(run) is None:
+        return None
+    try:
+        validate_effect_policy(run.get('effect_policy'))
+        return None
+    except WorkflowError:
+        pass
+    problem = _problem('EFFECT_LIMITS_MISSING', {'run_id': run.get('id')},
+                       'Set finite effect limits (max_attempts, max_estimated_cost, max_elapsed_ms) before any worker is '
+                       'dispatched; configuring them is a per-run human approval.', {'root': str(root), 'run_id': run.get('id')})
+    return {**problem, 'severity': 'pending-human'}
+
+
 def report(problems: list[dict]) -> dict:
     blocking = any(p['severity'] == 'block' for p in problems)
     return {'status': 'block' if blocking else 'warn' if problems else 'ok', 'problems': problems}
