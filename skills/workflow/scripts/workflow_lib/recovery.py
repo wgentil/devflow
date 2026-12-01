@@ -705,6 +705,7 @@ BLOCKER_FIELDS.update({
     'GATE_RUNNER_CHANGED': ('gate_ids',),
     'REVIEW_AUTHORIZATION_BLOCKED': ('run_id',),
     'ADVERSARIAL_REVIEW_BLOCKED': ('package_hash',),
+    'REVIEW_PREPARATION_CHANGED': ('question_ids', 'changed', 'item_id'),
     'HOOK_OUTPUT_OVERFLOW': ('limit',),
     'GATE_RUNNER_UNRESOLVED': ('gate_id',), 'GATE_RUNNER_HASH_DIFFERS': ('gate_id',),
     'PROTECTED_PATHS_UNCOMMITTED': ('paths',), 'VERIFY_ARGV_UNBOUND': ('unbound_test_paths',),
@@ -720,7 +721,8 @@ BLOCKER_FIELD_PREFIX = {'gate_ids': 'gate-runner', 'gate_id': 'gate', 'changed_p
                         'observation_hash': 'observation', 'protected_content_hash': 'content', 'field': 'field',
                         'item_id': 'item', 'run_id': 'run', 'unbound_test_paths': 'test-path', 'host': 'host', 'limit': 'limit',
                         'names': 'env', 'heading': 'heading', 'artifact_id': 'artifact', 'repo_id': 'repository',
-                        'operation_id': 'operation', 'sequence': 'sequence', 'subject_hash': 'subject', 'binding_id': 'binding'}
+                        'operation_id': 'operation', 'sequence': 'sequence', 'subject_hash': 'subject', 'binding_id': 'binding',
+                        'question_ids': 'question', 'changed': 'binding-changed'}
 
 SCOPES = {'SPEC_NOT_APPROVED': 'spec', 'SPEC_APPROVAL_STALE': 'spec', 'PLAN_STALE': 'plan', 'BINDING_DETACHED': 'binding',
           'TEST_INTEGRITY_BLOCKED': 'test-integrity', 'PROTECTED_CHANGE_BLOCKED': 'protected-change',

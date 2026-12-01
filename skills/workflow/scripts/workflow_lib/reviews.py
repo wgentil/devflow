@@ -12,6 +12,7 @@ from .context import literal_repo_path
 import re
 import subprocess
 from .git_paths import git_paths, resolve_repo_path
+from .store import WorkflowError
 from .subprocess_env import minimal_env
 
 ROLES = {"item", "branch", "acceptance"}
@@ -34,6 +35,11 @@ def normalize_report_for_storage(run, role, report, *, committed=None):
         if not retained:
             result.pop('requirements', None)
     return result
+
+
+class ReviewPreparationChanged(WorkflowError, ValueError):
+    """The package's questions, proofs or declared inputs changed after it was prepared (AUT-9). Still a ValueError for callers
+    that catch one; the CLI reports it as this named refusal with what changed and how to prepare again."""
 
 
 def _canonical(value: dict) -> str:
@@ -231,7 +237,10 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict, *,
     if enforcement_version(run) is not None:
         from .review_enforcement import review_bindings_current
         if not review_bindings_current(run, package, live=True):
-            raise ValueError('Review question, proof or declared input bindings changed after preparation.')
+            from .review_enforcement import changed_review_bindings
+            raise ReviewPreparationChanged('REVIEW_PREPARATION_CHANGED', 'Review question, proof or declared input bindings changed after preparation.',
+                {'reason': 'REVIEW_PREPARATION_CHANGED', 'package_hash': package_hash, 'role': role, 'item_id': package.get('item_id'),
+                 **changed_review_bindings(run, package)})
     if report.get("package_hash") != package_hash or report.get("verdict") not in {"pass", "request-changes", "block"}:
         raise ValueError("review report must bind the package and use a supported verdict")
     if package.get('schema_version') == 2:

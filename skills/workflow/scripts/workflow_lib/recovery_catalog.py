@@ -422,6 +422,35 @@ def adversarial_blocked(details, context):
 
 
 adversarial_blocked.scope, adversarial_blocked.ids, adversarial_blocked.invariant = None, (), False
+
+
+def preparation_changed(details, context):
+    """Sibling reports for a changed preparation stay refused: answer what is pending, prepare again, dispatch each perspective."""
+    ctx = _Ctx(context)
+    role = details.get('role') if details.get('role') in ('item', 'branch', 'acceptance') else 'item'
+    out = []
+    for question in details.get('question_ids') or []:
+        out.append(_build(ask('reviewer-question-answer', ['enforcement', 'answer', '--root', '$root', '--input', '<answer.json>',
+                                                          '--operation-id', '$op:answer-' + str(question)],
+                              {'--input': {'schema': 'clarification-answer', 'run_id': '$run_id', 'id': str(question),
+                                           'needs': 'the person\'s answer and their user-message provenance'}},
+                              f'Question {question} is pending: only the person answers it.', then=None), details, ctx))
+    package = ['review', 'package', '--root', '$root', '--run-id', '$run_id', '--role', role] + (
+        ['--item', str(details['item_id'])] if details.get('item_id') else []) + [
+        '--repositories-json', '<repositories.json>', '--operation-id', '$op:repackage']
+    out.append(_build(step(package, {'--repositories-json': {'needs': 'the repositories file for the current heads'}},
+                          'Prepare the package again: the changed ' + (', '.join(details.get('changed') or []) or 'bindings') +
+                          ' invalidated the one these reports were written for.', then=None), details, ctx))
+    for perspective in (details.get('perspectives') or [None])[:6]:
+        label = f'the {perspective} perspective' if perspective else 'each required perspective'
+        out.append(_build(step(['review', 'dispatch', '--root', '$root', '--run-id', '$run_id', '--input', '<dispatch.json>',
+                               '--operation-id', '$op:dispatch-' + str(perspective or 'review')],
+                              {'--input': {'schema': 'review-dispatch', 'perspective': perspective, 'package_hash': '<new-package-hash>'}},
+                              f'Dispatch {label} against the new package, then record its report.', then=None), details, ctx))
+    return out
+
+
+preparation_changed.scope, preparation_changed.ids, preparation_changed.invariant = None, (), False
 EFFECT_LIMITS = ['enforcement', 'configure-effects', '--root', '$root', '--input', '<effect-limits.json>',
                  '--operation-id', '$op:configure-effects']
 EFFECT_LIMITS_INPUT = {'--input': {'schema': 'configure-effects', 'run_id': '$run_id',
@@ -635,6 +664,7 @@ register({
     'SESSION_EXISTS': steps(step(SESSION_STATUS, {}, 'The session exists: read it instead of starting it again.', then=None)),
     'INVALID_OPERATION_ID': steps(rerun({'--operation-id': {'needs': 'a bounded operation id (letters, digits, dot, dash, colon)'}})),
     'EFFECT_BLOCKED': effect_blocked,
+    'REVIEW_PREPARATION_CHANGED': preparation_changed,
     'EFFECT_LIMITS_MISSING': steps(_EFFECT_LIMITS),
     'EFFECT_ALREADY_CLAIMED': steps(RECONCILE_TOOL),
     'PRICE_UNKNOWN': fix('Give a known finite reservation cost before dispatch.'),

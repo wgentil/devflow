@@ -73,5 +73,47 @@ class RecordedReportRefusal(unittest.TestCase):
         self.assertIn('code perspective again', first['note'])
 
 
+class PreparationChanged(unittest.TestCase):
+    """AUT-9 (task 27a round 1, E4): a changed preparation is a named refusal that says what changed and how to prepare again."""
+
+    def test_a_new_pending_question_refuses_sibling_reports_by_name(self):
+        import test_review_dispatch as fixtures
+        from workflow_lib.reviews import ReviewPreparationChanged, record_review
+        from workflow_lib.store import read_state
+        fixture = fixtures.ReviewDispatchTests()
+        self.addCleanup(fixture.doCleanups)
+        root, repo, request, backend = fixture.native_fixture()
+        state = read_state(root)
+        package = next(iter(state['data']['runs']['run']['review_packages'].values()))
+        report = {'package_hash': package['package_hash'], 'perspective': 'security', 'diagnostic': True, 'verdict': 'block', 'findings': []}
+        backend.invoke.return_value['output'] = json.dumps(report)
+        receipt = fixture.native_call(root, request, backend)
+        subject = read_state(root)['data']['runs']['run']
+        subject.setdefault('review_ids', [])
+        # An earlier review raised a question (an info finding); it is pending when the sibling reports arrive.
+        subject['clarifications'] = {'q-info-1': {'id': 'q-info-1', 'version': 1, 'status': 'pending', 'scope': None,
+                                                   'text': 'Is the info finding material?', 'source_identity': subject.get('source_identity'),
+                                                   'spec_hash': subject['plan']['spec_hash']}}
+        reviewer = {'role': 'branch', 'actor_id': 'independent', 'invocation_ref': receipt['invocation_ref'],
+                    'model_invocation_id': receipt['invocation_id'], 'tool_available': True}
+        with self.assertRaises(ReviewPreparationChanged) as caught:
+            record_review(subject, package['package_hash'], reviewer, report)
+        exc = caught.exception
+        self.assertIsInstance(exc, WorkflowError)
+        self.assertEqual(exc.code, 'REVIEW_PREPARATION_CHANGED')
+        self.assertIn('clarifications', exc.details['changed'])
+        self.assertEqual(exc.details['question_ids'], ['q-info-1'])
+        attached = attach(exc.code, exc.details, {'root': '/c', 'run_id': 'run', 'argv': ['review', 'record', '--root', '/c']})
+        self.assertIn('question:q-info-1', attached['blocker_ids'])
+        self.assertIn('binding-changed:clarifications', attached['blocker_ids'])
+        steps = [(e['kind'], e['argv'][:2]) for e in attached['recovery']]
+        self.assertEqual(steps[0], ('human-decision', ['enforcement', 'answer']))
+        self.assertIn(('command', ['review', 'package']), steps)
+        self.assertIn(('command', ['review', 'dispatch']), steps)
+        from test_refusal_recovery import assert_entry_parses
+        for entry in attached['recovery']:
+            assert_entry_parses(self, entry)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -53,3 +53,22 @@ def review_bindings_current(subject: dict, package: dict, *, live: bool) -> bool
         # but cannot retroactively change what the completed reviewer inspected.
         return not live or binding.get('observed_inputs')==current.get('observed_inputs')
     return binding == current if live else binding.get('logical') == current['logical']
+
+
+def changed_review_bindings(subject: dict, package: dict) -> dict:
+    """What changed since the package was prepared, for the refusal that names it (AUT-9): the binding keys that differ,
+    the pending questions and the perspectives the scope requires. Never raises."""
+    try:
+        old = (package.get('enforcement_bindings') or {}).get('logical') or {}
+        scope = {'role': package.get('role'), **({'item_id': package['item_id']} if package.get('item_id') else {})}
+        now = review_bindings(subject, package.get('role'), package.get('item_id'), live=True)['logical']
+        changed = sorted(key for key in set(old) | set(now) if old.get(key) != now.get(key))
+        from .clarifications import clarification_blockers
+        questions = sorted(str(q['id']) for q in clarification_blockers(subject, {'item_id': package['item_id']} if package.get('item_id') else {}))
+        from .document_units import digest
+        from .review_policy import review_requirements
+        risk = subject.get('risk_assessments', {}).get(digest(scope), {}).get('risk', {})
+        perspectives = list(review_requirements(subject, scope, risk).get('required_perspectives') or [])
+        return {'changed': changed, 'question_ids': questions, 'perspectives': perspectives}
+    except Exception:
+        return {'changed': [], 'question_ids': [], 'perspectives': []}
