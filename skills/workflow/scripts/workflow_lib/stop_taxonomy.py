@@ -519,8 +519,14 @@ def journal_records(root: Path, run_id: str) -> list:
                 add('waiver-provenance', payload.get('finding_id'), finding.get('item_id'))
         elif kind == 'domain.pr.human-decision' and request.get('run_id') == run_id:
             decision = request.get('decision')
-            if _authority(decision):
+            # An external finding's decision carries user-message provenance; an owner's decision on a reviewer question does not.
+            if _authority(decision, provenance=isinstance(decision, dict) and 'provenance' in decision):
                 add('external-finding-decision', decision.get('finding_id') or digest_of(decision), decision.get('item_id'))
+        elif kind == 'test.change.approved' and payload.get('run_id') == run_id:
+            approval = payload.get('approval') or {}
+            proposal = (run.get('test_change_proposals') or {}).get(payload.get('proposal_id')) or {}
+            if approval.get('approved') is True and _authority(approval, provenance=False):
+                add('protected-change-approval', payload.get('proposal_id'), proposal.get('item_id'))
         elif kind == 'run.approval.recorded' and payload.get('run_id') == run_id:
             approval = payload.get('approval') or {}
             subject = approval.get('subject') if isinstance(approval.get('subject'), dict) else {}
@@ -654,8 +660,10 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
     records = journal_records(root, run_id)
     stamps = {}
     for row in rows:  # events carry no clock: a record is as old as the successful command that committed it
-        if _succeeded(row) and row.get('operation_id') and row.get('ts'):
-            stamps.setdefault(row['operation_id'], row['ts'])
+        if _succeeded(row) and row.get('ts'):
+            for op in [row.get('operation_id'), *(row.get('journal_operation_ids') or [])]:  # the id on the line, and those it committed
+                if isinstance(op, str) and op:
+                    stamps.setdefault(op, row['ts'])
     for found in records:
         found['at'] = stamps.get(found['op'])
 

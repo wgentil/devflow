@@ -51,12 +51,7 @@ def _commit(root: Path, version: int, operation_id: str, event: dict) -> dict:
 
 
 def _operation_id(parsed, fallback: str) -> str:
-    chosen = getattr(parsed, "operation_id", None) or fallback
-    try:
-        parsed.journal_operation_id = chosen  # the measurement row carries the id the journal event got (AUT-10 ordering)
-    except AttributeError:
-        pass
-    return chosen
+    return getattr(parsed, "operation_id", None) or fallback
 
 
 class _OperationReplay(Exception):
@@ -117,7 +112,7 @@ def _measure_cli(parsed, result: dict, result_code: str, started: float, stdout_
     if not work_item and result.get("work_items") and len(result["work_items"]) == 1:
         work_item = result["work_items"][0].get("id")
     measurement = {
-        "operation_id": getattr(parsed, "operation_id", None) or getattr(parsed, "journal_operation_id", None) or uuid4().hex,
+        "operation_id": getattr(parsed, "operation_id", None) or uuid4().hex,
         "operation": operation,
         "run_id": _resolve_run_id(parsed, result),
         "attempt_id": attempt_id,
@@ -129,6 +124,9 @@ def _measure_cli(parsed, result: dict, result_code: str, started: float, stdout_
     }
     measurement["argv"] = _measured_argv(parsed)
     measurement["ts"] = _stop_now()
+    from workflow_lib.store import JOURNAL_COMMITS
+    if JOURNAL_COMMITS.get():  # the ids the journal events got, which a decision's record is timed by (AUT-10)
+        measurement["journal_operation_ids"] = list(dict.fromkeys(JOURNAL_COMMITS.get()))
     if stop:
         measurement.update(reason_code=stop["reason_code"], recovery=stop["recovery"])
         from workflow_lib.stop_taxonomy import stop_subject
@@ -489,6 +487,8 @@ def main(argv: list[str] | None = None) -> int:
         parsed.measured_argv = list(sys.argv[1:] if argv is None else argv)
         from workflow_lib.store import HOST_CONTEXT
         HOST_CONTEXT.set(None)
+        from workflow_lib.store import JOURNAL_COMMITS
+        JOURNAL_COMMITS.set([])
         try:
             if isinstance(getattr(parsed, 'root', None), str):
                 from workflow_lib.storage_format import checked_control_root

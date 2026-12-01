@@ -38,7 +38,8 @@ def record_offload(root: Path, measurement: dict) -> dict:
         if not isinstance(measurement, dict) or not REQUIRED.issubset(measurement):
             return {"recorded": False, "gap": "invalid_measurement"}
         entry = {key: measurement[key] for key in REQUIRED}
-        for key in ("run_id", "attempt_id", "work_item", "stage", "model", "argv", "reason_code", "recovery", "subject", "ts"):
+        for key in ("run_id", "attempt_id", "work_item", "stage", "model", "argv", "reason_code", "recovery", "subject", "ts",
+                    "journal_operation_ids"):
             if measurement.get(key) is not None:
                 entry[key] = measurement[key]
         if any(not isinstance(entry[key], int) or entry[key] < 0 for key in ("duration_ms", "input_bytes", "output_bytes")):

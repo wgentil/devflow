@@ -6,6 +6,9 @@ from __future__ import annotations
 from contextvars import ContextVar
 
 HOST_CONTEXT = ContextVar("devflow_host_context", default=None)
+# The operation ids this command committed (a list ``run.py main`` installs per command), so its telemetry row can name the
+# journal ids it produced: a command may commit under an id derived from its request, not the one given on the command line.
+JOURNAL_COMMITS = ContextVar("devflow_journal_commits", default=None)
 HELD_ROOTS = ContextVar("devflow_held_roots", default=frozenset())
 LIVE_TRANSFER = ContextVar("devflow_transfer_preflight", default=None)
 from copy import deepcopy
@@ -917,6 +920,8 @@ def _atomic_json(path: Path, value: dict) -> None:
 
 def transact(root: Path, expected_version: int, operation_id: str, event: dict, *, precommit=None) -> dict:
     result=_transact_once(root,expected_version,operation_id,event,precommit=precommit)
+    committed=JOURNAL_COMMITS.get()
+    if committed is not None and not result['replayed']:committed.append(operation_id)
     if not result['replayed'] and result['event']['kind'] in {'delivery.recorded','run.discarded','domain.pr.delivered'}:
         from .storage_maintenance import post_terminal
         post_terminal(root,result['event'],committed_data=result['state']['data'])
