@@ -23,11 +23,15 @@ exactly one class.
   1. it printed a non-empty recovery (an empty or missing one stays an `opaque-error` defect);
   2. a later successful command in the same run is the command the recovery names: the same CLI command path (every
      leading word, for example `build verify`, `review record` or `build test-change propose`) and, where the refusal
-     names them, the same item, attempt, perspective and package. When the recovery lists several steps, the success
+     names them, the same item, attempt and package, and the final step's own `--phase` (a RED never clears a GREEN
+     step). A `review record` stop is cleared only by a success for the same perspective (ruling AM1: taken from the
+     refusal's details or blocker IDs, else the invocation receipt's scope, else the reviewer actor); when its perspective
+     is unknown, only by a success of the same invocation. When the recovery lists several steps, the success
      of the final command step counts. A read (`status`, `list`, `inspect`, `show`) or an unrelated command never
      counts, and no human decision may come between. A hook stop counts only when its exact printed chain ran;
   3. its code is not in the always-defect set: `WORKER_BACKEND_CHANGED` and `GATE_RUNNER_CHANGED` (even when the
      in-run recovery covers them), any run restart (a recovery that starts a new run, a later `run discard`), every
+     `VERIFY_RUNNER_CHANGED` (ruling AM4), every
      code the AUT-4 run-start preflight surfaces before item work (`run_preflight.PROBLEM_CODES`:
      `VERIFICATION_DECLARATION_MISSING`, `VERIFY_ARGV_UNBOUND`, `VERIFY_INTERPRETER_FORBIDDEN`, `ENV_ALLOW_INVALID`,
      `GATE_RUNNER_UNRESOLVED`, `GATE_RUNNER_HASH_DIFFERS`, `PROTECTED_PATHS_UNCOMMITTED`, `RUNNER_REPORT_UNSTRUCTURED`;
@@ -35,8 +39,9 @@ exactly one class.
      run start is a late-prerequisite surprise by definition, and (ruling AL2) `TEST_INTEGRITY_BLOCKED` for a RED/GREEN
      contract mismatch (blocker `test-integrity:red-green-contract-mismatch`) and (ruling AL4) for a GREEN with no RED
      under the current contract ("Linked versioned RED proof required.", blocker `test-integrity:linked-red-missing`):
-     once the implementation is committed only a manufactured RED can meet either. A `TEST_INTEGRITY_BLOCKED` row without
-     blocker IDs fails closed.
+     once the implementation is committed only a manufactured RED can meet either; by ruling AM4 also a proof binding
+     field that differs from the approved contract (`test-integrity:proof-binding-differs`) and a legacy RED that cannot
+     be relabeled (`test-integrity:legacy-red`). A `TEST_INTEGRITY_BLOCKED` row without blocker IDs fails closed.
 
   The report lists each agent-recovered stop with its code and the command that resolved it (`resolved_by`). A human
   refusal is agent-recovered when the same action (below) later succeeds and no decision record resolves it.
@@ -80,8 +85,10 @@ limit. A hook stop recorded before its run was known is listed with `unattribute
 - Recorded approvals: specification approval (`spec.approved`; a re-approval after a specification change is another decision), governing-document approval (`document.approved`), each
   reviewer authorization, each protected repository's inventory authorization, each effect-limits configuration (a second
   configuration is a second decision), protected-change approvals (`approve-protected-change` and `build test-change approve`), waivers, PR review human decisions (external-finding decisions and a finding owner's decision, both under `(run)`), run-scoped limit
-  overrides, amend-item approvals and reviewer question answers (under the question's item, else `(run)`). A record with
-  no human actor (and, where the reducer demands it, user-message provenance) never counts. Two records collapse only when
+  overrides, amend-item approvals and reviewer question answers (under the question's item, else `(run)`; an answer counts
+  only with independent user authority, ruling AM5). A record with
+  no human actor (and, where the reducer demands it, user-message provenance) never counts. A `material: false` answer
+  without that authority is material for the RED/GREEN contract and RED freshness (AL3, AL5), as before AL3. Two records collapse only when
   they are the same journal event. An unanswered question in a delivered run is a defect. `(run)` is 3 plus one for each
   protected repository, plus 1 for the effect limits (and one for each later change), plus any governing-document
   approvals, limit overrides and item-less per-item decisions the run declares.

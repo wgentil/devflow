@@ -137,14 +137,19 @@ class LiveRefusals(unittest.TestCase):
         result, package, argv, root = self.record(package_hash='0' * 64)
         self.assertEqual(result['message'], 'review report must bind the package and use a supported verdict')
         self.assert_rerun(result, package, argv, 'package_hash')
-        self.assertEqual(result['expected'], package['package_hash'])
+        self.assertEqual(result['expected'], {'package_hash': package['package_hash']})  # M2: keyed by every failing field
         rows = [json.loads(line) for line in (root / 'offload.jsonl').read_text(encoding='utf-8').splitlines()]
         self.assertEqual((rows[-1]['reason_code'], bool(rows[-1]['recovery'])), ('REVIEW_REPORT_INVALID', True))
 
     def test_an_unsupported_verdict_names_the_allowed_verdicts(self):
         result, package, argv, _ = self.record(verdict='approve')
         self.assert_rerun(result, package, argv, 'verdict')
-        self.assertEqual(result['expected'], ['pass', 'request-changes', 'block'])
+        self.assertEqual(result['expected'], {'verdict': ['pass', 'request-changes', 'block']})
+
+    def test_a_wrong_hash_and_verdict_get_both_expected_values(self):
+        result, package, argv, _ = self.record(package_hash='0' * 64, verdict='approve')
+        self.assertEqual(result['fields'], ['package_hash', 'verdict'])
+        self.assertEqual(result['expected'], {'package_hash': package['package_hash'], 'verdict': ['pass', 'request-changes', 'block']})
 
     def test_test_oracles_that_are_not_records_name_the_record_shape(self):
         for value in ('x', ['x']):

@@ -60,7 +60,8 @@ def record_answer(subject: dict, request: dict) -> dict:
     updated = deepcopy(subject)
     row = updated['clarifications'][request['id']]
     row.update(answer=deepcopy(request), status='answered')
-    settle_question_staleness(updated, request['id'], request['question_version'], request.get('material') is False)
+    settle_question_staleness(updated, request['id'], request['question_version'],
+                              request.get('material') is False and answer_authorized(updated, request))
     updated['enforcement_revision'] = subject.get('enforcement_revision', 0)+1
     return updated
 
@@ -91,6 +92,18 @@ def clarification_binding(subject: dict, scope: dict) -> str:
     return digest({row['id']: row for row in current_questions(subject, scope)})
 
 
+def answer_authorized(subject: dict, answer: dict) -> bool:
+    """AM5: the answer carries validated human authority (validate_user_authority: user-message provenance and an actor
+    independent of the run). Only such a material=false answer is non-material for AL3 and AL5; any other counts as
+    material, as before AL3."""
+    from .finding_closure import validate_user_authority
+    try:
+        validate_user_authority(subject, answer if isinstance(answer, dict) else {})
+    except WorkflowError:
+        return False
+    return True
+
+
 def verification_clarification_binding(subject: dict, scope: dict) -> str:
     """The question binding of an item's RED/GREEN verification contract (D12, ruling AL3).
 
@@ -103,7 +116,7 @@ def verification_clarification_binding(subject: dict, scope: dict) -> str:
     for row in current_questions(subject, scope):
         answer = row.get('answer') if isinstance(row.get('answer'), dict) else {}
         if (row.get('status') == 'answered' and answer.get('question_version') == row.get('version')
-                and answer.get('material') is False):
+                and answer.get('material') is False and answer_authorized(subject, answer)):
             continue
         rows[row['id']] = row
     return digest(rows)

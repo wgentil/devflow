@@ -287,7 +287,7 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
         if enforcement_version(run) is not None:
             from .tool_execution import validate_execution
             validate_execution(run,proof)
-            from .test_integrity import verification_integrity_contract, validate_test_pair
+            from .test_integrity import verification_integrity_contract, validate_test_pair, BINDING_FIELD_BLOCKER
             from .document_units import digest
             item = next(row for row in run['plan']['work_items'] if row['id'] == proof['item_id'])
             integrity = proof.get('integrity', {})
@@ -302,7 +302,8 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
             if field is not None:
                 raise WorkflowError('TEST_INTEGRITY_BLOCKED',
                     f'Proof binding field {field} differs from the approved execution contract.',
-                    {'field': field, 'item_id': proof['item_id']})
+                    {'field': field, 'item_id': proof['item_id'],
+                     'blocker_ids': [BINDING_FIELD_BLOCKER, f'proof-field:{field}', f"item:{proof['item_id']}"]})
             if proof.get('phase') == 'RED':
                 if not all(t in integrity.get('outcomes', {}) for t in contract['targets']) or not any(
                     integrity['outcomes'][t] == 'failed' and integrity.get('classification', {}).get(t) == 'assertion'

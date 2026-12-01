@@ -350,6 +350,11 @@ def report_contract(role=None):
         'limitations':'Unavailable or surviving required discrimination blocks pass. Missing business intent creates an actual question. Do not invent proof, decisions or execution.'}
     if role=='pr':
         contract['verdicts']=list(PR_VERDICTS)
+        # M3: the PR-only rules pr_reviews.record_pr_review enforces.
+        contract['finding_shape']={**contract['finding_shape'],'path':"a changed file of the package, or 'PR' for a PR-level finding",
+            'line':"positive integer; omitted when path is 'PR'"}
+        contract['source_tags']='Never set source_tags on findings of an enveloped package; DevFlow assigns them.'
+        contract['human_decision_options']='Each option: distinct choice, consequence, and effect accept|request-changes|reject.'
         contract['reviewed_files']='Required: every changed file of the package, as a JSON array of paths.'
         contract['findings_required']+=['reason','acceptance_condition']
         contract['blocked_requires']='blockers with reason and next_action'

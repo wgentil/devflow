@@ -265,7 +265,8 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
         failed = [name for name, ok in (('package_hash', report.get('package_hash') == package_hash),
                                         ('verdict', report.get('verdict') in set(PR_VERDICTS))) if not ok]
         raise report_invalid('PR report must bind the package and use a supported verdict', field=failed,
-                             expected=package_hash if failed[0] == 'package_hash' else list(PR_VERDICTS), package_hash=package_hash)
+                             expected={name: package_hash if name == 'package_hash' else list(PR_VERDICTS) for name in failed},
+                             package_hash=package_hash)
     actor = reviewer.get('actor_id')
     prior = {value for value in run.get('actors', {}).values() if value}
     prior.update(run.get('implementer_actors', []))

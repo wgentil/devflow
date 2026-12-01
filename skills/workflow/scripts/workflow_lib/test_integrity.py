@@ -5,6 +5,9 @@ from .store import WorkflowError
 CONTRACT_MISMATCH_BLOCKER = 'test-integrity:red-green-contract-mismatch'
 # AL4: GREEN found no RED proof of the attempt under the current contract (evidence.py).
 LINKED_RED_MISSING_BLOCKER = 'test-integrity:linked-red-missing'
+# AM4: a proof binding field differs from the approved contract (store.py), and a legacy RED cannot be relabeled (evidence.py).
+BINDING_FIELD_BLOCKER = 'test-integrity:proof-binding-differs'
+LEGACY_RED_BLOCKER = 'test-integrity:legacy-red'
 # D12, AL3: the question binding a new item verification contract carries (see clarifications.verification_clarification_binding).
 CLARIFICATION_BINDING_KIND = 'verification'
 

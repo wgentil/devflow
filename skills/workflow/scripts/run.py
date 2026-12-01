@@ -123,6 +123,15 @@ def _measure_cli(parsed, result: dict, result_code: str, started: float, stdout_
         "output_bytes": stdout_bytes,
     }
     measurement["argv"] = _measured_argv(parsed)
+    if parsed.command == "review" and getattr(parsed, "review_command", None) == "record":
+        try:  # AM1: which perspective a review record is about, so another perspective's success never clears its stop
+            from workflow_lib.stop_taxonomy import review_perspective
+            from workflow_lib.store import read_state
+            perspective = review_perspective(read_state(Path(root_value)).get("data", {}), measurement["argv"], result)
+            if perspective:
+                measurement["perspective"] = perspective
+        except Exception:
+            pass
     measurement["ts"] = _stop_now()
     from workflow_lib.store import JOURNAL_COMMITS
     if JOURNAL_COMMITS.get():  # the ids the journal events got, which a decision's record is timed by (AUT-10)

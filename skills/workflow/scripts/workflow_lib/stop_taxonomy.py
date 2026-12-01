@@ -10,12 +10,14 @@ Agent-recovered (ruling AL1). A non-human refusal R is agent-recovered only when
 1. R printed a non-empty recovery (an empty or missing one is an opaque error, a defect);
 2. a later successful command of the same run is the command R's recovery names: the same CLI command path (every
    leading word, such as ``build verify``, ``review record`` or ``build test-change propose``) and, where R names them,
-   the same item, attempt, perspective and package. When the recovery lists several steps, the success of the final
+   the same item, attempt and package, and the final step's own ``--phase`` (AM2). A ``review record`` stop is cleared
+   only for the same perspective (AM1, ``review_perspective``), or, when that is unknown, by the same invocation. When
+   the recovery lists several steps, the success of the final
    command-kind step counts; a read (status, list, inspect, show) proves nothing, an unrelated command never counts,
    and no human decision may come between. A hook stop only counts when its exact printed chain ran (``_runs_chain``);
 3. R's code is not in the always-defect set (``always_defect``): ``WORKER_BACKEND_CHANGED`` and ``GATE_RUNNER_CHANGED``
    even when the in-run recovery covers them; a run restart (a recovery that starts a new run, a later ``run discard``);
-   ``PREFLIGHT_CODES``, every code the AUT-4 run-start preflight surfaces before item work, which after run start is a
+   ``VERIFY_RUNNER_CHANGED`` (AM4); ``PREFLIGHT_CODES``, every code the AUT-4 run-start preflight surfaces before item work, which after run start is a
    late-prerequisite surprise by definition; and, by ruling AL2, ``TEST_INTEGRITY_BLOCKED`` for a RED/GREEN contract
    mismatch (``CONTRACT_MISMATCH_BLOCKER``) and, by ruling AL4, for a GREEN with no RED under the current contract
    (``LINKED_RED_MISSING_BLOCKER``; a row with no blocker ids fails closed), because once the implementation is
@@ -254,9 +256,9 @@ def _chain(entry: dict) -> list:
     return steps
 
 
-def _runs_chain(chain: list, later: list, human_words: frozenset) -> bool:
-    """Every step of ``chain`` ran in order and succeeded. Between them only reads, successes and non-commands came, and
-    no human decision. A failed step ends the search."""
+def _runs_chain(chain: list, later: list, human_words: frozenset):
+    """The entry of the final step when every step of ``chain`` ran in order and succeeded, else False. Between them only
+    reads, successes and non-commands came, and no human decision. A failed step ends the search."""
     position = 0
     for entry in later:
         if not isinstance(entry, dict):
@@ -271,7 +273,7 @@ def _runs_chain(chain: list, later: list, human_words: frozenset) -> bool:
                 return False
             position += 1
             if position == len(chain):
-                return True
+                return entry
         elif not _succeeded(entry) and not _read_only(argv):
             return False
     return False
@@ -287,9 +289,15 @@ def _preflight_codes() -> frozenset:
 
 
 PREFLIGHT_CODES = _preflight_codes()
-ALWAYS_DEFECT_CODES = frozenset({'WORKER_BACKEND_CHANGED', 'GATE_RUNNER_CHANGED', 'RUN_RESTARTED', 'RUN_DISCARDED'}) | PREFLIGHT_CODES
-from .test_integrity import CONTRACT_MISMATCH_BLOCKER, LINKED_RED_MISSING_BLOCKER  # noqa: E402  (AL2, AL4)
-SUBJECT_IDENTITY_FLAGS = ('--item', '--attempt-id', '--perspective', '--package-hash')
+# AM4: VERIFY_RUNNER_CHANGED after implementation can only be met by re-proving RED against committed code.
+ALWAYS_DEFECT_CODES = frozenset({'WORKER_BACKEND_CHANGED', 'GATE_RUNNER_CHANGED', 'RUN_RESTARTED', 'RUN_DISCARDED',
+                                 'VERIFY_RUNNER_CHANGED'}) | PREFLIGHT_CODES
+from .test_integrity import (CONTRACT_MISMATCH_BLOCKER, LINKED_RED_MISSING_BLOCKER, BINDING_FIELD_BLOCKER,  # noqa: E402
+                             LEGACY_RED_BLOCKER)
+RE_PROOF_BLOCKERS = frozenset({CONTRACT_MISMATCH_BLOCKER, LINKED_RED_MISSING_BLOCKER, BINDING_FIELD_BLOCKER, LEGACY_RED_BLOCKER})
+SUBJECT_IDENTITY_FLAGS = ('--item', '--item-id', '--attempt-id', '--perspective', '--package-hash')
+PERSPECTIVE_NAMES = ('code', 'test', 'architecture', 'security')
+INVOCATION_FLAGS = ('--model-invocation-id', '--invocation-ref')
 
 
 def always_defect(stop: dict, entries: list, later: list) -> bool:
@@ -299,8 +307,7 @@ def always_defect(stop: dict, entries: list, later: list) -> bool:
         return True
     if code == 'TEST_INTEGRITY_BLOCKED':
         blockers = stop.get('blocker_ids')
-        if (not isinstance(blockers, list) or not blockers or CONTRACT_MISMATCH_BLOCKER in blockers
-                or LINKED_RED_MISSING_BLOCKER in blockers):
+        if not isinstance(blockers, list) or not blockers or RE_PROOF_BLOCKERS & set(blockers):
             return True  # a row that cannot say which integrity gate fired fails closed
     return _defect_kind(stop, entries, later) == 'run-restart'
 
@@ -350,6 +357,61 @@ def _final_step(entries: list):
     return chain[-1] if chain else None
 
 
+def _flag(argv, flag):
+    """The literal value of ``flag`` in ``argv`` (either spelling), or None for a placeholder or an absent flag."""
+    tokens = [str(a) for a in argv or []]
+    for index, token in enumerate(tokens):
+        if token == flag and index + 1 < len(tokens):
+            value = tokens[index + 1]
+        elif token.startswith(flag + '='):
+            value = token.split('=', 1)[1]
+        else:
+            continue
+        return None if PLACEHOLDER.match(value) else value
+    return None
+
+
+def review_perspective(data: dict, argv, result) -> str | None:
+    """AM1: the review perspective a `review record` call is about, from the refusal's details or blocker ids, else from
+    the invocation receipt's scope (--model-invocation-id, then --invocation-ref), else from the run's reviewer actors
+    (--actor-id). ``data`` is the control root's state data (read-only); None when nothing says."""
+    if _path(argv)[:2] != ('review', 'record'):
+        return None
+    result = result if isinstance(result, dict) else {}
+    if result.get('perspective') in PERSPECTIVE_NAMES:
+        return result['perspective']
+    for blocker in result.get('blocker_ids') or []:
+        if isinstance(blocker, str) and blocker.startswith('perspective:') and blocker.split(':', 1)[1] in PERSPECTIVE_NAMES:
+            return blocker.split(':', 1)[1]
+    run = ((data or {}).get('runs') or {}).get(_flag(argv, '--run-id')) or {}
+    receipts = run.get('model_receipts') if isinstance(run.get('model_receipts'), dict) else {}
+    identifier, reference = _flag(argv, '--model-invocation-id'), _flag(argv, '--invocation-ref')
+    found = [receipts.get(identifier)] if identifier else [r for r in receipts.values() if isinstance(r, dict)
+                                                           and reference and r.get('invocation_ref') == reference]
+    if len(found) == 1 and isinstance(found[0], dict):
+        scope = found[0].get('scope') if isinstance(found[0].get('scope'), dict) else {}
+        if scope.get('perspective') in PERSPECTIVE_NAMES:
+            return scope['perspective']
+    actor = _flag(argv, '--actor-id')
+    actors = run.get('actors') if isinstance(run.get('actors'), dict) else {}
+    named = {key.split('_')[-2] for key, value in actors.items()
+             if actor and value == actor and isinstance(key, str) and key.endswith('_reviewer') and key.count('_') >= 2}
+    named &= set(PERSPECTIVE_NAMES)
+    return named.pop() if len(named) == 1 else None
+
+
+def _same_review_subject(stop: dict, entry: dict) -> bool:
+    """AM1: a review stop is cleared only for the same perspective; when its perspective is unknown, only by a success
+    of the same invocation."""
+    if stop.get('perspective'):
+        return entry.get('perspective') == stop['perspective']
+    for flag in INVOCATION_FLAGS:
+        mine = _flag(stop.get('argv'), flag)
+        if mine:
+            return _flag(entry.get('argv'), flag) == mine
+    return False
+
+
 def _names_resolution(stop: dict, entries: list, later: list):
     """AL1 condition 2: the earliest later success that is the command the recovery names, as ``resolved_by``."""
     final = _final_step(entries)
@@ -361,6 +423,8 @@ def _names_resolution(stop: dict, entries: list, later: list):
     # R's subject: what R names, on the flags the named command takes; the printed step fills any R does not name.
     subject = {flag: own.get(flag, value) for flag, value in printed.items()}
     subject.update({flag: value for flag, value in own.items() if flag in [str(t) for t in final]})
+    phase = _flag(final, '--phase')  # AM2: the final step's own phase, never R's (a RED success never clears a GREEN step)
+    review = path[:2] == ('review', 'record')
     human_words = frozenset(_words(e.get('argv')) for e in entries if e.get('kind') == 'human-decision')
     for entry in later:
         if not isinstance(entry, dict):
@@ -371,8 +435,13 @@ def _names_resolution(stop: dict, entries: list, later: list):
         if not isinstance(argv, list) or not _succeeded(entry) or _path(argv) != path:
             continue
         theirs = _flag_values(argv)
-        if all(theirs.get(flag) == value for flag, value in subject.items()):
-            return {'operation_id': entry.get('operation_id'), 'command': ' '.join(path)}
+        if not all(theirs.get(flag) == value for flag, value in subject.items()):
+            continue
+        if phase is not None and _flag(argv, '--phase') != phase:
+            continue
+        if review and not _same_review_subject(stop, entry):
+            continue
+        return {'operation_id': entry.get('operation_id'), 'command': ' '.join(path)}
     return None
 
 
@@ -471,8 +540,10 @@ def classify_stop(stop: dict, later: list, earlier=()) -> dict:
         if stop.get('source') == 'hook':  # a hook block is cleared only by its exact printed chain (no deadlock)
             chain = _final_chain(entries)
             human_words = frozenset(_words(e.get('argv')) for e in entries if e.get('kind') == 'human-decision')
-            if chain and not _is_read(chain[-1]) and _runs_chain(chain, later, human_words):
-                return {'class': 'agent-recovered', 'reason_code': code, 'resolved_by': {'command': ' '.join(_path(chain[-1]))}}
+            ran = _runs_chain(chain, later, human_words) if chain and not _is_read(chain[-1]) else False
+            if ran:
+                return {'class': 'agent-recovered', 'reason_code': code,
+                        'resolved_by': {'operation_id': ran.get('operation_id'), 'command': ' '.join(_path(chain[-1]))}}
         else:
             resolved = _names_resolution(stop, entries, later)
             if resolved:
@@ -657,7 +728,8 @@ def journal_records(root: Path, run_id: str) -> list:
                 add(decision, subject.get('limit') or digest_of(subject), subject.get('item_id') if decision == 'amend-item-approval' else None)
         elif kind == 'domain.enforcement.answer' and ours:
             question = (run.get('clarifications') or {}).get(record.get('id')) or {}
-            if _authority(record) and isinstance(record.get('answer'), str) and record['answer'].strip():
+            from .clarifications import answer_authorized  # AM5: the same independence check AI1 applies to decisions
+            if _authority(record) and answer_authorized(run, record) and isinstance(record.get('answer'), str) and record['answer'].strip():
                 scope = question.get('scope')
                 add('reviewer-question-answer', record.get('id'), scope[0] if isinstance(scope, list) and len(scope) == 1 else None)
     return out
