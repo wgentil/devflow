@@ -324,12 +324,23 @@ def publish_review_input(root,package):
 
 
 def report_contract(role=None):
-    contract={'schema_version':1,'common_required':['verdict','findings','review_input_ref','reviewed_inputs'],
-        'verdicts':['pass','request-changes','block'],
+    from .reviews import (REVIEW_VERDICTS,PR_VERDICTS,FINDING_SHAPE,PERSPECTIVES,RECORD_FIELDS,LINEAGE_RECORD_FIELDS,
+                          RECORD_SHAPE)
+    from .oracle_acceptance import TEST_ORACLE_FIELDS
+    contract={'schema_version':1,'common_required':['package_hash','verdict','findings','review_input_ref','reviewed_inputs'],
+        'package_hash':'Exactly this package\'s package_hash (the hash review record --package-hash names); any other value is refused.',
+        'item_id':'For an item package, exactly this package\'s item_id.',
+        'perspective':{'allowed':list(PERSPECTIVES),'value':'the perspective you were dispatched for'},
+        'verdicts':list(REVIEW_VERDICTS),
+        'finding_shape':dict(FINDING_SHAPE),
+        'record_arrays':{field:RECORD_SHAPE for field in RECORD_FIELDS+LINEAGE_RECORD_FIELDS},
+        'reviewed_files':'Optional: a JSON array of nonempty path strings.',
+        'blockers':'Optional: a JSON array of objects with nonempty reason and next_action strings.',
         'input_coverage':'Echo the artifact ID as review_input_ref and every exact repo_id/path row from review_inputs.',
         'findings_required':['id','severity','path','line','evidence_refs','failure_scenario','impact','requested_correction OR question'],
         'pass_findings':'Only nonmandatory minor/info findings with disposition status deferred and an explicit reason.',
-        'test_perspective':{'test_oracles':'Actual linked RED/GREEN IDs, locked input hashes, targets, independent authority and failure relevance.',
+        'test_perspective':{'test_oracles':{'shape':RECORD_SHAPE,'record_fields':list(TEST_ORACLE_FIELDS),
+                'meaning':'Actual linked RED/GREEN IDs, locked input hashes, targets, independent authority and failure relevance.'},
             'test_quality':{'contract_binding':'adversarial_bindings.inputs.contract_hash','limitations':'Explicit array.',
                 'behaviors':'Every contract behavior with id/item_id, authority_refs, independently justified oracle_kind/oracle_rationale, assertions (target_id/input_path/assertion_ref), and incorrect_behaviors (text/failure_relevance/red_proof_id/green_proof_id/target_ids).'}},
         'finding_lineage':{'finding_equivalences':'id, member_ids, exact finding_hashes, source_identity, same_failure (trigger/observed/expected), same_correction, reason, evidence_refs.',
@@ -338,7 +349,8 @@ def report_contract(role=None):
         'whole_scope_code':'risk_confirmation needs exact review_requirements.assessment_hash, disposition confirmed/conservative/raise, reason and package evidence; raising lists required_perspectives.',
         'limitations':'Unavailable or surviving required discrimination blocks pass. Missing business intent creates an actual question. Do not invent proof, decisions or execution.'}
     if role=='pr':
-        contract['verdicts']=['pass','changes-requested','human-decision-required','blocked']
+        contract['verdicts']=list(PR_VERDICTS)
+        contract['reviewed_files']='Required: every changed file of the package, as a JSON array of paths.'
         contract['findings_required']+=['reason','acceptance_condition']
         contract['blocked_requires']='blockers with reason and next_action'
         contract['human_decision_requires']='Each finding has question, options with distinct choice/consequence/effect, impact, recommendation and owner.'
