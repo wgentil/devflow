@@ -13,11 +13,14 @@ exactly one class.
   (`WAIVER_PROVENANCE_REQUIRED`, `WAIVER_INDEPENDENCE_REQUIRED`, `WAIVER_SEVERITY_FORBIDDEN`), protected-change
   approval, a run-scoped limit override, an enforced-run amend-item approval and delivery. Tampered release files, a
   release refresh and a reached repair limit are also human, but outside that list: a report that holds one fails.
-  Two more decisions are human and counted, though outside the pinned ten: the governing-inventory authorization
-  (`protection-inventory-approval`, `PROTECTION_INVENTORY_BLOCKED`) and the effect-limits configuration
-  (`effect-limits-approval`, `EFFECT_BLOCKED` for missing limits).
+  Three more decisions are human and counted, though outside the pinned ten: the governing-inventory authorization
+  (`protection-inventory-approval`, `PROTECTION_INVENTORY_BLOCKED`), the effect-limits configuration
+  (`effect-limits-approval`, `EFFECT_BLOCKED` for missing limits) and a reviewer question answer
+  (`reviewer-question-answer`, `BUSINESS_CLARIFICATION_REQUIRED`). A dispatch with no recorded reviewer authorization
+  (`NO_VALIDATED_PERMITTED_MODEL` with the `review authorize-model` recovery) is also a `reviewer-authorization` refusal.
 - Agent-recovered (not a stop): a later call in the same run is exactly the printed recovery (or its `then` chain,
-  step by step), succeeds, and no human decision came between. Placeholders and operation IDs match any value.
+  step by step), succeeds, and no human decision came between. Placeholders and operation IDs match any value. A human
+  refusal is agent-recovered when the same action (below) later succeeds and no decision record resolves it.
 - Defect: every other stop. Its kind is `fixed-limit`, `hook-deadlock`, `late-prerequisite`, `opaque-error` (no
   recovery, or only `run inspect`) or `run-restart` (a new run or a discarded run, including `PLAN_STALE` without a
   human re-specification before it, and a `WORKER_BACKEND_CHANGED` or `GATE_RUNNER_CHANGED` the agent cannot clear).
@@ -40,30 +43,31 @@ limit. A hook stop recorded before its run was known is listed with `unattribute
   A limit at its hard bound, or with only an override, stays a defect or a human approval.
 - A second run started in the root, a discarded run, and any restart without a human specification approval before it
   are `run-restart` defects; with one they are listed under `deviations`.
-- Human approvals count per decision: refusals repeated before the decision is recorded are one approval. Run-level
-  decisions (specification, reviewer authorization, limit override, governing-inventory authorization, delivery) count under `(run)`.
+- Human approvals are the journal's decision records, counted once each under the record's own item. Run-level
+  decisions (specification, governing-document approval, reviewer authorization, governing-inventory authorization,
+  effect-limits configuration, limit override and delivery) count under `(run)`.
 - Task 27 checks: pre-flight and argument-parse refusals are never recorded, so scan the transcript for them; the
   approval limits need `"*"` and `"(run)"`.
-- A refusal that offers a human decision counts only when that decision is recorded after it. If instead the same action
-  (same command, run, item, attempt, binding, phase, target, perspective and package) later succeeds without the decision
-  (for example the agent lowers a limit), the stop is an agent recovery; otherwise it is a `late-prerequisite` defect. An
-  approval that was never recorded is never counted.
-- Recorded approvals: the report reads the run's journal events and run record and counts each valid human decision
-  once: specification approval (`spec.approved`), governing-document approval (`document.approved`), each reviewer
-  authorization (`review_model_authorizations`), each protected repository's inventory authorization
-  (`protected_inventories[repo].authorization`), the effect-limits configuration (`configure-effects` with its
-  authorization), protected-change approvals, waivers, external-finding decisions, run-scoped limit overrides and
-  amend-item approvals and reviewer question answers (`enforcement answer`, counted under the question's item, else `(run)`;
-  an unanswered question in a delivered run is a defect). A record with no human actor (and, where the reducer demands it, user-message provenance)
-  never counts. A refusal followed by its recorded decision counts once, as the decision. The governing-inventory and
-  effect-limits refusals never count themselves: unless their decision is recorded and its command succeeded after
-  them, they are a `late-prerequisite` defect, never a zero-count approval. `(run)` is 3 plus one per protected
-  repository plus one for the effect limits on an enforced run that reviews natively.
+- Matching (AI1). A decision record carries its kind, subject (the finding, question, repository, observation or
+  proposal hash, or limit it names; the run when none), item, and journal order. Events carry no clock, so a record is as
+  old as the successful command row with the same operation id; a record with no such row resolves nothing. A human
+  refusal is resolved by the earliest later record of its own kind with an equal subject (a refusal that names no subject
+  takes a record of the same kind and item). Nothing else resolves it: not an earlier record, not another subject, not an
+  unrelated human command. Otherwise it is agent-recovered when the same action (same command, run, item, attempt,
+  binding, phase, target, perspective, package, finding, proposal and limit) later succeeds, else a `late-prerequisite`
+  defect. A refusal is never counted; the record that resolved it is.
+- Recorded approvals: specification approval (`spec.approved`), governing-document approval (`document.approved`), each
+  reviewer authorization, each protected repository's inventory authorization, each effect-limits configuration (a second
+  configuration is a second decision), protected-change approvals, waivers, external-finding decisions, run-scoped limit
+  overrides, amend-item approvals and reviewer question answers (under the question's item, else `(run)`). A record with
+  no human actor (and, where the reducer demands it, user-message provenance) never counts. Two records collapse only when
+  they are the same journal event. An unanswered question in a delivered run is a defect. `(run)` is 3 plus one for each
+  protected repository, plus 1 for the effect limits (and one for each later change), plus any governing-document
+  approvals, limit overrides and item-less per-item decisions the run declares.
 - Delivery approvals are derived, not recorded: each successful `delivery record` (else `pr complete`, never both for one
   outcome) is one `delivery-approval` under `(run)`, marked `evidence: derived-from-delivery-record`, never a defect.
   The operator confirms in the transcript that a person chose the delivery outcome before that call.
-- An unattributed stop fails the report even if it looks recovered. Repeated refusals collapse into one approval only
-  for the same decision, code and subject (finding, proposal, limit or item); distinct subjects count separately.
+- An unattributed stop fails the report even if it looks recovered.
 - The report reads the root's state: a state that cannot be read, or that does not hold the run, is a `run-restart` defect
   (`detail: state-unreadable` or `run-absent`). Run-level approvals ignore the item a refused command named, and the
   recorded subject keeps only scalar ids, never free text or recovery entries.
