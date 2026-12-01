@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -18,6 +20,25 @@ def _canonical(value: dict) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
+@contextmanager
+def _patch_file(patch: str):
+    """The patch, byte-exact, in a closed temp file that git can open (#10, AUT-12).
+
+    Text mode on native Windows turns each LF into CRLF, so git rejects a valid patch, and an open delete-on-close
+    NamedTemporaryFile cannot be reopened by git there. The UTF-8 bytes are written as they are (a CRLF genuinely in the
+    patch stays), the file is closed before git runs, and it is removed afterwards."""
+    descriptor, name = tempfile.mkstemp(suffix='.patch')
+    try:
+        with os.fdopen(descriptor, 'wb') as handle:
+            handle.write(patch.encode('utf-8'))
+        yield name
+    finally:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+
+
 def _patch_paths(patch: str, repo: Path) -> list[str]:
     if any(marker in patch for marker in ("new file mode", "deleted file mode", "rename from ",
                                           "rename to ", "copy from ", "copy to ",
@@ -25,14 +46,12 @@ def _patch_paths(patch: str, repo: Path) -> list[str]:
         raise ValueError("only content changes to existing test files are allowed")
     if any(line.startswith(("old mode ", "new mode ")) for line in patch.splitlines()):
         raise ValueError("mode changes are not allowed; only content changes to existing test files are allowed")
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".patch") as handle:
-        handle.write(patch)
-        handle.flush()
-        checked = subprocess.run(["git", "apply", "--check", handle.name], cwd=repo,
+    with _patch_file(patch) as patch_path:
+        checked = subprocess.run(["git", "apply", "--check", patch_path], cwd=repo,
                                  capture_output=True, text=True, check=False, encoding='utf-8', env=minimal_env())
         if checked.returncode:
             raise ValueError(f"patch does not apply cleanly: {checked.stderr.strip()}")
-        listed = subprocess.run(["git", "apply", "--numstat", handle.name], cwd=repo,
+        listed = subprocess.run(["git", "apply", "--numstat", patch_path], cwd=repo,
                                 capture_output=True, text=True, check=False, encoding='utf-8', env=minimal_env())
         if listed.returncode:
             raise ValueError("malformed test patch")
@@ -101,20 +120,18 @@ def apply_approved_patch(repo_path: Path, proposal: dict, approval: dict) -> dic
         if not current.is_relative_to(repo) or not current.is_file():
             raise ValueError("a locked test path changed after approval")
         preimage_matches = preimage_matches and _hash(current) == expected
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".patch") as handle:
-        handle.write(proposal["patch"])
-        handle.flush()
+    with _patch_file(proposal["patch"]) as patch_path:
         if preimage_matches:
-            checked = subprocess.run(["git", "apply", "--check", handle.name], cwd=repo,
+            checked = subprocess.run(["git", "apply", "--check", patch_path], cwd=repo,
                                      capture_output=True, text=True, check=False, encoding='utf-8', env=minimal_env())
             if checked.returncode:
                 raise ValueError("approved test patch no longer applies to the repository")
-            applied = subprocess.run(["git", "apply", handle.name], cwd=repo,
+            applied = subprocess.run(["git", "apply", patch_path], cwd=repo,
                                      capture_output=True, text=True, check=False, encoding='utf-8', env=minimal_env())
             if applied.returncode:
                 raise ValueError(f"approved test patch failed to apply: {applied.stderr.strip()}")
         else:
-            reversed_check = subprocess.run(["git", "apply", "--reverse", "--check", handle.name], cwd=repo,
+            reversed_check = subprocess.run(["git", "apply", "--reverse", "--check", patch_path], cwd=repo,
                                             capture_output=True, text=True, check=False, encoding='utf-8', env=minimal_env())
             if reversed_check.returncode:
                 raise ValueError("approved test patch is partially applied or repository content has changed")
