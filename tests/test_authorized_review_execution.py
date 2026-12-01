@@ -133,14 +133,67 @@ class AuthorizedReviewExecutionTests(unittest.TestCase):
         auth.validate_acceptance_receipt(store.read_state(root)['data']['runs']['run'], result)
 
     def test_context_budget_is_explicit_before_backend_or_reservation(self):
-        for invalid in ('omitted', None, 0, -1, True, '20000'):
+        # An omitted or null budget now defaults to the effective registered limit (test_omitted_context_budget_...).
+        for invalid in (0, -1, True, '20000'):
             root, repo, request, backend, policy = self.fixture()
-            if invalid == 'omitted': request.pop('context_max_bytes')
-            else: request['context_max_bytes'] = invalid
+            request['context_max_bytes'] = invalid
             result = self.blocked_call(root, request, backend, policy)
             self.assertEqual(result['status'], 'block', result)
             backend.invoke.assert_not_called(); backend.discover.assert_not_called()
             self.assertFalse(store.read_state(root)['data']['runs']['run'].get('effects'))
+
+    def test_omitted_context_budget_defaults_to_the_effective_limit(self):
+        from workflow_lib.limits import effective_limit
+        for omitted in ('missing', None):
+            root, repo, request, backend, policy = self.fixture()
+            request.pop('context_max_bytes')
+            if omitted is None:
+                request['context_max_bytes'] = None
+            result = self.call(root, request, backend, policy)
+            self.assertEqual(result['status'], 'allow', result)
+            self.assertEqual(result['review_authorization_hash'], request['review_authorization_hash'])
+
+    def unrouted(self, authorize=True):
+        """The live sequence: no shipped route for the host, a reviewer authorization recorded, then dispatch with no hash."""
+        root, repo, request, backend, policy = self.fixture()
+        recorded = request.pop('review_authorization_hash')
+        request.pop('context_max_bytes')
+        if not authorize:
+            state = store.read_state(root)
+            state['data']['runs']['run'].pop('review_model_authorizations')
+            store.transact(root, state['version'], 'no-authorization', {'kind': 'fixture', 'payload': state['data']})
+        return root, request, backend, policy, recorded
+
+    def test_dispatch_without_a_hash_finds_the_recorded_authorization_and_records_it(self):
+        root, request, backend, policy, recorded = self.unrouted()
+        result = self.call(root, request, backend, policy)
+        self.assertEqual(result['status'], 'allow', result)
+        self.assertEqual(result['review_authorization_hash'], recorded)
+        receipt = store.read_state(root)['data']['runs']['run']['model_receipts'][result['invocation_id']]
+        self.assertEqual(receipt['review_authorization_hash'], recorded)
+
+    def test_dispatch_without_any_authorization_refuses_with_the_authorize_model_recovery(self):
+        root, request, backend, policy, recorded = self.unrouted(authorize=False)
+        result = self.call(root, request, backend, policy)
+        self.assertEqual((result['status'], result['reason_code']), ('block', 'NO_VALIDATED_PERMITTED_MODEL'))
+        self.assertTrue(result['blocker_ids'])
+        entries = [e for e in result['recovery'] if e['kind'] == 'human-decision']
+        self.assertEqual([e['decision'] for e in entries], ['reviewer-authorization'])
+        self.assertEqual(entries[0]['argv'][:2], ['review', 'authorize-model'])
+        backend.invoke.assert_not_called()
+
+    def test_every_dispatch_block_carries_blocker_ids_and_a_recovery(self):
+        root, repo, request, backend, policy = self.fixture()
+        state = store.read_state(root)
+        binding = state['data']['host_bindings']['review']
+        binding['role'] = 'item-reviewer'
+        request['perspective'] = binding.get('perspective')
+        from unittest.mock import patch as _patch
+        from workflow_lib.review_dispatch import dispatch_workflow_review
+        with _patch('workflow_lib.review_dispatch._dispatch_workflow_review', return_value={'status': 'block', 'reason_code': 'SOMETHING_NEW'}):
+            result = dispatch_workflow_review(root, request, 'x')
+        self.assertEqual(result['blocker_ids'], ['review-dispatch:SOMETHING_NEW'])
+        self.assertEqual(result['recovery'][0]['argv'][:2], ['run', 'status'])
 
     def test_later_reviewer_attachment_cannot_use_consent_actor(self):
         from workflow_lib.hosts import apply_host_event

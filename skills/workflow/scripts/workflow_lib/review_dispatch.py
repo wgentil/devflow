@@ -121,6 +121,22 @@ def resolve_workflow_review(data,binding,context,policy,*,diagnostic=False,autho
 
 
 def dispatch_workflow_review(root,request,operation_id):
+    """The dispatch, with every block it returns carrying blocker ids and a recovery (AUT-9)."""
+    result=_dispatch_workflow_review(root,request,operation_id)
+    if isinstance(result,dict) and result.get('status')=='block' and not result.get('recovery'):
+        from .recovery import attach,command,fill
+        context={'root':str(root),'run_id':request.get('run_id'),'binding_id':request.get('binding_id'),'revision':request.get('revision')}
+        decorated=attach(result.get('reason_code'),result,context)
+        if not decorated.get('recovery'):
+            code=str(result.get('reason_code') or 'unknown')
+            decorated={**result,'blocker_ids':['review-dispatch:'+code],'recovery':fill([command(
+                ['run','status','--root','<root>','--run-id','<run-id>'],{},
+                note='Read the run state, then resolve the named block ('+code+') before dispatching again.')],context)}
+        return decorated
+    return result
+
+
+def _dispatch_workflow_review(root,request,operation_id):
     from .host_projection import read_host
     from .hosts import validate_binding
     from .native_runtime import policy,preferences,invoke,inspect_agent_messages
@@ -147,18 +163,33 @@ def dispatch_workflow_review(root,request,operation_id):
     authorization_hash = request.get('review_authorization_hash')
     scope = ({'role': 'acceptance'} if binding.get('role') == 'acceptance-reviewer'
              else specialist_scope(subject,binding))
+    route_request={**preferences(data,binding,'review'),'perspective':scope.get('perspective'),'assessment':scope.get('assessment',{})}
+    chosen={}
+    if not authorization_hash and not static_route_available(policy(),route_request):
+        # No shipped route: the run's recorded reviewer authorization is the route (AUT-8), found here, not asked of the caller.
+        live=sorted(h for h in subject.get('review_model_authorizations',{}) if h not in subject.get('review_model_revocations',{}))
+        if len(live)==1:
+            authorization_hash=chosen['review_authorization_hash']=live[0]
+        elif live:
+            raise WorkflowError('REVIEW_AUTHORIZATION_BLOCKED','Several current reviewer authorizations exist; name one in review_authorization_hash.',
+                {'run_id':binding['run_id'],'authorization_hashes':live})
+        else:
+            from .recovery import attach
+            return {'status':'block','reason_code':'NO_VALIDATED_PERMITTED_MODEL','next_action':'configure-eligible-review-route',
+                **attach('REVIEW_AUTHORIZATION_BLOCKED',{'run_id':binding['run_id']},{'root':str(root),'run_id':binding['run_id']}),
+                'message':'No validated reviewer route and no recorded reviewer authorization: a person authorizes the exact model with review authorize-model.'}
     if authorization_hash:
         from .review_authorizations import current_authorization
         current_authorization(subject, authorization_hash, {**scope, 'host': binding['host']})
-    route_request={**preferences(data,binding,'review'),'perspective':scope.get('perspective'),'assessment':scope.get('assessment',{})}
-    if not authorization_hash and not static_route_available(policy(),route_request):
-        return {'status':'block','reason_code':'NO_VALIDATED_PERMITTED_MODEL','next_action':'configure-eligible-review-route'}
+        if request.get('context_max_bytes') is None:
+            from .limits import request_brief_budget
+            chosen['context_max_bytes']=request_brief_budget(None,data=data,run=subject)  # the effective registered limit (AUT-1)
     from .implementation_contracts import review_prerequisites
     prerequisites=review_prerequisites(subject,{'role':scope['role'],**({'item_id':scope['item_id']} if scope.get('item_id') else {}),
         **({'diagnostic':True} if request.get('diagnostic') is True else {})})
     if prerequisites['status']!='allow':return {'status':'block','reason_code':'REVIEW_PREREQUISITES_REQUIRED',
         'prerequisites':prerequisites,'next_action':'resolve-review-prerequisites'}
-    native_request={**deepcopy(request),'stage':'acceptance' if scope['role']=='acceptance' else 'review',
+    native_request={**deepcopy(request),**chosen,'stage':'acceptance' if scope['role']=='acceptance' else 'review',
         'access':'read-only','review_request_hash':client_hash}
     result=invoke(root,native_request,operation_id)
     inspect_agent_messages(root,result)
