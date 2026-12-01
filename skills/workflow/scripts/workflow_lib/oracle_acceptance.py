@@ -5,6 +5,11 @@ from .clarifications import clarification_binding
 from .test_integrity import validate_test_pair
 
 
+# The fields validate_oracle_acceptance reads from each test_oracles record; report_contract renders them for the reviewer.
+TEST_ORACLE_FIELDS = ('item_id', 'red_proof_id', 'green_proof_id', 'input_hashes', 'target_ids', 'clarification_binding',
+                      'authority_refs', 'failure_relevance', 'rationale')
+
+
 def _require(ok, message):
     if not ok: raise WorkflowError('ORACLE_REVIEW_REQUIRED', message)
 

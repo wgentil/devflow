@@ -260,9 +260,12 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
     package = require_package(package)
     if not package or package.get('role') != 'pr':
         raise ValueError('current PR review package is required')
-    if report.get('package_hash') != package_hash or report.get('verdict') not in {
-            'pass', 'changes-requested', 'human-decision-required', 'blocked'}:
-        raise ValueError('PR report must bind the package and use a supported verdict')
+    from .reviews import PR_VERDICTS, FINDING_SEVERITIES, report_invalid
+    if report.get('package_hash') != package_hash or report.get('verdict') not in set(PR_VERDICTS):
+        failed = [name for name, ok in (('package_hash', report.get('package_hash') == package_hash),
+                                        ('verdict', report.get('verdict') in set(PR_VERDICTS))) if not ok]
+        raise report_invalid('PR report must bind the package and use a supported verdict', field=failed,
+                             expected=package_hash if failed[0] == 'package_hash' else list(PR_VERDICTS), package_hash=package_hash)
     actor = reviewer.get('actor_id')
     prior = {value for value in run.get('actors', {}).values() if value}
     prior.update(run.get('implementer_actors', []))
@@ -272,10 +275,12 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
             or reviewer.get('tool_available') is not True):
         raise ValueError('PR reviewer needs a distinct actor, real invocation, and available tooling')
     if sorted(report.get('reviewed_files', [])) != package['changed_files']:
-        raise ValueError('PR reviewer must explicitly cover every changed file')
+        raise report_invalid('PR reviewer must explicitly cover every changed file', field='reviewed_files',
+                             expected=list(package['changed_files']), package_hash=package_hash)
     findings = report.get('findings')
     if not isinstance(findings, list):
-        raise ValueError('PR findings must be an array')
+        raise report_invalid('PR findings must be an array', field='findings', expected='a JSON array of finding objects',
+                             package_hash=package_hash)
     enveloped = bool(package.get('untrusted_envelope'))
     reviewer_decided = enveloped and any(isinstance(row, dict) and 'human_decision' in row for row in findings)
     if enveloped:
@@ -286,21 +291,27 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
     for finding in findings:
         if (not isinstance(finding, dict) or not isinstance(finding.get('id'), str)
                 or not finding['id'] or finding['id'] in ids
-                or finding.get('severity') not in {'critical', 'important', 'minor', 'info'}
+                or finding.get('severity') not in set(FINDING_SEVERITIES)
                 or finding.get('path') not in set(package['changed_files']) | {'PR'}
                 or (finding.get('path') != 'PR' and (type(finding.get('line')) is not int or finding['line'] < 1))
                 or not isinstance(finding.get('reason'), str) or not finding['reason'].strip()
                 or not isinstance(finding.get('acceptance_condition'), str)
                 or not finding['acceptance_condition'].strip()):
-            raise ValueError('PR finding needs unique ID, severity, location, reason, and acceptance condition')
+            raise report_invalid('PR finding needs unique ID, severity, location, reason, and acceptance condition', field='findings',
+                                 expected={'id': 'unique nonempty string', 'severity': '|'.join(FINDING_SEVERITIES),
+                                           'path': 'a changed file or PR', 'line': 'positive integer unless path is PR',
+                                           'reason': 'nonempty string', 'acceptance_condition': 'nonempty string'},
+                                 package_hash=package_hash)
         ids.add(finding['id'])
         # Enveloped packages refuse any reviewer source_tags; reports on earlier packages
         # validate exactly as before the envelope (their source_tags are opaque reviewer data).
         if enveloped and 'source_tags' in finding:
-            raise ValueError('PR finding source_tags are assigned by DevFlow for enveloped packages')
+            raise report_invalid('PR finding source_tags are assigned by DevFlow for enveloped packages', field='findings',
+                                 expected='no source_tags on findings of an enveloped package', package_hash=package_hash)
         if report['verdict'] == 'human-decision-required' and not all(
                 finding.get(key) for key in ('question', 'options', 'impact', 'recommendation', 'owner')):
-            raise ValueError('human decision needs question, options, impact, recommendation, and owner')
+            raise report_invalid('human decision needs question, options, impact, recommendation, and owner', field='findings',
+                                 expected=['question', 'options', 'impact', 'recommendation', 'owner'], package_hash=package_hash)
         if report['verdict'] == 'human-decision-required' and (
                 not isinstance(finding['options'], list) or len(finding['options']) < 2
                 or any(not isinstance(option, dict) or not isinstance(option.get('choice'), str)
@@ -309,25 +320,30 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
                 or any(option.get('effect') not in {'accept', 'request-changes', 'reject'}
                        for option in finding['options'])
                 or len({option['choice'] for option in finding['options']}) != len(finding['options'])):
-            raise ValueError('human decision needs distinct choices and consequences')
+            raise report_invalid('human decision needs distinct choices and consequences', field='findings',
+                                 expected={'options': 'at least two, each with a distinct choice, a consequence and effect '
+                                                      'accept|request-changes|reject'}, package_hash=package_hash)
     # The external tag is DevFlow provenance added after the reviewer's output; the
     # model receipt seal is checked over reviewer_findings (the untagged form).
     if enveloped:
         findings = [{**row, 'source_tags': ['external']} for row in findings]
     if report['verdict'] in {'changes-requested', 'human-decision-required'} and not findings:
-        raise ValueError('nonpassing PR verdict needs findings')
+        raise report_invalid('nonpassing PR verdict needs findings', field='findings',
+                             expected='at least one finding for changes-requested or human-decision-required', package_hash=package_hash)
     blockers = report.get('blockers', [])
     if (not isinstance(blockers, list) or any(
             not isinstance(row, dict) or not isinstance(row.get('reason'), str)
             or not row['reason'].strip() or not isinstance(row.get('next_action'), str)
             or not row['next_action'].strip() for row in blockers)
             or report['verdict'] == 'blocked' and not blockers):
-        raise ValueError('blocked PR verdict needs reason and next action')
+        raise report_invalid('blocked PR verdict needs reason and next action', field='blockers',
+                             expected={'reason': 'nonempty string', 'next_action': 'nonempty string'}, package_hash=package_hash)
     if report['verdict'] == 'pass':
         if run.get('pr_rejected'):
             raise ValueError('human rejected this PR delivery; start a fresh run')
         if blockers:
-            raise ValueError('passing PR review cannot have unresolved blockers')
+            raise report_invalid('passing PR review cannot have unresolved blockers', field='blockers',
+                                 expected='[] when the verdict is pass', package_hash=package_hash)
         decisions = {(row.get('package_hash'), row.get('finding_id')): row.get('effect')
                      for row in run.get('pr_human_decisions', [])}
         unresolved = [finding.get('id')
@@ -354,7 +370,8 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
         if package.get('snapshot', {}).get('mergeable') is not True:
             raise ValueError('PR mergeability is unknown or blocked')
         if any(row.get('severity') in {'critical', 'important'} for row in findings):
-            raise ValueError('pass cannot contain unresolved blocking findings')
+            raise report_invalid('pass cannot contain unresolved blocking findings', field='verdict',
+                                 expected='changes-requested (or no critical or important findings) for a pass', package_hash=package_hash)
     from .reviews import normalize_report_for_storage
     body = {'schema_version': 1, 'package_hash': package_hash, 'role': 'pr',
             'actor_id': actor, 'invocation_ref': reviewer['invocation_ref'],

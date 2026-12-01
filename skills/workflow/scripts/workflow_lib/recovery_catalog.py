@@ -424,6 +424,28 @@ def adversarial_blocked(details, context):
 adversarial_blocked.scope, adversarial_blocked.ids, adversarial_blocked.invariant = None, (), False
 
 
+def report_invalid(details, context):
+    """D8: the same `review record`, its package, reviewer and invocation filled from the refused command, with the report
+    JSON corrected as the failing field expects. The refused JSON is never echoed back: the report is named by placeholder."""
+    ctx = _Ctx(context)
+    argv = [a for a in (ctx.argv or []) if isinstance(a, str)]
+    if '--report-json' in argv[:-1]:
+        at = argv.index('--report-json')
+        argv = argv[:at] + argv[at + 2:]
+    elif argv[:2] != ['review', 'record']:
+        argv = [_expand([t], ctx)[0] for t in RECORD_REVIEW[:-4]]
+    fields = details.get('fields') if isinstance(details.get('fields'), list) else [details.get('field')]
+    fix = {'schema': 'review-report', 'fields': [f for f in fields if isinstance(f, str)], 'expected': details.get('expected')}
+    if isinstance(details.get('package_hash'), str):
+        fix['package_hash'] = details['package_hash']
+    names = ', '.join(fix['fields']) or 'the field the message names'
+    return [command(argv + ['--report-json', '<report.json>'], {'--report-json': fix},
+                    note=f'Correct {names} in the review report as expected, then record it again.')]
+
+
+report_invalid.scope, report_invalid.ids, report_invalid.invariant = 'review', (), False
+
+
 def _dispatch_again(why):
     """A terminal reviewer invocation (its receipt replays as is) is cured by dispatching that perspective again under a
     new invocation id: the fence re-dispatch shape (E1). Without a perspective the refused command runs again."""
@@ -682,6 +704,7 @@ register({
     'IMPLEMENTATION_CONTRACT_BLOCKED': steps(step(['review', 'contract', '--root', '$root', '--run-id', '$run_id', '--input', '<contract.json>', '--operation-id', '$op:contract'],
                                                   {'--input': {'schema': 'implementation-contract', 'item_id': '$item_id'}}, 'Record the implementation contract the refusal names.', then='rerun')),
     'ADVERSARIAL_REVIEW_BLOCKED': adversarial_blocked,
+    'REVIEW_REPORT_INVALID': report_invalid,
     'ORACLE_REVIEW_REQUIRED': steps(step(RECORD_REVIEW, {'--report-json': {'schema': 'review-report', 'needs': ['the oracle (independent) review of the verification contract']}}, 'Record the oracle review.', then='rerun')),
     'PROTECTION_RECEIPT_REQUIRED': steps(ENF('protect-inventory', 'protect-inventory', 'Record the protection receipts for the declared inventory.', run_id='$run_id')),
     'STANDALONE_REVIEW_BLOCKED': steps(step(SESSION_STATUS, {}, 'Read the standalone review session.', then=None)),

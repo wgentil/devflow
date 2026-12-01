@@ -16,6 +16,16 @@ from .store import WorkflowError
 from .subprocess_env import minimal_env
 
 ROLES = {"item", "branch", "acceptance"}
+# The report schema the validators below enforce; report_contract renders it for every reviewer (AUT-9, D8 and A3).
+REVIEW_VERDICTS = ('pass', 'request-changes', 'block')
+PR_VERDICTS = ('pass', 'changes-requested', 'human-decision-required', 'blocked')
+FINDING_SEVERITIES = ('critical', 'important', 'minor', 'info')
+PERSPECTIVES = ('code', 'test', 'architecture', 'security')
+RECORD_FIELDS = ('closure_dispositions', 'test_oracles', 'protected_dispositions')
+LINEAGE_RECORD_FIELDS = ('finding_equivalences', 'finding_partitions', 'finding_dispositions')
+RECORD_SHAPE = 'a JSON array of objects (records); [] when there are none'
+FINDING_SHAPE = {'id': 'unique nonempty string', 'severity': '|'.join(FINDING_SEVERITIES), 'path': 'string',
+                 'line': 'positive integer'}
 
 
 def normalize_report_for_storage(run, role, report, *, committed=None):
@@ -35,6 +45,29 @@ def normalize_report_for_storage(run, role, report, *, committed=None):
         if not retained:
             result.pop('requirements', None)
     return result
+
+
+class ReviewReportInvalid(WorkflowError, ValueError):
+    """A submitted review report failed validation (AUT-9, D8). Still a ValueError for callers that catch one (the
+    reducers, the review driver); the CLI reports it as REVIEW_REPORT_INVALID with the failing field and what it expects."""
+
+
+def _expected_record(field):
+    if field == 'test_oracles':
+        from .oracle_acceptance import TEST_ORACLE_FIELDS
+        return {'shape': RECORD_SHAPE, 'record_fields': list(TEST_ORACLE_FIELDS)}
+    return RECORD_SHAPE
+
+
+def report_invalid(message, *, field, expected, package_hash=None):
+    """The named refusal for one failed report check: the field or fields, what each expects, and blocker ids naming the
+    report (its package) and the field. ``field`` may be a list when one check covers several fields."""
+    fields = [field] if isinstance(field, str) else list(field)
+    bound = package_hash if isinstance(package_hash, str) and package_hash else 'unbound'
+    details = {'field': fields[0], 'fields': fields, 'expected': expected, 'package_hash': package_hash,
+               'blocker_ids': [f'review-report:{bound[:12]}:{name}' for name in fields]}
+    named = WorkflowError('REVIEW_REPORT_INVALID', message, details)
+    return ReviewReportInvalid(named.code, named.message, named.details)
 
 
 class ReviewPreparationChanged(WorkflowError, ValueError):
@@ -241,8 +274,12 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict, *,
             raise ReviewPreparationChanged('REVIEW_PREPARATION_CHANGED', 'Review question, proof or declared input bindings changed after preparation.',
                 {'reason': 'REVIEW_PREPARATION_CHANGED', 'package_hash': package_hash, 'role': role, 'item_id': package.get('item_id'),
                  **changed_review_bindings(run, package)})
-    if report.get("package_hash") != package_hash or report.get("verdict") not in {"pass", "request-changes", "block"}:
-        raise ValueError("review report must bind the package and use a supported verdict")
+    if report.get("package_hash") != package_hash or report.get("verdict") not in set(REVIEW_VERDICTS):
+        failed = [name for name, ok in (('package_hash', report.get("package_hash") == package_hash),
+                                        ('verdict', report.get("verdict") in set(REVIEW_VERDICTS))) if not ok]
+        raise report_invalid("review report must bind the package and use a supported verdict", field=failed,
+                             expected=package_hash if failed[0] == 'package_hash' else list(REVIEW_VERDICTS),
+                             package_hash=package_hash)
     if package.get('schema_version') == 2:
         validate_item_review_scope(run,package,report)
     reviews = run.get("reviews", {}).get(role, [])
@@ -253,19 +290,24 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict, *,
     item_id = report.get("item_id")
     if role == "item" and (not isinstance(item_id, str) or item_id not in
                             {item.get("id") for item in run.get("plan", {}).get("work_items", [])}):
-        raise ValueError("item review must identify a planned work item")
+        raise report_invalid("item review must identify a planned work item", field='item_id',
+                             expected=sorted(item.get("id") for item in run.get("plan", {}).get("work_items", [])),
+                             package_hash=package_hash)
     if not isinstance(report.get("findings"), list):
-        raise ValueError("review findings must be an array")
+        raise report_invalid("review findings must be an array", field='findings', expected='a JSON array of finding objects',
+                             package_hash=package_hash)
     finding_ids = set()
     for finding in report["findings"]:
         if (not isinstance(finding, dict) or not isinstance(finding.get("id"), str) or not finding["id"]
-                or finding["id"] in finding_ids or finding.get("severity") not in {"critical", "important", "minor", "info"}
+                or finding["id"] in finding_ids or finding.get("severity") not in set(FINDING_SEVERITIES)
                 or not isinstance(finding.get("path"), str) or type(finding.get("line")) is not int
                 or finding["line"] < 1):
-            raise ValueError("each finding needs a unique ID, severity critical|important|minor|info, path, and positive line")
+            raise report_invalid("each finding needs a unique ID, severity critical|important|minor|info, path, and positive line",
+                                 field='findings', expected=FINDING_SHAPE, package_hash=package_hash)
         finding_ids.add(finding["id"])
     if report["verdict"] == "request-changes" and not finding_ids:
-        raise ValueError("request-changes requires at least one finding")
+        raise report_invalid("request-changes requires at least one finding", field='findings',
+                             expected='at least one finding when the verdict is request-changes', package_hash=package_hash)
     storage_report = normalize_report_for_storage(run, role, report)
     review = {"schema_version": 1, "package_hash": package_hash, "role": role,
               "actor_id": actor, "invocation_ref": invocation, "verdict": report["verdict"],
@@ -278,24 +320,29 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict, *,
                 not isinstance(row, dict) or not isinstance(row.get('reason'), str)
                 or not row['reason'].strip() or not isinstance(row.get('next_action'), str)
                 or not row['next_action'].strip() for row in blockers)):
-            raise ValueError('review blockers need nonempty reason and next_action strings')
+            raise report_invalid('review blockers need nonempty reason and next_action strings', field='blockers',
+                                 expected={'reason': 'nonempty string', 'next_action': 'nonempty string'}, package_hash=package_hash)
         review['blockers'] = deepcopy(blockers)
     if 'reviewed_files' in report:
         files = report['reviewed_files']
         if not isinstance(files, list) or any(not isinstance(path, str) or not path.strip() for path in files):
-            raise ValueError('reviewed_files must be an array of nonempty path strings')
+            raise report_invalid('reviewed_files must be an array of nonempty path strings', field='reviewed_files',
+                                 expected='a JSON array of nonempty path strings', package_hash=package_hash)
         review['reviewed_files'] = deepcopy(files)
     if enforcement_version(run) == 1:
         if report.get('perspective') is not None:
             perspective = report['perspective']
-            if (perspective not in {'code', 'test', 'architecture', 'security'}
+            if (perspective not in set(PERSPECTIVES)
                     or reviewer.get('perspective', perspective) != perspective):
-                raise ValueError('Review perspective must be supported and match its actual reviewer request.')
+                raise report_invalid('Review perspective must be supported and match its actual reviewer request.',
+                                     field='perspective', expected=[reviewer['perspective']] if reviewer.get('perspective')
+                                     else list(PERSPECTIVES), package_hash=package_hash)
             review['perspective'] = perspective
-        for field in ('closure_dispositions', 'test_oracles', 'protected_dispositions'):
+        for field in RECORD_FIELDS:
             values = report.get(field, [])
             if not isinstance(values, list) or any(not isinstance(v, dict) for v in values):
-                raise ValueError(field + ' must be an array of records')
+                raise report_invalid(field + ' must be an array of records', field=field, expected=_expected_record(field),
+                                     package_hash=package_hash)
             review[field] = deepcopy(values)
     if item_id:
         review["item_id"] = item_id
@@ -370,6 +417,9 @@ def record_adjudication(run: dict, role: str, actor_id: str, decision: str, rati
 def validate_item_review_scope(run: dict, package: dict, report: dict) -> None:
     item_id = package.get('item_id')
     item = run.get('items',{}).get(item_id,{})
+    if package.get('role') == 'item' and report.get('item_id') != item_id:
+        raise report_invalid('Item review must match the completed item, current attempt and governing inputs.',
+                             field='item_id', expected=item_id, package_hash=package.get('package_hash'))
     if (package.get('role') != 'item' or report.get('item_id') != item_id
             or not item_review_candidate(run,item_id) or not item.get('attempts')
             or item['attempts'][-1].get('token') != package.get('item_attempt_token')
@@ -382,8 +432,9 @@ def validate_review_contract(run,review):
     role=review.get('role');actor=review.get('actor_id');invocation=review.get('invocation_ref')
     if not actor or not invocation:raise ValueError('Actual reviewer actor and invocation required.')
     perspective=review.get('perspective')
-    if perspective is not None and perspective not in {'code','test','architecture','security'}:
-        raise ValueError('Review perspective must be supported.')
+    if perspective is not None and perspective not in set(PERSPECTIVES):
+        raise report_invalid('Review perspective must be supported.',field='perspective',expected=list(PERSPECTIVES),
+                             package_hash=review.get('package_hash'))
     for entries in run.get('reviews',{}).values():
         for prior in entries:
             if prior.get('invocation_ref')==invocation:raise ValueError('Each assessment requires a fresh actual invocation.')
@@ -391,11 +442,16 @@ def validate_review_contract(run,review):
                 raise ValueError('Different perspectives require distinct actual actors.')
     require_correction_round(run,review)
     findings=review.get('findings')
-    if not isinstance(findings,list) or any(not isinstance(f,dict) for f in findings):raise ValueError('Structured findings required.')
-    if review.get('verdict')=='request-changes' and not findings:raise ValueError('request-changes requires findings.')
-    for field in ('closure_dispositions','test_oracles','protected_dispositions','finding_equivalences','finding_partitions','finding_dispositions'):
+    if not isinstance(findings,list) or any(not isinstance(f,dict) for f in findings):
+        raise report_invalid('Structured findings required.',field='findings',expected='a JSON array of finding objects',
+                             package_hash=review.get('package_hash'))
+    if review.get('verdict')=='request-changes' and not findings:
+        raise report_invalid('request-changes requires findings.',field='findings',
+                             expected='at least one finding when the verdict is request-changes',package_hash=review.get('package_hash'))
+    for field in RECORD_FIELDS+LINEAGE_RECORD_FIELDS:
         if not isinstance(review.get(field,[]),list) or any(not isinstance(v,dict) for v in review.get(field,[])):
-            raise ValueError(field+' must be an array of records')
+            raise report_invalid(field+' must be an array of records',field=field,expected=_expected_record(field),
+                                 package_hash=review.get('package_hash'))
 
 
 def item_review_candidate(run,item_id):
