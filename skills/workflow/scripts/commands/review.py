@@ -199,7 +199,8 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         if parsed.review_command=='prerequisites':
             from workflow_lib.implementation_contracts import review_prerequisites
             state=read_current(root,run_id=parsed.run_id)
-            return review_prerequisites(state['data']['runs'][parsed.run_id],record)
+            from workflow_lib.prerequisite_recovery import decorate
+            return decorate(review_prerequisites(state['data']['runs'][parsed.run_id],record),root,parsed.run_id)
         request={'run_id':parsed.run_id}
         request['authorization' if parsed.review_command=='adopt' else 'record']=record
         action={'adopt':'review-adopt','assess-risk':'review-risk','contract':'implementation-contract','rationale':'fix-rationale'}[parsed.review_command]

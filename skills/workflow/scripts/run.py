@@ -204,7 +204,9 @@ def _stop_facts(parsed, result) -> dict | None:
     elif "blocked" in (result.get("status"), result.get("kind")) and isinstance(result.get("reason_code"), str):
         code = result["reason_code"]
     elif result.get("status") == "block":  # a host check or hook decision that blocks exits 0 and still refused
-        code = result["reason_code"] if isinstance(result.get("reason_code"), str) else "HOST_CHECK_FAILED"
+        codes = result.get("reason_codes")
+        code = (result["reason_code"] if isinstance(result.get("reason_code"), str)
+                else codes[0] if isinstance(codes, list) and codes and isinstance(codes[0], str) else "HOST_CHECK_FAILED")
     else:
         return None
     recovery = result.get("recovery")

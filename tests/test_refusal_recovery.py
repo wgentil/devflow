@@ -589,5 +589,41 @@ class InputFileRefusalTests(RecoveryBase):
             self.assertEqual(cli_json_file(str(good)), {'a': [1]})
 
 
+class PrerequisiteRecoveryTests(RecoveryBase):
+    """AUT-9 (task 27a round 1, E2): a blocked `review prerequisites` names each failing check with detail and recovery."""
+
+    def test_blocked_prerequisites_name_checks_blockers_and_recovery(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project, control = self.missing_contract(temporary)
+            scope = Path(temporary) / 'scope.json'
+            scope.write_text(json.dumps({'role': 'item', 'item_id': 'W1'}), encoding='utf-8')
+            result, value = self.command('review', 'prerequisites', '--root', str(control), '--run-id', 'run', '--input', str(scope))
+            self.assertEqual(value['status'], 'block')
+            self.assertEqual(value['reason_code'], 'IMPLEMENTATION_CONTRACT_MISSING_OR_STALE')
+            self.assertEqual([c['check'] for c in value['checks']], value['reason_codes'])
+            self.assertTrue(all(c['detail'] for c in value['checks']))
+            self.assertIn('check:focused-test:W1', value['blocker_ids'])
+            self.assertEqual(value['recovery'][0]['argv'][:2], ['review', 'contract'])
+            self.assertIn(['build', 'verify'], [e['argv'][:2] for e in value['recovery']])
+            for entry in value['recovery']:
+                assert_entry_parses(self, entry)
+            from run import _stop_facts
+            from types import SimpleNamespace
+            self.assertEqual(_stop_facts(SimpleNamespace(), value)['reason_code'], 'IMPLEMENTATION_CONTRACT_MISSING_OR_STALE')
+
+    def test_a_pending_question_is_a_human_answer_naming_its_id(self):
+        from workflow_lib.prerequisite_recovery import decorate
+        result = {'status': 'block', 'reason_codes': ['BUSINESS_CLARIFICATION_REQUIRED'], 'questions': [{'id': 'q1', 'version': 2}],
+                  'missing_checks': []}
+        out = decorate(result, '/control', 'run')
+        self.assertIn('question:q1', out['blocker_ids'])
+        entry = out['recovery'][0]
+        self.assertEqual((entry['kind'], entry['decision']), ('human-decision', 'reviewer-question-answer'))
+        self.assertEqual(entry['inputs']['--input']['id'], 'q1')
+        self.assertEqual(entry['argv'][:2], ['enforcement', 'answer'])
+        assert_entry_parses(self, entry)
+        self.assertEqual(decorate({'status': 'allow'}, '/c', 'r'), {'status': 'allow'})
+
+
 if __name__ == '__main__':
     unittest.main()
