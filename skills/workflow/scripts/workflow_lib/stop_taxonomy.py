@@ -2,13 +2,19 @@
 
 A stop is a refusal or a block (a CLI error or blocked decision, a hook block) that carries the recovery it printed.
 It is a human approval only when that recovery holds a ``human-decision`` entry whose decision is in
-``HUMAN_APPROVALS`` for the stop's code; a matching code alone is not enough. A refusal the agent cleared with its
-own printed recovery is ``agent-recovered`` and is not a stop. Every other stop is a defect.
+``HUMAN_APPROVALS`` (or ``EXTRA_APPROVALS``) for the stop's code; a matching code alone is never enough. A refusal the
+agent cleared with its own printed recovery is ``agent-recovered`` and is not a stop. Every other stop is a defect.
+
+Approvals are counted from the run's recorded human-decision records (``recorded_approvals``), not only from refusals:
+an agent asks for approvals before anything refuses, so a run can record them with no stop. A refusal followed by its
+recorded decision counts once, as the decision. An ``EXTRA_APPROVALS`` refusal never followed by its recorded decision
+stays a defect, and a record without valid human authorization never counts.
 
 Pure data in, pure data out: nothing here reads settings, a repository or the journal.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import datetime, timezone
@@ -31,13 +37,15 @@ HUMAN_APPROVALS: dict[str, frozenset[str]] = {
     # Delivery has no refusal: acceptance_report derives this approval from the run's successful delivery record.
     'delivery-approval': frozenset({'DELIVERY_CONFIRMATION'}),
 }
-# Human decisions the report derives from the run's record, never from a stop: the agent asks for them before anything
-# refuses, so no stop is raised. protection-inventory-approval is the exact governing-inventory authorization carried by
-# each recorded `protect-inventory` (the run's `protected_inventories`, one per repository). A PROTECTION_INVENTORY_BLOCKED
-# refusal that precedes it is the same approval, so the refusal is listed but never counted.
-DERIVED_APPROVALS: dict[str, frozenset[str]] = {
+# Human decisions the recovery registry has that the ten-decision AUT-10 list (HUMAN_APPROVALS, pinned by its test) does not.
+# Their refusals never count themselves: the approval is the run's recorded decision, and a refusal with no recorded
+# decision after it is a defect (never a zero-count approval).
+EXTRA_APPROVALS: dict[str, frozenset[str]] = {
     'protection-inventory-approval': frozenset({'PROTECTION_INVENTORY_BLOCKED'}),
+    'effect-limits-approval': frozenset({'EFFECT_BLOCKED'}),
 }
+EXTRA_COMMANDS = {'protection-inventory-approval': ('enforcement', 'protect-inventory'),
+                  'effect-limits-approval': ('enforcement', 'configure-effects')}
 APPROVAL_KINDS = {'limit-override-approval': 'limit-override', 'amend-item-approval': 'amend-item'}
 # Human decisions the registry has that the AUT-10 list does not. Governing-document content approval belongs to the
 # specification-approval family. The others cannot occur in a clean acceptance run, so they never pass silently.
@@ -46,13 +54,15 @@ OUTSIDE_SPEC_LIST = frozenset({'restore-release-files', 'release-refresh-approva
 READ_ONLY = frozenset({'status', 'inspect', 'list', 'show', 'verify'})
 # Commands that record a human's decision. A stop's own human-decision entries are added to these.
 HUMAN_COMMANDS = frozenset({('spec', 'approve'), ('run', 'approve'), ('document', 'approve'),
-                            ('run', 'waive-finding'), ('run', 'resolve-finding')})
+                            ('run', 'waive-finding'), ('run', 'resolve-finding'),
+                            ('enforcement', 'protect-inventory'), ('enforcement', 'configure-effects')})
 HUMAN_COMMANDS_3 = frozenset({('build', 'test-change', 'approve')})
 APPROVAL_CODES = frozenset({'HUMAN_APPROVAL_REQUIRED', 'HUMAN_APPROVAL_INVALID'})
 SPECIFIC_CODES = frozenset().union(*HUMAN_APPROVALS.values()) - {'HUMAN_APPROVAL_REQUIRED'}
 # Decisions that belong to the run, not to one item; their approvals count under '(run)'.
 RUN_LEVEL = frozenset({'specification-approval', 'document-approval', 'reviewer-authorization', 'limit-override-approval',
-                       'delivery-approval', 'protection-inventory-approval', 'restore-release-files', 'release-refresh-approval', 'repair-limit-reached'})
+                       'delivery-approval', 'protection-inventory-approval', 'effect-limits-approval', 'restore-release-files', 'release-refresh-approval', 'repair-limit-reached'})
+WAIVER_GROUP = {'waiver-independence': 'waiver-provenance', 'waiver-severity': 'waiver-provenance'}
 PLACEHOLDER = re.compile(r'^<[^<>\s]+>$')
 SECRET_FLAG = re.compile(r'(token|secret|password|passwd|credential|api-?key)', re.IGNORECASE)
 
@@ -270,11 +280,11 @@ def _human(stop: dict, entries: list):
             continue
         decision = entry.get('decision')
         result = {'class': 'human-approval', 'decision': decision, 'reason_code': code}
-        if decision in HUMAN_APPROVALS:
+        if decision in HUMAN_APPROVALS or decision in EXTRA_APPROVALS:
             kind = APPROVAL_KINDS.get(decision)
             if kind and _approval_kind(stop, entry) != kind:
                 continue
-            if code in HUMAN_APPROVALS[decision] or (kind and code in APPROVAL_CODES):
+            if code in {**HUMAN_APPROVALS, **EXTRA_APPROVALS}[decision] or (kind and code in APPROVAL_CODES):
                 return result
             if decision == 'limit-override-approval' and code not in SPECIFIC_CODES:
                 return result  # a limit refusal recovered by a run-scoped override is the limit-override approval
@@ -331,9 +341,6 @@ def classify_stop(stop: dict, later: list, earlier=()) -> dict:
     the run's telemetry before it; it only tells a human re-specification from a bare run restart (PLAN_STALE)."""
     code = stop.get('reason_code')
     entries = _entries(stop)
-    for decision, codes in DERIVED_APPROVALS.items():
-        if code in codes:  # the approval itself is derived from the run's record (acceptance_report); never a defect here
-            return {'class': 'human-approval', 'decision': decision, 'reason_code': code, 'derived': True}
     human = _human(stop, entries)
     if human:
         return human
@@ -441,15 +448,85 @@ def _restarts(root: Path, rows: list, run_id: str) -> tuple:
     return defects, deviations
 
 
-def _protected_repositories(root: Path, run_id: str) -> list:
-    """The repositories whose governing inventory the run recorded as protected (read-only). Unreadable state has none
-    here: `_restarts` already fails the report closed for it."""
+def _authority(record, *, provenance: bool = True) -> bool:
+    """A recorded decision names a human actor and, where the reducer demands it, user-message provenance."""
+    if not isinstance(record, dict) or not isinstance(record.get('actor_id'), str) or not record['actor_id'].strip():
+        return False
+    if not provenance:
+        return True
+    given = record.get('provenance')
+    return isinstance(given, dict) and given.get('kind') == 'user-message' and isinstance(given.get('ref'), str) and bool(given['ref'].strip())
+
+
+def recorded_approvals(root: Path, run_id: str) -> list:
+    """The run's recorded human decisions, each ``{'decision', 'key', 'item'}``, read from its journal events and run record.
+    A record without valid human authorization never counts. Unreadable state has none here: ``_restarts`` already fails
+    the report closed for it."""
     try:
         from .store import read_state
-        inventories = read_state(root).get('data', {}).get('runs', {}).get(run_id, {}).get('protected_inventories') or {}
-        return sorted(str(repo) for repo in inventories)
+        state = read_state(root)
     except Exception:
         return []
+    out = []
+    data = state.get('data', {})
+    run = data.get('runs', {}).get(run_id) or {}
+
+    def add(decision, key, item=None):
+        out.append({'decision': decision, 'key': str(key), 'item': item})
+    seen = set()
+    for event in (state.get('operations') or {}).values():
+        if not isinstance(event, dict):
+            continue
+        kind, payload = event.get('kind'), event.get('payload') or {}
+        if kind == 'spec.approved':
+            approval = payload.get('approval') or {}
+            if approval.get('confirmed') is True and approval.get('content_hash') and _authority(approval, provenance=False):
+                if ('spec', approval['content_hash']) not in seen:
+                    seen.add(('spec', approval['content_hash']))
+                    add('specification-approval', approval['content_hash'])
+        elif kind == 'document.approved':
+            approval = payload.get('approval') or {}
+            if approval.get('proposal_hash') and _authority(approval, provenance=False) and ('doc', approval['proposal_hash']) not in seen:
+                seen.add(('doc', approval['proposal_hash']))
+                add('document-approval', approval['proposal_hash'])
+        elif kind == 'domain.enforcement.configure-effects':
+            request = payload.get('request') or {}
+            authorization = (request.get('record') or {}).get('authorization')
+            if request.get('run_id') == run_id and isinstance(authorization, dict) and authorization.get('approved') is True \
+                    and _authority(authorization, provenance=False):
+                add('effect-limits-approval', run_id)
+    for key, record in sorted((run.get('review_model_authorizations') or {}).items()):
+        if _authority(record) and isinstance(record.get('proposal'), dict) and record.get('confirmed_hash') == key:
+            add('reviewer-authorization', key)
+    for repo_id, protection in sorted((run.get('protected_inventories') or {}).items()):
+        authorization = (protection or {}).get('authorization')
+        if isinstance(authorization, dict) and authorization.get('approved') is True and authorization.get('reason') \
+                and authorization.get('inventory_hash') and _authority(authorization, provenance=False):
+            add('protection-inventory-approval', repo_id)
+    for record in run.get('protected_authorizations') or []:
+        if isinstance(record, dict) and record.get('approved') is True and record.get('reason') and _authority(record):
+            add('protected-change-approval', record.get('observation_hash'))
+    for finding in run.get('unresolved_findings') or []:
+        if isinstance(finding, dict) and finding.get('status') == 'waived' and _authority(finding.get('waiver')):
+            add('waiver-provenance', finding.get('id'), finding.get('item_id'))
+    for record in run.get('pr_human_decisions') or []:
+        if _authority(record):
+            add('external-finding-decision', digest_of(record))
+    for key, record in sorted((run.get('human_approvals') or {}).items()):
+        decision = {'limit-override': 'limit-override-approval', 'amend-item': 'amend-item-approval'}.get((record or {}).get('kind'))
+        if decision and _authority(record):
+            add(decision, key, ((record.get('subject') or {}).get('item_id')) if decision == 'amend-item-approval' else None)
+    return out
+
+
+def digest_of(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode('utf-8')).hexdigest()[:16]
+
+
+def _resolved(decision: str, recorded: list, rows: list, before: int) -> bool:
+    """An EXTRA refusal is resolved only when its decision is recorded AND the command that records it succeeded after it."""
+    return (any(r['decision'] == decision for r in recorded)
+            and any(_succeeded(row) and _words(row.get('argv')) == EXTRA_COMMANDS[decision] for row in rows[before + 1:]))
 
 
 def _delivered(sequence: list) -> list:
@@ -499,13 +576,20 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
               or (not row.get('run_id') and not _is_stop(row) and (_is_human_decision(row) or _is_spec_approval(row)))]
     sequence = [rows[position] for position in places]
     stops, per_item, defects, outside, deviations, advisories, unattributed = [], {}, [], [], [], [], []
-    counted = {}
+    counted, refused = {}, {}
+    recorded = recorded_approvals(root, run_id)
 
     def record(row, classified, before, attributed):
+        by_record = classified['class'] == 'human-approval' and classified.get('decision') in EXTRA_APPROVALS
+        if by_record and not _resolved(classified['decision'], recorded, rows, before):
+            # Its decision is never recorded after it: a defect, not a zero-count approval.
+            classified = {'class': 'defect', 'defect_kind': 'late-prerequisite', 'reason_code': classified.get('reason_code'),
+                          'unresolved_approval': classified['decision']}
+            by_record = False
         entry = {**classified, 'operation_id': row.get('operation_id'), 'source': row.get('source'),
                  'work_item': row.get('work_item'), 'ts': row.get('ts')}
-        if classified['class'] == 'human-approval' and classified.get('derived'):
-            entry['counted'] = False  # counted once per recorded protected inventory, below
+        if by_record:
+            entry['counted'] = False  # the approval is the recorded decision, counted once below
         elif classified['class'] == 'human-approval':
             decision = classified.get('decision')
             item = '(run)' if decision in RUN_LEVEL or not row.get('work_item') else row['work_item']
@@ -517,6 +601,8 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
             else:
                 counted[key] = before
                 per_item[item] = per_item.get(item, 0) + 1
+                group = WAIVER_GROUP.get(decision, decision)
+                refused[group] = refused.get(group, 0) + 1
             if classified.get('outside_spec_list'):
                 outside.append(entry)
             if classified.get('deviation'):
@@ -542,11 +628,15 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
                  'work_item': None, 'ts': row.get('ts')}
         stops.append(entry)
         per_item['(run)'] = per_item.get('(run)', 0) + 1
-    for repo_id in _protected_repositories(root, run_id):
-        stops.append({'class': 'human-approval', 'decision': 'protection-inventory-approval',
-                      'reason_code': 'PROTECTION_INVENTORY_BLOCKED', 'evidence': 'derived-from-protected-inventory',
-                      'repo_id': repo_id, 'operation_id': None, 'source': 'state', 'work_item': None, 'ts': None})
-        per_item['(run)'] = per_item.get('(run)', 0) + 1
+    for decision in sorted({r['decision'] for r in recorded}):
+        # A recorded decision already counted through its refusal is not counted again; the rest are proactive approvals.
+        group = WAIVER_GROUP.get(decision, decision)
+        rows_of = [r for r in recorded if WAIVER_GROUP.get(r['decision'], r['decision']) == group and r['decision'] == decision]
+        for found in rows_of[refused.get(decision, 0):]:
+            item = found['item'] if found['item'] and decision not in RUN_LEVEL else '(run)'
+            stops.append({'class': 'human-approval', 'decision': decision, 'evidence': 'derived-from-record', 'key': found['key'],
+                          'reason_code': None, 'operation_id': None, 'source': 'state', 'work_item': found['item'], 'ts': None})
+            per_item[item] = per_item.get(item, 0) + 1
     more_defects, more_deviations = _restarts(root, rows, run_id)
     defects += more_defects
     deviations += more_deviations

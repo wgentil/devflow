@@ -6,8 +6,8 @@ from .action_policy import require_action, subject_decision
 from .store import WorkflowError
 
 
-def _require(ok, message):
-    if not ok: raise WorkflowError('EFFECT_BLOCKED', message)
+def _require(ok, message, details=None):
+    if not ok: raise WorkflowError('EFFECT_BLOCKED', message, details)
 
 
 def _number(value):
@@ -42,7 +42,7 @@ def claim_effect(subject: dict, request: dict) -> dict:
     policy = subject.get('effect_policy', {})
     _require(type(policy.get('max_attempts')) is int and policy['max_attempts'] > 0
              and _number(policy.get('max_estimated_cost')) and _number(policy.get('max_elapsed_ms')),
-             'Explicit finite effect limits required.')
+             'Explicit finite effect limits required.', {'reason': 'EFFECT_LIMITS_MISSING'})  # a human configures them (AUT-4)
     cost, now = request.get('estimated_cost'), request.get('now_ms')
     _require(_number(cost) and type(now) is int and now >= 0, 'Known finite cost and time required.')
     effects = subject.get('effects', {})

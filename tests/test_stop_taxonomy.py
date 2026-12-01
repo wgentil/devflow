@@ -823,77 +823,174 @@ class DeliveryApproval(unittest.TestCase):
         self.assertEqual(self.report()['human_approvals_per_item'], {'(run)': 1})
 
 
-class ProtectionInventoryApproval(unittest.TestCase):
-    """AUT-10 (task 27a, D2): the governing-inventory authorization is a human approval derived from the run's recorded
-    protected inventories, one per repository, whether or not a refusal came first."""
+class RecordedApprovals(unittest.TestCase):
+    """AUT-10 (task 27a round 1): human approvals are counted from the run's recorded human-decision records, so an
+    approval requested before anything refuses is counted, and a refusal is matched onto the decision that resolved it."""
     PROTECT = ['enforcement', 'protect-inventory', '--root', '/control', '--input', 'inventory.json', '--operation-id', 'inv']
+    CONFIGURE = ['enforcement', 'configure-effects', '--root', '/control', '--input', 'effects.json', '--operation-id', 'eff']
+    HUMAN = {'approved': True, 'actor_id': 'wayne', 'reason': 'ok', 'inventory_hash': 'h', 'governing_digest': 'g',
+             'provenance': {'kind': 'user-message', 'ref': 'msg-1'}}
 
-    def make(self, repos=()):
+    def make(self, repos=(), effects=False, spec=False, authorizations=0, forged=(), human_approvals=None):
         from control_store_fixtures import legacy_root
-        from workflow_lib.store import transact
+        from workflow_lib.store import transact, read_state
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = legacy_root(Path(temp.name))
-        run = {'status': 'active', 'protected_inventories': {r: {'inventory': {}, 'baseline': {}} for r in repos}}
+        run = {'id': RUN, 'status': 'active', 'enforcement': {'protocol': 'devflow.python-enforcement/v1', 'policy_version': 1},
+               'protected_inventories': {r: {'inventory': {}, 'baseline': {}, 'authorization': dict(self.HUMAN)} for r in repos}}
+        for r in forged:
+            run['protected_inventories'][r] = {'inventory': {}, 'baseline': {}}
+        for n in range(authorizations):
+            run.setdefault('review_model_authorizations', {})[f'a{n}'] = {
+                'proposal': {'proposal_hash': f'a{n}'}, 'confirmed_hash': f'a{n}', 'actor_id': 'wayne',
+                'provenance': {'kind': 'user-message', 'ref': 'm'}}
+        if human_approvals:
+            run['human_approvals'] = human_approvals
         transact(root, 0, 'seed', {'kind': 'fixture', 'payload': {'runs': {RUN: run}}})
+        if effects:
+            transact(root, read_state(root)['version'], 'cfg', {'kind': 'domain.enforcement.configure-effects', 'payload': {
+                'request': {'run_id': RUN, 'record': {'max_attempts': 3, 'max_estimated_cost': 1, 'max_elapsed_ms': 1000,
+                                                      'authorization': {'approved': True, 'actor_id': 'wayne', 'reason': 'ok'}}}}})
+        if spec:
+            transact(root, read_state(root)['version'], 'spec', {'kind': 'spec.approved', 'payload': {
+                'approval': {'content_hash': 'c' * 64, 'confirmed': True, 'actor_id': 'wayne'}}})
         return root
 
-    def row(self, root, argv, result='ok', n=[0], **extra):
+    def row(self, root, argv, result='ok', run_id=None, n=[0], **extra):
         from workflow_lib.telemetry import record_offload
         n[0] += 1
-        record_offload(root, {'operation_id': f'p{n[0]}', 'operation': '.'.join(argv[:2]), 'duration_ms': 1, 'result': result,
-                              'input_bytes': 0, 'output_bytes': 1, 'run_id': RUN, 'argv': argv,
-                              'ts': f'2026-11-28T14:00:{n[0] % 60:02d}.{n[0]:06d}Z', **extra})
+        entry = {'operation_id': f'p{n[0]}', 'operation': '.'.join(argv[:2]), 'duration_ms': 1, 'result': result,
+                 'input_bytes': 0, 'output_bytes': 1, 'argv': argv, 'ts': f'2026-11-28T14:00:{n[0] % 60:02d}.{n[0]:06d}Z', **extra}
+        if run_id:
+            entry['run_id'] = run_id  # a live `enforcement` row has none: the run id is only in the --input file
+        record_offload(root, entry)
+
+    def refuse(self, root, code, argv, details=None, **kw):
+        stop = refusal(code, details or {}, argv=argv)
+        self.row(root, argv, 'error', reason_code=code, recovery=stop['recovery'], **kw)
 
     def report(self, root, limits=None):
-        return acceptance_report(root, RUN, approval_limits=limits if limits is not None else {'(run)': 1})
+        return acceptance_report(root, RUN, approval_limits=limits if limits is not None else {'(run)': 9})
 
-    def approvals(self, report):
-        return [(s['decision'], s['reason_code']) for s in report['stops']
-                if s.get('decision') == 'protection-inventory-approval' and s.get('counted') is not False]
+    def counted(self, report, decision):
+        return [s for s in report['stops'] if s.get('decision') == decision and s.get('counted') is not False]
 
-    def test_a_recorded_authorization_without_a_refusal_is_one_approval_under_run(self):
+    def test_the_catalog_names_the_decision_for_both_refusals(self):
+        for code, decision in (('PROTECTION_INVENTORY_BLOCKED', 'protection-inventory-approval'),
+                               ('EFFECT_BLOCKED', 'effect-limits-approval')):
+            details = {'reason': 'EFFECT_LIMITS_MISSING'} if code == 'EFFECT_BLOCKED' else {}
+            entries = refusal(code, details)['recovery']
+            self.assertEqual([e['decision'] for e in entries if e['kind'] == 'human-decision'], [decision], code)
+        # Any other effect block is a reservation state, not a human decision.
+        self.assertEqual([e['kind'] for e in refusal('EFFECT_BLOCKED', {})['recovery']], ['command'])
+
+    def test_a_code_alone_is_never_a_human_approval(self):
+        stop = {'run_id': RUN, 'reason_code': 'PROTECTION_INVENTORY_BLOCKED', 'result': 'error', 'source': 'hook', 'recovery': []}
+        self.assertEqual(classify_stop(stop, [])['class'], 'defect')
+        self.assertEqual(classify_stop({**stop, 'recovery': [recovery.command(['run', 'status'] + STEPS)]}, [])['class'], 'defect')
+
+    def test_a_proactive_inventory_approval_with_no_refusal_counts_once(self):
         root = self.make(['repo-1'])
         self.row(root, self.PROTECT)
         report = self.report(root)
         self.assertEqual(report['human_approvals_per_item'], {'(run)': 1})
-        self.assertEqual(self.approvals(report), [('protection-inventory-approval', 'PROTECTION_INVENTORY_BLOCKED')])
+        self.assertEqual(len(self.counted(report, 'protection-inventory-approval')), 1)
         self.assertTrue(report['passed'], report)
 
-    def test_a_refusal_followed_by_the_authorization_is_one_approval_not_two(self):
+    def test_the_live_shape_unattributed_refusal_then_the_decision_counts_once(self):
         root = self.make(['repo-1'])
-        stop = refusal('PROTECTION_INVENTORY_BLOCKED', {}, argv=self.PROTECT)
-        self.row(root, stop['argv'], 'error', reason_code=stop['reason_code'], recovery=stop['recovery'])
+        self.refuse(root, 'PROTECTION_INVENTORY_BLOCKED', self.PROTECT)  # no run_id, like every live enforcement row
         self.row(root, self.PROTECT)
         report = self.report(root)
         self.assertEqual(report['human_approvals_per_item'], {'(run)': 1})
-        self.assertEqual(len(self.approvals(report)), 1)
+        self.assertEqual(len(self.counted(report, 'protection-inventory-approval')), 1)
         self.assertEqual(report['defects'], [])
         self.assertTrue(report['passed'], report)
 
-    def test_each_protected_repository_is_one_approval(self):
+    def test_an_unresolved_unattributed_inventory_refusal_fails_the_report(self):
+        root = self.make([])
+        self.refuse(root, 'PROTECTION_INVENTORY_BLOCKED', self.PROTECT)
+        report = self.report(root)
+        self.assertFalse(report['passed'])
+        self.assertEqual(report['human_approvals_per_item'], {})
+        self.assertEqual([d['defect_kind'] for d in report['defects']], ['late-prerequisite'])
+
+    def test_a_refused_reprotect_of_an_already_protected_repository_fails_the_report(self):
+        root = self.make(['repo-1'])
+        self.row(root, self.PROTECT)
+        self.refuse(root, 'PROTECTION_INVENTORY_BLOCKED', self.PROTECT)  # nothing records a decision after it
+        report = self.report(root)
+        self.assertFalse(report['passed'], report)
+        self.assertEqual(report['human_approvals_per_item'], {'(run)': 1})
+
+    def test_a_hook_stop_with_the_code_and_no_recovery_is_still_a_defect(self):
+        root = self.make(['repo-1'])
+        self.row(root, self.PROTECT)
+        from workflow_lib.stop_taxonomy import record_stop
+        record_stop(root, {'source': 'hook', 'run_id': RUN, 'reason_code': 'PROTECTION_INVENTORY_BLOCKED', 'recovery': [],
+                           'result': 'error', 'operation_id': 'hook-1', 'ts': '2026-11-28T15:00:00.000000Z'})
+        self.assertFalse(self.report(root)['passed'])
+
+    def test_a_forged_inventory_record_without_authorization_does_not_count(self):
+        root = self.make(forged=['repo-1'])
+        self.assertEqual(self.report(root)['human_approvals_per_item'], {})
+
+    def test_each_protected_repository_counts_and_the_limit_checks_it(self):
         root = self.make(['repo-a', 'repo-b'])
-        report = self.report(root, {'(run)': 2})
-        self.assertEqual(report['human_approvals_per_item'], {'(run)': 2})
-        self.assertEqual(len(self.approvals(report)), 2)
+        self.assertEqual(self.report(root, {'(run)': 2})['human_approvals_per_item'], {'(run)': 2})
+        self.assertTrue(self.report(root, {'(run)': 2})['passed'])
         self.assertFalse(self.report(root, {'(run)': 1})['passed'])
 
-    def test_a_run_with_no_protected_inventory_counts_none(self):
-        root = self.make([])
-        self.assertEqual(self.report(root)['human_approvals_per_item'], {})
-        self.assertEqual(self.approvals(self.report(root)), [])
-
-    def test_the_report_fails_when_the_limit_is_tighter_than_the_derived_count(self):
-        root = self.make(['repo-1'])
-        report = self.report(root, {'(run)': 0})
+    def test_a_run_with_no_records_counts_none_and_a_tight_limit_fails(self):
+        self.assertEqual(self.report(self.make([]))['human_approvals_per_item'], {})
+        report = self.report(self.make(['repo-1']), {'(run)': 0})
         self.assertEqual(report['approvals_over_limit'], {'(run)': 1})
         self.assertFalse(report['passed'])
-        self.assertFalse(self.report(root, {})['passed'], 'an uncapped run fails closed')
 
-    def test_the_decision_is_registered_with_its_refusal_code_and_is_run_level(self):
-        from workflow_lib.stop_taxonomy import DERIVED_APPROVALS, RUN_LEVEL
-        self.assertEqual(DERIVED_APPROVALS['protection-inventory-approval'], frozenset({'PROTECTION_INVENTORY_BLOCKED'}))
-        self.assertIn('protection-inventory-approval', RUN_LEVEL)
+    def test_effect_limits_configuration_counts_once_with_or_without_a_refusal(self):
+        root = self.make(effects=True)
+        self.row(root, self.CONFIGURE)
+        self.assertEqual(self.report(root)['human_approvals_per_item'], {'(run)': 1})
+        root = self.make(effects=True)
+        self.refuse(root, 'EFFECT_BLOCKED', ['review', 'dispatch', '--root', '/control', '--run-id', RUN],
+                    {'reason': 'EFFECT_LIMITS_MISSING'}, run_id=RUN)
+        self.row(root, self.CONFIGURE)
+        report = self.report(root)
+        self.assertEqual(report['human_approvals_per_item'], {'(run)': 1})
+        self.assertEqual(report['defects'], [])
+        unresolved = self.make()
+        self.refuse(unresolved, 'EFFECT_BLOCKED', ['review', 'dispatch', '--root', '/control', '--run-id', RUN],
+                    {'reason': 'EFFECT_LIMITS_MISSING'}, run_id=RUN)
+        self.assertFalse(self.report(unresolved)['passed'])
+
+    def test_a_run_shaped_like_the_live_one_reports_its_four_recorded_approvals(self):
+        root = self.make(['repo-1'], spec=True, authorizations=1)
+        self.row(root, self.PROTECT)
+        report = self.report(root, {'(run)': 3})
+        self.assertEqual(sorted(s['decision'] for s in report['stops']),
+                         ['protection-inventory-approval', 'reviewer-authorization', 'specification-approval'])
+        self.assertEqual(report['human_approvals_per_item'], {'(run)': 3})
+
+    def test_limit_override_and_amend_item_records_count_only_with_user_provenance(self):
+        good = {'kind': 'limit-override', 'subject': {}, 'actor_id': 'wayne', 'provenance': {'kind': 'user-message', 'ref': 'm'}}
+        bad = {'kind': 'amend-item', 'subject': {'item_id': 'W1'}, 'actor_id': 'agent'}
+        root = self.make(human_approvals={'k1': good, 'k2': bad})
+        report = self.report(root)
+        self.assertEqual([s['decision'] for s in report['stops']], ['limit-override-approval'])
+
+    def test_a_refusal_with_its_recorded_decision_for_an_existing_decision_counts_once(self):
+        root = self.make(spec=True)
+        self.refuse(root, 'SPEC_NOT_APPROVED', ['plan', 'validate', '--root', '/control'], run_id=RUN)
+        self.row(root, ['spec', 'approve', '--root', '/control', '--confirm-hash', 'x', '--actor-id', 'wayne'])
+        self.assertEqual(self.report(root)['human_approvals_per_item'], {'(run)': 1})
+
+    def test_the_decisions_are_registered(self):
+        from workflow_lib.stop_taxonomy import EXTRA_APPROVALS, RUN_LEVEL
+        self.assertEqual(EXTRA_APPROVALS['protection-inventory-approval'], frozenset({'PROTECTION_INVENTORY_BLOCKED'}))
+        self.assertEqual(EXTRA_APPROVALS['effect-limits-approval'], frozenset({'EFFECT_BLOCKED'}))
+        self.assertTrue({'protection-inventory-approval', 'effect-limits-approval'} <= RUN_LEVEL)
+        self.assertEqual(len(HUMAN_APPROVALS), 10)
 
 
 if __name__ == '__main__':

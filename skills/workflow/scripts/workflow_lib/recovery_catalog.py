@@ -408,6 +408,24 @@ register({
 # -- enforcement, findings and effects -------------------------------------------------------------------------------------
 ENF = lambda name, schema, why, **kw: step(['enforcement', name, '--root', '$root', '--input', '<%s.json>' % name,
                                             '--operation-id', '$op:' + name], {'--input': {'schema': schema, **kw}}, why, then='rerun')
+EFFECT_LIMITS = ['enforcement', 'configure-effects', '--root', '$root', '--input', '<effect-limits.json>',
+                 '--operation-id', '$op:configure-effects']
+EFFECT_LIMITS_INPUT = {'--input': {'schema': 'configure-effects', 'run_id': '$run_id',
+                                   'needs': 'max_attempts, max_estimated_cost, max_elapsed_ms (finite) and the person\'s '
+                                            'authorization {approved: true, actor_id, reason}'}}
+_EFFECT_STATE = ENF('effect-transition', 'effect-transition', 'Move the blocking effect reservation to a recorded state.')
+_EFFECT_LIMITS = ask('effect-limits-approval', EFFECT_LIMITS, EFFECT_LIMITS_INPUT,
+                     'The run has no finite effect limits. Configuring them is a per-run human approval: the person '
+                     'sets max_attempts, cost and elapsed time. Do not choose limits for them.', then='rerun')
+
+
+def effect_blocked(details, context):
+    """Missing effect limits are a human configuration (configure-effects); any other block is a reservation state."""
+    ctx = _Ctx(context)
+    return [_build(_EFFECT_LIMITS if details.get('reason') == 'EFFECT_LIMITS_MISSING' else _EFFECT_STATE, details, ctx)]
+
+
+effect_blocked.scope, effect_blocked.ids, effect_blocked.invariant = None, (), False
 register({
     'ENFORCEMENT_REQUIRED': steps(ENF('adopt', 'enforcement-adoption', 'Adopt the current enforcement contract first.', run_id='$run_id')),
     'ENFORCEMENT_AUTHORIZATION_REQUIRED': steps(ENF('adopt', 'enforcement-adoption', 'The adoption input carries the user\'s approval of the exact current run version.', run_id='$run_id')),
@@ -426,7 +444,12 @@ register({
                                             {'--input': {'schema': 'session-contract'}}, 'A standalone review needs its contract first.', then='rerun')),
     'SESSION_CONTRACT_BLOCKED': steps(step(['enforcement', 'session-init', '--session', '$session', '--input', '<replacement.json>'],
                                            {'--input': {'schema': 'session-contract', 'needs': 'an explicit replacement request'}}, 'A replacement contract needs an explicit request.', then='rerun')),
-    'PROTECTION_INVENTORY_BLOCKED': steps(ENF('protect-inventory', 'protect-inventory', 'Authorize the exact governing inventory.', run_id='$run_id')),
+    'PROTECTION_INVENTORY_BLOCKED': steps(ask(
+        'protection-inventory-approval', ['enforcement', 'protect-inventory', '--root', '$root', '--input', '<inventory.json>',
+                                          '--operation-id', '$op:protect-inventory'],
+        {'--input': {'schema': 'protect-inventory', 'run_id': '$run_id',
+                     'needs': 'the person\'s exact authorization: {approved: true, actor_id, reason, inventory_hash, governing_digest}'}},
+        'The exact governing inventory needs the person\'s authorization; an agent cannot give it.', then='rerun')),
     'PROTECTION_INVENTORY_REQUIRED': steps(ENF('protect-inventory', 'protect-inventory', 'Declare the governing inventory first.', run_id='$run_id')),
     'EFFECT_POLICY_BLOCKED': steps(ENF('extend-effects', 'effect-policy-extension', 'Approve an exact monotonic extension after workers are reconciled.')),
     'TRANSPORT_RECEIPT_REQUIRED': steps(step(['host', 'model-reconcile', '--root', '$root', '--operation-id', '$op:reconcile', '--file', '<reconcile.json>'],
@@ -597,7 +620,7 @@ register({
     'SESSION_JSON_INVALID': fix('Session records take finite JSON values.'),
     'SESSION_EXISTS': steps(step(SESSION_STATUS, {}, 'The session exists: read it instead of starting it again.', then=None)),
     'INVALID_OPERATION_ID': steps(rerun({'--operation-id': {'needs': 'a bounded operation id (letters, digits, dot, dash, colon)'}})),
-    'EFFECT_BLOCKED': steps(ENF('effect-transition', 'effect-transition', 'Move the blocking effect reservation to a recorded state.')),
+    'EFFECT_BLOCKED': effect_blocked,
     'EFFECT_ALREADY_CLAIMED': steps(RECONCILE_TOOL),
     'PRICE_UNKNOWN': fix('Give a known finite reservation cost before dispatch.'),
     'WORKER_RECONCILIATION_REQUIRED': steps(ENF('reconcile-tool', 'tool-reconciliation', 'Reconcile the stopped or uncertain worker.')),

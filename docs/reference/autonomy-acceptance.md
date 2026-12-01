@@ -7,11 +7,15 @@ carries its `reason_code`, `argv` and `recovery`) or a hook block or advisory (a
 exactly one class.
 
 - Human approval: its recovery holds a `human-decision` entry whose decision belongs to the stop's code; the code
-  alone is not enough. The ten decisions that stay human by design are specification approval (and governing-document
+  alone is never enough (a hook stop or an empty recovery with the same code is a defect). Approvals are counted from
+  the run's recorded decisions, not only from refusals (see Evidence rules). The ten decisions that stay human by design are specification approval (and governing-document
   approval), the per-run reviewer authorization, `EXTERNAL_FINDING_HUMAN_DECISION`, the waiver decisions
   (`WAIVER_PROVENANCE_REQUIRED`, `WAIVER_INDEPENDENCE_REQUIRED`, `WAIVER_SEVERITY_FORBIDDEN`), protected-change
   approval, a run-scoped limit override, an enforced-run amend-item approval and delivery. Tampered release files, a
   release refresh and a reached repair limit are also human, but outside that list: a report that holds one fails.
+  Two more decisions are human and counted, though outside the pinned ten: the governing-inventory authorization
+  (`protection-inventory-approval`, `PROTECTION_INVENTORY_BLOCKED`) and the effect-limits configuration
+  (`effect-limits-approval`, `EFFECT_BLOCKED` for missing limits).
 - Agent-recovered (not a stop): a later call in the same run is exactly the printed recovery (or its `then` chain,
   step by step), succeeds, and no human decision came between. Placeholders and operation IDs match any value.
 - Defect: every other stop. Its kind is `fixed-limit`, `hook-deadlock`, `late-prerequisite`, `opaque-error` (no
@@ -40,11 +44,16 @@ limit. A hook stop recorded before its run was known is listed with `unattribute
   decisions (specification, reviewer authorization, limit override, governing-inventory authorization, delivery) count under `(run)`.
 - Task 27 checks: pre-flight and argument-parse refusals are never recorded, so scan the transcript for them; the
   approval limits need `"*"` and `"(run)"`.
-- Governing-inventory approvals are derived like delivery: each repository in the run's `protected_inventories` is one
-  `protection-inventory-approval` (code `PROTECTION_INVENTORY_BLOCKED`) under `(run)`, marked
-  `evidence: derived-from-protected-inventory`, whether or not a refusal came first. A `PROTECTION_INVENTORY_BLOCKED`
-  refusal is listed with `counted: false` and is never a second approval. Count it in the approval limits:
-  `(run)` is 3 plus one per protected repository on an enforced run.
+- Recorded approvals: the report reads the run's journal events and run record and counts each valid human decision
+  once: specification approval (`spec.approved`), governing-document approval (`document.approved`), each reviewer
+  authorization (`review_model_authorizations`), each protected repository's inventory authorization
+  (`protected_inventories[repo].authorization`), the effect-limits configuration (`configure-effects` with its
+  authorization), protected-change approvals, waivers, external-finding decisions, run-scoped limit overrides and
+  amend-item approvals. A record with no human actor (and, where the reducer demands it, user-message provenance)
+  never counts. A refusal followed by its recorded decision counts once, as the decision. The governing-inventory and
+  effect-limits refusals never count themselves: unless their decision is recorded and its command succeeded after
+  them, they are a `late-prerequisite` defect, never a zero-count approval. `(run)` is 3 plus one per protected
+  repository plus one for the effect limits on an enforced run that reviews natively.
 - Delivery approvals are derived, not recorded: each successful `delivery record` (else `pr complete`, never both for one
   outcome) is one `delivery-approval` under `(run)`, marked `evidence: derived-from-delivery-record`, never a defect.
   The operator confirms in the transcript that a person chose the delivery outcome before that call.
