@@ -88,6 +88,19 @@ class Enumeration(unittest.TestCase):
         self.assertIn('PR report must bind the package and use a supported verdict', messages)
 
 
+class Recovery(unittest.TestCase):
+    def test_the_rerun_never_echoes_the_report_in_either_spelling(self):
+        from workflow_lib.recovery import attach
+        base = ['review', 'record', '--root', '/control', '--run-id', 'run', '--package-hash', 'p' * 64, '--actor-id', 'a',
+                '--invocation-ref', 'i', '--tool-available']
+        details = {'field': 'verdict', 'fields': ['verdict'], 'expected': ['pass'], 'package_hash': 'p' * 64,
+                   'blocker_ids': ['review-report:pppppppppppp:verdict']}
+        for spelled in (['--report-json', '{"verdict":"x"}'], ['--report-json={"verdict":"x"}']):
+            with self.subTest(spelled=spelled):
+                entry = attach('REVIEW_REPORT_INVALID', details, {'root': '/control', 'run_id': 'run', 'argv': base + spelled})['recovery'][-1]
+                self.assertEqual(entry['argv'], base + ['--report-json', '<report.json>'])
+
+
 class LiveRefusals(unittest.TestCase):
     """The real CLI, on an enforced run with a sealed reviewer report (the shape the walkthrough recorded)."""
 

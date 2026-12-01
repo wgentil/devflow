@@ -432,6 +432,8 @@ def report_invalid(details, context):
     if '--report-json' in argv[:-1]:
         at = argv.index('--report-json')
         argv = argv[:at] + argv[at + 2:]
+    elif any(a.startswith('--report-json=') for a in argv):  # the --flag=value spelling: never echo the JSON either
+        argv = [a for a in argv if not a.startswith('--report-json=')]
     elif argv[:2] != ['review', 'record']:
         argv = [_expand([t], ctx)[0] for t in RECORD_REVIEW[:-4]]
     fields = details.get('fields') if isinstance(details.get('fields'), list) else [details.get('field')]

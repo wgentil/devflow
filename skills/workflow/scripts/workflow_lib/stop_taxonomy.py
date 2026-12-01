@@ -276,12 +276,6 @@ def _runs_chain(chain: list, later: list, human_words: frozenset) -> bool:
     return False
 
 
-def _agent_recovered(recovery: list, later: list) -> bool:
-    """Today's exact-chain match (a hook stop's only route): every step of one printed chain ran in order and succeeded."""
-    human_words = frozenset(_words(e.get('argv')) for e in recovery if e.get('kind') == 'human-decision')
-    return any(chain and _runs_chain(chain, later, human_words) for chain in map(_chain, recovery))
-
-
 # -- AL1: the command a recovery names ---------------------------------------------------------------------------
 
 def _preflight_codes() -> frozenset:
