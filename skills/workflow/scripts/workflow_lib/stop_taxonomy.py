@@ -11,7 +11,8 @@ Agent-recovered (ruling AL1). A non-human refusal R is agent-recovered only when
 2. a later successful command of the same run is the command R's recovery names: the same CLI command path (every
    leading word, such as ``build verify``, ``review record`` or ``build test-change propose``) and, where R names them,
    the same item, attempt and package, and the final step's own ``--phase`` (AM2). A ``review record`` stop is cleared
-   only for the same perspective (AM1, ``review_perspective``), or, when that is unknown, by the same invocation. When
+   only for the same perspective (AM1, ``review_perspective``), or, when that is unknown, by the same invocation; a
+   ``host attach`` stop only for the same binding or reviewer scope its ``--file`` names (F8, ``_same_attach_subject``). When
    the recovery lists several steps, the success of the final
    command-kind step counts; a read (status, list, inspect, show) proves nothing, an unrelated command never counts,
    and no human decision may come between. A hook stop only counts when its exact printed chain ran (``_runs_chain``);
@@ -39,7 +40,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -413,6 +416,23 @@ def _same_review_subject(stop: dict, entry: dict) -> bool:
     return False
 
 
+ATTACH_SCOPE_KEYS = ('binding_id', 'role', 'perspective', 'package_hash', 'item_id')
+
+
+def _same_attach_subject(stop: dict, entry: dict) -> bool:
+    """F8: a `host attach` stop is cleared only by an attach of the same binding (and perspective), else of the same role,
+    perspective, package and item, read from each row's input file (``attach_scope``). When the stop's file could not be
+    read, only an attach of the same --file counts (as AM1 falls back to the same invocation)."""
+    mine = stop.get('attach_scope')
+    if isinstance(mine, dict) and mine:
+        theirs = entry.get('attach_scope') if isinstance(entry.get('attach_scope'), dict) else {}
+        keys = ['binding_id', 'perspective'] if mine.get('binding_id') else ['role', 'perspective', 'package_hash', 'item_id']
+        keys = [key for key in keys if key in mine]
+        return bool(keys) and all(theirs.get(key) == mine[key] for key in keys)
+    given = _flag(stop.get('argv'), '--file')
+    return bool(given) and _flag(entry.get('argv'), '--file') == given
+
+
 def _names_resolution(stop: dict, entries: list, later: list):
     """AL1 condition 2: the earliest later success that is the command the recovery names, as ``resolved_by``."""
     final = _final_step(entries)
@@ -441,6 +461,8 @@ def _names_resolution(stop: dict, entries: list, later: list):
         if phase is not None and _flag(argv, '--phase') != phase:
             continue
         if review and not _same_review_subject(stop, entry):
+            continue
+        if path[:2] == ('host', 'attach') and not _same_attach_subject(stop, entry):
             continue
         return {'operation_id': entry.get('operation_id'), 'command': ' '.join(path)}
     return None
@@ -576,6 +598,68 @@ def _all_rows(root: Path) -> list:
     calls = [{'source': 'cli', **row} for row in _read_jsonl(root / 'offload.jsonl')]
     merged = [(row.get('ts') or '', index, row) for index, row in enumerate(calls + _read_jsonl(root / 'stops.jsonl'))]
     return [row for _, _, row in sorted(merged, key=lambda item: item[:2])]
+
+
+ATTACH_FILE_MAX_BYTES = 65536
+
+
+def _attach_input(argv):
+    """The input file of a `host attach` row, read only when that is safe: a regular file of at most 64 KiB holding a JSON
+    object. Anything else (a placeholder, a missing file, a pipe, a large or malformed file) is None."""
+    if _path(argv)[:2] != ('host', 'attach'):
+        return None
+    given = _flag(argv, '--file')
+    if not given:
+        return None
+    try:
+        handle = os.open(given, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0))
+    except (OSError, ValueError):
+        return None
+    try:
+        info = os.fstat(handle)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > ATTACH_FILE_MAX_BYTES:
+            return None
+        raw = os.read(handle, ATTACH_FILE_MAX_BYTES + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(handle)
+    try:
+        value = json.loads(raw.decode('utf-8')) if len(raw) <= ATTACH_FILE_MAX_BYTES else None
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _with_attach_scope(rows: list, bindings: dict) -> list:
+    """F9: a `host attach` row carries its run inside --file, not --run-id. Each such row gets the scope its file names
+    (``attach_scope``), and a row that names no run is attributed to the file's run_id, else to the run of the binding it
+    names. A file that cannot be read safely leaves the row as it was."""
+    out = []
+    for row in rows:
+        given = _attach_input(row.get('argv'))
+        if given is None:
+            out.append(row)
+            continue
+        scope = {key: given[key] for key in ATTACH_SCOPE_KEYS if _scalar_id(given.get(key)) is not None}
+        row = {**row, 'attach_scope': scope}
+        if not row.get('run_id'):
+            run_id = given.get('run_id') if isinstance(_scalar_id(given.get('run_id')), str) else None
+            binding = bindings.get(scope.get('binding_id')) if scope.get('binding_id') else None
+            run_id = run_id or (binding.get('run_id') if isinstance(binding, dict) and isinstance(_scalar_id(binding.get('run_id')), str) else None)
+            if run_id:
+                row = {**row, 'run_id': run_id, 'run_from': 'attach-file'}
+        out.append(row)
+    return out
+
+
+def _host_bindings(root: Path) -> dict:
+    try:
+        from .store import read_state
+        bindings = read_state(root).get('data', {}).get('host_bindings', {})
+    except Exception:
+        return {}
+    return bindings if isinstance(bindings, dict) else {}
 
 
 def _is_stop(row: dict) -> bool:
@@ -847,6 +931,8 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
     recorded are one approval, and run-level decisions count under ``(run)``."""
     root = Path(root)
     rows = _all_rows(root)
+    if any(_path(row.get('argv'))[:2] == ('host', 'attach') for row in rows):
+        rows = _with_attach_scope(rows, _host_bindings(root))
     # The run's rows, plus a human decision recorded with no run (spec approve has no --run-id): a decision between steps.
     places = [position for position, row in enumerate(rows) if row.get('run_id') == run_id
               or (not row.get('run_id') and not _is_stop(row) and (_is_human_decision(row) or _is_spec_approval(row)))]

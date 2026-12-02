@@ -26,7 +26,9 @@ exactly one class.
      names them, the same item, attempt and package, and the final step's own `--phase` (a RED never clears a GREEN
      step). A `review record` stop is cleared only by a success for the same perspective (ruling AM1: taken from the
      refusal's details or blocker IDs, else the invocation receipt's scope, else the reviewer actor); when its perspective
-     is unknown, only by a success of the same invocation. When the recovery lists several steps, the success
+     is unknown, only by a success of the same invocation. A `host attach` stop is cleared only by an attach of the same
+     binding and perspective (else the same role, perspective, package and item), read from each call's `--file`; when the
+     stop's file cannot be read, only by an attach of the same file. When the recovery lists several steps, the success
      of the final command step counts. A read (`status`, `list`, `inspect`, `show`) or an unrelated command never
      counts, and no human decision may come between. A hook stop counts only when its exact printed chain ran;
   3. its code is not in the always-defect set: `WORKER_BACKEND_CHANGED` and `GATE_RUNNER_CHANGED` (even when the
@@ -62,7 +64,9 @@ limit. A hook stop recorded before its run was known is listed with `unattribute
   a refusal under a reused operation ID is a separate row, so a recovery chain can complete. Repeated successes under
   one ID are still written once.
 - A measurement names its run from `--run-id`, the result, the run in a refusal's details (for example an attempt),
-  then the run of the binding or attempt it names. A stop that still names no run is listed under `unattributed` and
+  then the run of the binding or attempt it names. A `host attach` row carries its run inside `--file`: it is attributed
+  from that file's `run_id`, else from the run of the binding the file names, when the file is a readable regular JSON
+  object of at most 64 KiB; otherwise it is left as it was. A stop that still names no run is listed under `unattributed` and
   fails the report unless it is a human approval. Use one control root per acceptance run: any other run in the root's state also counts as a restart.
 - Hook blocks and advisories are recorded under the session's control root, including the adapter's own limits and a
   failing helper. Nothing is recorded, and no root created, when no root resolves: check transcripts for hook output.
