@@ -392,6 +392,16 @@ def _same_attach_subject(stop: dict, entry: dict) -> bool:
     return not given or _flag(entry.get('argv'), '--file') == given
 
 
+def _same_dispatch_subject(stop: dict, entry: dict) -> bool:
+    """AP3: a `review dispatch` stop is cleared only by a dispatch of the same perspective, read from each call's --input;
+    when the stop's perspective is unknown, only by a dispatch of the same --input (none named: the path and scope match)."""
+    mine = (stop.get('dispatch_scope') or {}).get('perspective')
+    if mine:
+        return (entry.get('dispatch_scope') or {}).get('perspective') == mine
+    given = _flag(stop.get('argv'), '--input')
+    return not given or _flag(entry.get('argv'), '--input') == given
+
+
 # AP2: the command that records each human decision kind, so a hook stop knows which decisions could resolve it.
 DECISION_COMMANDS = {
     'specification-approval': (('spec', 'approve'),), 'document-approval': (('document', 'approve'),),
@@ -456,6 +466,8 @@ def _names_resolution(stop: dict, entries: list, later: list, flags=SUBJECT_IDEN
         if review and not _same_review_subject(stop, entry):
             continue
         if path[:2] == ('host', 'attach') and not _same_attach_subject(stop, entry):
+            continue
+        if path[:2] == ('review', 'dispatch') and not _same_dispatch_subject(stop, entry):
             continue
         return {'operation_id': entry.get('operation_id'), 'command': ' '.join(path)}
     return None
@@ -607,12 +619,17 @@ def _all_rows(root: Path) -> list:
 ATTACH_FILE_MAX_BYTES = 65536
 
 
+INPUT_FLAGS = {('host', 'attach'): '--file', ('review', 'dispatch'): '--input'}
+
+
 def _attach_input(argv):
-    """The input file of a `host attach` row, read only when that is safe: a regular file of at most 64 KiB holding a JSON
-    object. Anything else (a placeholder, a missing file, a pipe, a large or malformed file) is None."""
-    if _path(argv)[:2] != ('host', 'attach'):
+    """The input file of a `host attach` (--file) or `review dispatch` (--input) row, read only when that is safe: a
+    regular file of at most 64 KiB holding a JSON object. Anything else (a placeholder, a missing file, a pipe, a large or
+    malformed file) is None."""
+    flag = INPUT_FLAGS.get(_path(argv)[:2])
+    if flag is None:
         return None
-    given = _flag(argv, '--file')
+    given = _flag(argv, flag)
     if not given:
         return None
     try:
@@ -644,6 +661,10 @@ def _with_attach_scope(rows: list, bindings: dict) -> list:
         given = _attach_input(row.get('argv'))
         if given is None:
             out.append(row)
+            continue
+        if _path(row.get('argv'))[:2] == ('review', 'dispatch'):  # AP3: the perspective lives in --input
+            perspective = given.get('perspective')
+            out.append({**row, 'dispatch_scope': {'perspective': perspective} if perspective in PERSPECTIVE_NAMES else {}})
             continue
         scope = {key: given[key] for key in ATTACH_SCOPE_KEYS if _scalar_id(given.get(key)) is not None}
         row = {**row, 'attach_scope': scope}
@@ -945,7 +966,7 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
     recorded are one approval, and run-level decisions count under ``(run)``."""
     root = Path(root)
     rows = _all_rows(root)
-    if any(_path(row.get('argv'))[:2] == ('host', 'attach') for row in rows):
+    if any(_path(row.get('argv'))[:2] in INPUT_FLAGS for row in rows):
         rows = _with_attach_scope(rows, _host_bindings(root))
     # The run's rows, plus a human decision recorded with no run (spec approve has no --run-id): a decision between steps.
     places = [position for position, row in enumerate(rows) if row.get('run_id') == run_id

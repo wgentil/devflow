@@ -114,7 +114,11 @@ class ScopeDispatch(unittest.TestCase):
         second = self.call(root, self.scoped(request, package_hash, 'code', 'call-code-2'), backend, policy, 'dispatch-code-2')
         self.assertEqual(second['status'], 'allow', second)
         self.assertNotEqual(second['reviewer_binding']['binding_id'], first['reviewer_binding']['binding_id'])
-        self.assertEqual(backend.invoke.call_count, 2)
+        # AP3: the reviewer actor is stable per run, scope and perspective, so it does not change with the invocation.
+        self.assertEqual(second['reviewer_binding']['actor_id'], first['reviewer_binding']['actor_id'])
+        other = self.call(root, self.scoped(request, package_hash, 'test', 'call-test'), backend, policy, 'dispatch-test')
+        self.assertNotEqual(other['reviewer_binding']['actor_id'], first['reviewer_binding']['actor_id'])
+        self.assertEqual(backend.invoke.call_count, 3)
 
     def test_a_re_dispatch_after_stale_state_creates_the_binding_once(self):
         root, request, backend, policy, package_hash = self.fixture()

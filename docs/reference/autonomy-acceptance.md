@@ -28,7 +28,9 @@ exactly one class.
      refusal's details or blocker IDs, else the invocation receipt's scope, else the reviewer actor); when its perspective
      is unknown, only by a success of the same invocation. A `host attach` stop is cleared only by an attach of the same
      binding and perspective (else the same role, perspective, package and item), read from each call's `--file`; when the
-     stop's file cannot be read, only by an attach of the same file. When the recovery lists several steps, the success
+     stop's file cannot be read, only by an attach of the same file. A `review dispatch` stop (such as `STALE_STATE`) is
+     cleared only by a dispatch of the same perspective, read from each call's `--input` (ruling AP3); when the stop's
+     perspective is unknown, only by a dispatch of the same input file. When the recovery lists several steps, the success
      of the final command step counts. A read (`status`, `list`, `inspect`, `show`) or an unrelated command never
      counts, and no human decision may come between. A hook stop is cleared the same way: a later success of its
      recovery's command path and scope (run, item, attempt, binding, package and perspective, where named). The operation

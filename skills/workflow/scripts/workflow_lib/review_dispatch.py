@@ -196,12 +196,16 @@ REVIEW_ROLES=('item','branch','pr','acceptance')
 
 def reviewer_identity(run_id,scope,invocation_id):
     """The binding, session and actor ids of a DevFlow-created reviewer binding: deterministic, so a re-dispatch of the
-    same invocation finds the same binding and a new invocation gets its own session (never HOST_CONFLICT)."""
+    same invocation finds the same binding and a new invocation gets its own session (never HOST_CONFLICT), under the
+    same reviewer actor for that run, scope and perspective."""
     key=digest({'run_id':run_id,'role':scope['role'],'item_id':scope.get('item_id'),'package_hash':scope['package_hash'],
                 'perspective':scope.get('perspective'),'invocation_id':invocation_id})
     tag=scope['role']+('-'+scope['perspective'] if scope.get('perspective') else '')
+    # AP3: the actor is stable per run, scope and perspective; the binding and session are per invocation.
+    actor=digest({'run_id':run_id,'role':scope['role'],'item_id':scope.get('item_id'),'package_hash':scope['package_hash'],
+                  'perspective':scope.get('perspective')})
     return {'binding_id':'devflow-review-'+tag+'-'+key[:16],'session_id':'devflow-dispatch-'+key[:32],
-            'actor_id':'devflow-reviewer-'+tag+'-'+key[:12]}
+            'actor_id':'devflow-reviewer-'+tag+'-'+actor[:12]}
 
 
 def requested_scope(request):

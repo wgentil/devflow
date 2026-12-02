@@ -113,8 +113,9 @@ for an item), the `invocation_id`, a bounded `prompt`, a known finite
 `estimated_cost` and an optional finite `timeout_seconds`. DevFlow creates the
 reviewer binding itself, atomically, under the run's current reviewer
 authorization (the one recorded, or the `review_authorization_hash` named; its
-host unless `host` is given). The binding, session and actor ids are derived from
-the run, scope, perspective and invocation, and the binding is marked
+host unless `host` is given). The binding and session ids are derived from the
+run, scope, perspective and invocation, the actor id from the run, scope and
+perspective only (one stable reviewer actor per perspective), and the binding is marked
 `created_by: devflow-dispatch`; the result names it in `reviewer_binding`, whose
 `actor_id` is the one `review record` takes. It passes the same attach checks as
 a host-attached one and grants nothing more: independence comes from the dispatch
