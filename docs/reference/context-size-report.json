@@ -1,5 +1,5 @@
 {
-  "aggregate_entry_bytes": 28721,
+  "aggregate_entry_bytes": 28760,
   "baseline": {
     "aggregate_entry_bytes": 65937
   },
@@ -15,11 +15,11 @@
     "skills/specify/SKILL.md": 2244,
     "skills/stats/SKILL.md": 2101,
     "skills/ux-reviewer/SKILL.md": 1872,
-    "skills/workflow/SKILL.md": 4050
+    "skills/workflow/SKILL.md": 4089
   },
   "schema_version": 1,
   "stage_load_bytes": {
-    "acceptance": 12344,
+    "acceptance": 12383,
     "build-work": 11248,
     "context": 6614,
     "implementation": 11248,
@@ -35,7 +35,7 @@
     "specify": 9973,
     "stats": 8142,
     "ux-reviewer": 6940,
-    "workflow": 12344
+    "workflow": 12383
   },
   "unit_bytes": {
     "common#1e6f0adae858d8e7": 3968,
@@ -155,6 +155,6 @@
     "skill.specify#1e6f0adae858d8e7": 2244,
     "skill.stats#1e6f0adae858d8e7": 2101,
     "skill.ux-reviewer#1e6f0adae858d8e7": 1872,
-    "skill.workflow#1e6f0adae858d8e7": 4050
+    "skill.workflow#1e6f0adae858d8e7": 4089
   }
 }

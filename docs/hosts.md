@@ -41,7 +41,9 @@ A `RELEASE_MISMATCH` refusal then says exactly what changed: the `added`,
 when the binding's recorded install still has the loaded release. The refusal's
 `blocker_ids` and `recovery` (also on the hook decision) name the ways out:
 restore the listed files, run the CLI at `matching_package_root`, or refresh the
-attachment with `host attach --file <attach.json> --loaded-release <descriptor>`
+attachment with `host attach --file <attach.json> --loaded-release <release.json>`
+(the path of the file holding `run.py version` output; at skill load the host
+runs `run.py version > release.json` and keeps that file, never the release_id hash)
 where the attach file carries the binding's identity, its `revision` and
 `"refresh": true`; the loaded descriptor is the current install's, so the
 binding re-binds to it. The file list is a `restore-release-files` decision entry

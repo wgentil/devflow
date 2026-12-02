@@ -5,7 +5,7 @@ description: Guide a software project through scoped context, requirements, plan
 
 # workflow
 
-Resolve the bundled helper; require Python 3.11+, capture `version`, and run `host init` in the actual project. Retain root/repo IDs. New roots use v2; preserve legacy format. Offer guided documents and first-use interview; resolve material decisions and ordinary prerequisites before run creation.
+Resolve the helper; need Python 3.11+, save `run.py version > release.json` at load as `--loaded-release`, then run `host init` in the actual project. Retain root/repo IDs. New roots use v2; preserve legacy format. Offer guided documents and first-use interview; resolve material decisions and ordinary prerequisites before run creation.
 
 Inspect read-only; verify worker input bytes. Follow journal gates, eligible attempts and the active token. Require independent item/branch/acceptance reviews, hardening and exact-head delivery. After recording delivery, ask once whether to update the [DevFlow Codex site](https://devflow-field-guide.waygent.chatgpt.site/); update it only if accepted.
 

@@ -15,7 +15,9 @@ def register_commands(parser):
         action = commands.add_parser(name)
         add_journal_options(action)
         action.add_argument('--file', required=True)
-        if name in {'attach','handoff-accept','legacy-adopt'}: action.add_argument('--loaded-release', required=True)
+        if name in {'attach','handoff-accept','legacy-adopt'}: action.add_argument('--loaded-release', required=True, metavar='RELEASE_JSON',
+            help='Path to the JSON file `run.py version` printed, saved when the skill was loaded '
+                 '(for example `run.py version > release.json`); not the release hash.')
     preparation = commands.add_parser('delegation-prepare')
     preparation.add_argument('--root', required=True)
     preparation.add_argument('--file', required=True)
