@@ -322,7 +322,8 @@ class Report(unittest.TestCase):
 
     def test_a_hook_stop_before_the_run_is_known_is_listed_as_unattributed(self):
         root = self.fixture_root()
-        record_stop(root, {'source': 'hook', 'reason_code': 'BINDING_DETACHED', 'recovery': [], 'ts': '2026-11-28T10:00:40.000000Z'})
+        # After the run start (10:01): task 27b F4(b) attributes a stop before the start of a root's only run.
+        record_stop(root, {'source': 'hook', 'reason_code': 'BINDING_DETACHED', 'recovery': [], 'ts': '2026-11-28T10:01:40.000000Z'})
         report = acceptance_report(root, RUN, approval_limits={'(run)': 3})
         self.assertEqual([(s['reason_code'], s['class']) for s in report['unattributed']], [('BINDING_DETACHED', 'defect')])
         self.assertEqual([d['reason_code'] for d in report['defects']], ['WORKER_BACKEND_CHANGED', 'BINDING_DETACHED'])

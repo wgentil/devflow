@@ -700,6 +700,16 @@ def _restarts(root: Path, rows: list, run_id: str) -> tuple:
     return defects, deviations
 
 
+def _sole_run_start(root: Path, rows: list, run_id: str):
+    """F4(b): the position of the run's start row when the control root holds exactly one run (its state holds only this
+    run and the telemetry starts no other), else None. A stop before it is attributed to the run."""
+    others, problem = _earlier_in_state(root, run_id)
+    if problem or others or any(_is_start(row) and row.get('run_id') != run_id for row in rows):
+        return None
+    starts = [position for position, row in enumerate(rows) if _is_start(row) and row.get('run_id') == run_id]
+    return starts[0] if starts else None
+
+
 def _authority(record, *, provenance: bool = True) -> bool:
     """A recorded decision names a human actor and, where the reducer demands it, user-message provenance."""
     if not isinstance(record, dict) or not isinstance(record.get('actor_id'), str) or not record['actor_id'].strip():
@@ -949,9 +959,12 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
             advisories.append({key: row.get(key) for key in ('reason_code', 'ts', 'source')})
         elif _is_stop(row):
             record(row, classify_stop(row, sequence[index + 1:], sequence[:index]), places[index], True)
+    start = _sole_run_start(root, rows, run_id)
     for position, row in enumerate(rows):
         if _is_stop(row) and row.get('kind') != 'advisory' and not row.get('run_id'):
-            record(row, classify_stop(row, rows[position + 1:], rows[:position]), position, False)
+            # F4(b): in a root that holds only this run, a stop before its start belongs to it and is classified normally.
+            before_start = start is not None and position < start
+            record(row, classify_stop(row, rows[position + 1:], rows[:position]), position, before_start)
     for row in _delivered(sequence):
         entry = {'class': 'human-approval', 'decision': 'delivery-approval', 'reason_code': 'DELIVERY_CONFIRMATION',
                  'evidence': 'derived-from-delivery-record', 'operation_id': row.get('operation_id'), 'source': 'cli',
