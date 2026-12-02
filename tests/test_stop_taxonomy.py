@@ -968,7 +968,7 @@ class ApprovalMatching(unittest.TestCase):
         first = self.row(root, ['spec', 'approve', '--root', '/control', '--confirm-hash', 'h1', '--actor-id', 'p'], run_id=None)
         self.refuse(root, 'SPEC_APPROVAL_STALE', ['run', 'next', '--root', '/control', '--run-id', RUN])
         records = [rec('specification-approval', 'h1', first, seq=1)]
-        self.assertFalse(self.report(root, records)['passed'])
+        self.assertEqual([d['defect_kind'] for d in defects_of(self.report(root, records))], ['late-prerequisite'])
         second = self.row(root, ['spec', 'approve', '--root', '/control', '--confirm-hash', 'h2', '--actor-id', 'p'], run_id=None)
         report = self.report(root, records + [rec('specification-approval', 'h2', second, seq=2)])
         self.assertEqual((defects_of(report), report['human_approvals_per_item']), ([], {'(run)': 2}))
@@ -1063,7 +1063,7 @@ class ApprovalMatching(unittest.TestCase):
     def test_unresolved_inventory_refusals_fail_the_report(self):
         root = self.make()
         self.refuse(root, 'PROTECTION_INVENTORY_BLOCKED', self.PROTECT, run_id=None)
-        self.assertFalse(self.report(root, [])['passed'])
+        self.assertEqual([d['defect_kind'] for d in defects_of(self.report(root, []))], ['late-prerequisite'])
         reprotected = self.make()
         done = self.row(reprotected, self.PROTECT, run_id=None, op='inv')
         self.refuse(reprotected, 'PROTECTION_INVENTORY_BLOCKED', self.PROTECT, run_id=None)  # refused after the record: nothing follows
