@@ -76,7 +76,9 @@ with its class and code, counts human approvals per item, and passes only for a 
 - A measurement names its run from `--run-id`, the result, the run in a refusal's details (for example an attempt),
   then the run of the binding or attempt it names. A `host attach` row carries its run inside `--file`: it is attributed
   from that file's `run_id`, else from the run of the binding the file names, when the file is a readable regular JSON
-  object of at most 64 KiB; otherwise it is left as it was. A stop that still names no run is attributed to the run only when
+  object of at most 64 KiB; otherwise it is left as it was. A relative path is read only when the row records the
+  command's `cwd`. The file is read as it is when the report runs, not as it was when the command ran, so keep acceptance
+  input files unchanged after use. A stop that still names no run is attributed to the run only when
   both hold: the control root holds exactly one run, and the stop precedes that run's start row. It is then classified by
   the normal rules (agent-recovered only when its printed recovery's command later succeeded; no recovery is an
   `opaque-error`; always-defect codes stay defects). Every other stop that names no run is listed under `unattributed`

@@ -126,5 +126,35 @@ class AttachStops(unittest.TestCase):
         self.assertEqual(self.attach_stops(report), {})
 
 
+class RelativeInputFiles(AttachStops):
+    """Round 3, review M3: a relative --file is resolved against the process that ran the command, which the row does not
+    record. The report reads it only when the row names its cwd; otherwise the stop stays as it was."""
+    for _name in [n for n in dir(AttachStops) if n.startswith('test_')]:
+        locals()[_name] = None
+    del _name
+
+    def relative_conflict(self, **extra):
+        import os
+        self.attach_file('code')
+        previous = os.getcwd()
+        os.chdir(self.root)  # the relative path resolves here for this process: it must still not be read
+        self.addCleanup(os.chdir, previous)
+        argv = ['host', 'attach', '--root', str(self.root), '--file', 'inputs/attach-item-code.json', '--loaded-release', 'r.json',
+                '--operation-id', 'attach-item-code-1']
+        self.rows.append({'argv': argv, 'operation_id': 'attach-item-code-1', 'reason_code': 'HOST_CONFLICT',
+                          'recovery': conflict_recovery(self.root, 'inputs/attach-item-code.json', 'attach-item-code-1'),
+                          'result': 'error', 'ts': self.ts(), **extra})
+
+    def test_a_relative_file_without_a_recorded_cwd_is_not_read(self):
+        self.relative_conflict()
+        self.assertEqual([s['operation_id'] for s in self.report()['unattributed']], ['attach-item-code-1'])
+
+    def test_a_relative_file_with_a_recorded_cwd_is_read_there(self):
+        self.relative_conflict(cwd=str(self.root))
+        report = self.report()
+        self.assertEqual(report['unattributed'], [])
+        self.assertEqual([s['operation_id'] for s in report['stops'] if s.get('reason_code') == 'HOST_CONFLICT'], ['attach-item-code-1'])
+
+
 if __name__ == '__main__':
     unittest.main()

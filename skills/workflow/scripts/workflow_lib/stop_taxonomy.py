@@ -630,16 +630,21 @@ ATTACH_FILE_MAX_BYTES = 65536
 INPUT_FLAGS = {('host', 'attach'): '--file', ('review', 'dispatch'): '--input'}
 
 
-def _attach_input(argv):
+def _attach_input(argv, cwd=None):
     """The input file of a `host attach` (--file) or `review dispatch` (--input) row, read only when that is safe: a
     regular file of at most 64 KiB holding a JSON object. Anything else (a placeholder, a missing file, a pipe, a large or
-    malformed file) is None."""
+    malformed file, a relative path on a row that records no cwd) is None. The file is read as it is now, not as it was
+    when the command ran."""
     flag = INPUT_FLAGS.get(_path(argv)[:2])
     if flag is None:
         return None
     given = _flag(argv, flag)
     if not given:
         return None
+    if not os.path.isabs(given):  # M3: relative to the command's cwd, which only a row that records it names
+        if not (isinstance(cwd, str) and os.path.isabs(cwd)):
+            return None
+        given = os.path.join(cwd, given)
     try:
         handle = os.open(given, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0))
     except (OSError, ValueError):
@@ -666,7 +671,7 @@ def _with_attach_scope(rows: list, bindings: dict) -> list:
     names. A file that cannot be read safely leaves the row as it was."""
     out = []
     for row in rows:
-        given = _attach_input(row.get('argv'))
+        given = _attach_input(row.get('argv'), row.get('cwd'))
         if given is None:
             out.append(row)
             continue
