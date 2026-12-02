@@ -392,7 +392,40 @@ def _same_attach_subject(stop: dict, entry: dict) -> bool:
     return not given or _flag(entry.get('argv'), '--file') == given
 
 
-def _names_resolution(stop: dict, entries: list, later: list, flags=SUBJECT_IDENTITY_FLAGS):
+# AP2: the command that records each human decision kind, so a hook stop knows which decisions could resolve it.
+DECISION_COMMANDS = {
+    'specification-approval': (('spec', 'approve'),), 'document-approval': (('document', 'approve'),),
+    'reviewer-authorization': (('review', 'authorize-model'),), 'external-finding-decision': (('run', 'resolve-finding'),),
+    'waiver-provenance': (('run', 'waive-finding'),), 'waiver-independence': (('run', 'waive-finding'),),
+    'waiver-severity': (('run', 'waive-finding'),), 'protected-change-approval': (('build', 'test-change', 'approve'),),
+    'limit-override-approval': (('run', 'approve'),), 'amend-item-approval': (('run', 'approve'),),
+    'protection-inventory-approval': (('enforcement', 'protect-inventory'),),
+    'effect-limits-approval': (('enforcement', 'configure-effects'),), 'reviewer-question-answer': (('enforcement', 'answer'),)}
+
+
+def _related_decisions(stop: dict, entries: list):
+    """AP2: the decision kinds that could resolve a hook stop (its code's own kinds and the human-decision kinds its recovery
+    names) and the command words that record them."""
+    code = stop.get('reason_code')
+    kinds = {kind for table in (HUMAN_APPROVALS, EXTRA_APPROVALS, SPEC_FAMILY) for kind, codes in table.items() if code in codes}
+    kinds |= {e.get('decision') for e in entries if e.get('kind') == 'human-decision' and e.get('decision')}
+    words = {w for kind in kinds for w in DECISION_COMMANDS.get(kind, ())}
+    words |= {tuple(t for t in (str(a) for a in e.get('argv') or []) if not t.startswith('-'))[:n]
+              for e in entries if e.get('kind') == 'human-decision' for n in (2, 3)}
+    return kinds, words
+
+
+def _breaks_hook_chain(entry: dict, kinds: set, words: set) -> bool:
+    if entry.get('source') == 'human-decision':
+        return entry.get('decision') in kinds
+    argv = entry.get('argv')
+    if not isinstance(argv, list):
+        return False
+    plain = tuple(t for t in (str(a) for a in argv) if not t.startswith('-'))
+    return plain[:2] in words or plain[:3] in words
+
+
+def _names_resolution(stop: dict, entries: list, later: list, flags=SUBJECT_IDENTITY_FLAGS, related_only=False):
     """AL1 condition 2: the earliest later success that is the command the recovery names, as ``resolved_by``."""
     final = _final_step(entries)
     if not isinstance(final, list) or not _path(final) or _is_read(final):
@@ -406,10 +439,11 @@ def _names_resolution(stop: dict, entries: list, later: list, flags=SUBJECT_IDEN
     phase = _flag(final, '--phase')  # AM2: the final step's own phase, never R's (a RED success never clears a GREEN step)
     review = path[:2] == ('review', 'record')
     human_words = frozenset(_words(e.get('argv')) for e in entries if e.get('kind') == 'human-decision')
+    related = _related_decisions(stop, entries) if related_only else None
     for entry in later:
         if not isinstance(entry, dict):
             continue
-        if _is_human_decision(entry, human_words):
+        if (_breaks_hook_chain(entry, *related) if related_only else _is_human_decision(entry, human_words)):
             return None
         argv = entry.get('argv')
         if not isinstance(argv, list) or not _succeeded(entry) or _path(argv) != path:
@@ -536,7 +570,7 @@ def classify_stop(stop: dict, later: list, earlier=()) -> dict:
     later = later or []
     if entries and not always_defect(stop, entries, later):  # AL1 conditions 1 and 3
         if stop.get('source') == 'hook':  # F1: the command path and scope, as for a CLI refusal, plus its run and binding
-            resolved = _names_resolution(_hook_scope(stop), entries, later, HOOK_SCOPE_FLAGS)
+            resolved = _names_resolution(_hook_scope(stop), entries, later, HOOK_SCOPE_FLAGS, related_only=True)
         else:
             resolved = _names_resolution(stop, entries, later)
         if resolved:

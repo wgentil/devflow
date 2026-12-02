@@ -33,7 +33,10 @@ exactly one class.
      counts, and no human decision may come between. A hook stop is cleared the same way: a later success of its
      recovery's command path and scope (run, item, attempt, binding, package and perspective, where named). The operation
      id is an idempotency key, not part of the action, and a placeholder such as `<contract.json>` matches any value; a
-     failed attempt before the success does not undo it;
+     failed attempt before the success does not undo it. For a hook stop only a human decision that could resolve it
+     breaks the match: one of the stop's own decision kind, or of a human-decision kind its recovery names (ruling AP2);
+     an unrelated decision in between, such as the effect-limits configuration or the governing-inventory authorization,
+     does not;
   3. its code is not in the always-defect set: `WORKER_BACKEND_CHANGED` and `GATE_RUNNER_CHANGED` (even when the
      in-run recovery covers them), any run restart (a recovery that starts a new run, a later `run discard`), every
      `VERIFY_RUNNER_CHANGED` (ruling AM4), every

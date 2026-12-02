@@ -73,11 +73,13 @@ class HookScope(unittest.TestCase):
         self.assertEqual(classify_stop(stop, mine)['class'], 'agent-recovered')
 
     def test_a_human_decision_between_is_still_a_defect(self):
+        # AP2: a decision that could resolve the stop (here its own kind, specification approval) breaks the chain.
+        stop = {**walkthrough_stop(), 'reason_code': 'SPEC_APPROVAL_STALE'}
         later = [call(['spec', 'approve', '--root', CONTROL, '--confirm-hash', 'h', '--actor-id', 'p']),
                  call(contract('contract-W1-2'))]
-        self.assertEqual(classify_stop(walkthrough_stop(), later)['defect_kind'], 'hook-deadlock')
+        self.assertEqual(classify_stop(stop, later)['defect_kind'], 'hook-deadlock')
         recorded = [{'source': 'human-decision', 'run_id': RUN, 'decision': 'specification-approval'}, call(contract('c2'))]
-        self.assertEqual(classify_stop(walkthrough_stop(), recorded)['defect_kind'], 'hook-deadlock')
+        self.assertEqual(classify_stop(stop, recorded)['defect_kind'], 'hook-deadlock')
 
     def test_a_read_never_counts(self):
         status = ['run', 'status', '--root', CONTROL, '--run-id', RUN]
@@ -95,6 +97,37 @@ class HookScope(unittest.TestCase):
     def test_a_failed_attempt_then_a_success_clears_it(self):
         later = [call(contract('c1'), result='error', reason_code='IMPLEMENTATION_CONTRACT_BLOCKED')]
         self.assertEqual(classify_stop(walkthrough_stop(), later)['defect_kind'], 'hook-deadlock')
+
+
+class RelatedDecisions(unittest.TestCase):
+    """Round 2, AP2: a human decision between a hook stop and its clearing command breaks the chain only when it is of a
+    kind that could resolve the stop: the stop's own decision kind, or a human-decision kind its recovery names."""
+    EFFECTS = ['enforcement', 'configure-effects', '--root', CONTROL, '--input', '/p/effects.json', '--operation-id', 'e1']
+    INVENTORY = ['enforcement', 'protect-inventory', '--root', CONTROL, '--input', '/p/inventory.json', '--operation-id', 'i1']
+
+    def test_the_walkthrough2_sequence_with_unrelated_decisions_is_agent_recovered(self):
+        later = [call(self.EFFECTS), call(self.INVENTORY),
+                 call(['review', 'authorize-model', '--root', CONTROL, '--run-id', RUN, '--input', '/p/a.json']),
+                 call(contract('contract-W1-1'), result='error', reason_code='IMPLEMENTATION_CONTRACT_BLOCKED'),
+                 call(contract('contract-W1-2'), operation_id='contract-W1-2')]
+        result = classify_stop(walkthrough_stop(), later)
+        self.assertEqual(result['class'], 'agent-recovered', result)
+        self.assertEqual(result['resolved_by'], {'operation_id': 'contract-W1-2', 'command': 'review contract'})
+
+    def test_a_decision_of_a_kind_the_recovery_names_still_breaks_it(self):
+        stop = walkthrough_stop()
+        stop['recovery'] = [recovery.human('effect-limits-approval', ['enforcement', 'configure-effects', '--root', CONTROL,
+                                                                      '--input', '<effects.json>'])] + stop['recovery']
+        later = [call(self.EFFECTS), call(contract('contract-W1-2'))]
+        self.assertEqual(classify_stop(stop, later)['class'], 'defect')
+
+    def test_a_decision_of_the_stops_own_kind_still_breaks_it(self):
+        stop = {**walkthrough_stop(), 'reason_code': 'PROTECTION_INVENTORY_BLOCKED'}
+        later = [call(self.INVENTORY), call(contract('contract-W1-2'))]
+        self.assertEqual(classify_stop(stop, later)['class'], 'defect')
+        recorded = [{'source': 'human-decision', 'run_id': RUN, 'decision': 'protection-inventory-approval'},
+                    call(contract('contract-W1-3'))]
+        self.assertEqual(classify_stop(stop, recorded)['class'], 'defect')
 
 
 if __name__ == '__main__':
