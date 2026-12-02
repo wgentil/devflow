@@ -105,12 +105,25 @@ actual user answer rather than a guessed assertion.
 
 ## Actual specialist dispatch
 
-The harness attaches an independent reviewer to the exact package, stage role
-and explicit `perspective` (`code`, `test`, `architecture`, `security`). The
-optional developer command is `review dispatch --root … --run-id … --input …
---operation-id …`; input names the exact `binding_id`, `revision`, `perspective`,
-`invocation_id`, bounded `prompt`, known finite `estimated_cost`, and optional
-finite `timeout_seconds`. An explicit `diagnostic: true` permits inspection of
+Each perspective is one command: `review dispatch --root … --run-id … --input …
+--operation-id …`, with no `host attach` step for the reviewer. The input names the
+reviewer scope (`role` item, branch, pr or acceptance, the exact `package_hash`, the
+explicit `perspective` `code`, `test`, `architecture` or `security`, and `item_id`
+for an item), the `invocation_id`, a bounded `prompt`, a known finite
+`estimated_cost` and an optional finite `timeout_seconds`. DevFlow creates the
+reviewer binding itself, atomically, under the run's current reviewer
+authorization (the one recorded, or the `review_authorization_hash` named; its
+host unless `host` is given). The binding, session and actor ids are derived from
+the run, scope, perspective and invocation, and the binding is marked
+`created_by: devflow-dispatch`; the result names it in `reviewer_binding`, whose
+`actor_id` is the one `review record` takes. It passes the same attach checks as
+a host-attached one and grants nothing more: independence comes from the dispatch
+receipts (actual invocation, observed model, scope and usage). Without a recorded
+authorization the dispatch is refused (`NO_VALIDATED_PERMITTED_MODEL`, naming
+`review authorize-model`) and no binding is created; every other refusal stays. A
+re-dispatch of the same invocation (after `STALE_STATE`, say) reuses its binding,
+and a new invocation gets a binding and session of its own, so no `HOST_CONFLICT`
+arises. Input naming an attached `binding_id` and `revision` instead keeps working. An explicit `diagnostic: true` permits inspection of
 missing prerequisites; it never grants a passing assessment. Ordinary requirement
 acceptance retains its independent acceptance role and ordinary execution path.
 

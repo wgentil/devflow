@@ -71,6 +71,10 @@ and [Claude manifest](https://code.claude.com/docs/en/plugins-reference).
 
 The agent records a host/session/actor and role against a selected run. One
 implementer owns a run; separate item, branch, acceptance and PR reviewers attach to prepared review packages.
+A native reviewer needs no attach step: `review dispatch` takes the reviewer scope
+(role, package_hash, perspective, item_id) and creates its binding under the run's
+reviewer authorization, one command per perspective. See
+[specialist dispatch](reference/adversarial-review.md#actual-specialist-dispatch).
 All actors that implemented the run remain excluded from independent review.
 Task mapping explicitly names the item/latest token or exact review package.
 Unmapped tasks are ordinary host work. Detach preserves attempts and release history.

@@ -173,8 +173,111 @@ def decorate_dispatch_block(result,root,request):
 
 def dispatch_workflow_review(root,request,operation_id):
     """The dispatch result exactly as recorded: undecorated, and never raised for a block. Output boundaries add the
-    agent-facing blocker ids and recovery with decorate_dispatch_block."""
+    agent-facing blocker ids and recovery with decorate_dispatch_block.
+
+    A request that names the reviewer scope (role, package_hash, perspective, and item_id for an item) instead of a
+    binding_id gets a reviewer binding DevFlow creates itself (ensure_reviewer_binding), then dispatches as before."""
+    if isinstance(request,dict) and not request.get('binding_id'):
+        derived=ensure_reviewer_binding(root,request,operation_id)
+        if derived.get('status')=='block':return derived
+        result=_dispatch_workflow_review(root,derived['request'],operation_id)
+        return {**result,'reviewer_binding':derived['binding']} if isinstance(result,dict) else result
     return _dispatch_workflow_review(root,request,operation_id)
+
+
+# Task 27b F2/F3: a native reviewer has no host session before dispatch, so `review dispatch` can take the reviewer scope
+# and create the binding itself. The ids are derived from the run, scope, perspective and invocation; the binding is
+# marked DevFlow-created and passes the same attach reducer (every independence check) as a host-attached one. It grants
+# nothing more: independence comes from the dispatch receipts.
+CREATED_BY='devflow-dispatch'
+SCOPE_FIELDS=('role','package_hash','item_id','host')
+REVIEW_ROLES=('item','branch','pr','acceptance')
+
+
+def reviewer_identity(run_id,scope,invocation_id):
+    """The binding, session and actor ids of a DevFlow-created reviewer binding: deterministic, so a re-dispatch of the
+    same invocation finds the same binding and a new invocation gets its own session (never HOST_CONFLICT)."""
+    key=digest({'run_id':run_id,'role':scope['role'],'item_id':scope.get('item_id'),'package_hash':scope['package_hash'],
+                'perspective':scope.get('perspective'),'invocation_id':invocation_id})
+    tag=scope['role']+('-'+scope['perspective'] if scope.get('perspective') else '')
+    return {'binding_id':'devflow-review-'+tag+'-'+key[:16],'session_id':'devflow-dispatch-'+key[:32],
+            'actor_id':'devflow-reviewer-'+tag+'-'+key[:12]}
+
+
+def requested_scope(request):
+    role=str(request.get('role') or '').removesuffix('-reviewer')
+    need(role in REVIEW_ROLES,'Name an attached binding_id, or the reviewer scope: role (item, branch, pr or acceptance), '
+         'package_hash, perspective, and item_id for an item.')
+    perspective=request.get('perspective')
+    need(role=='acceptance' or perspective in PERSPECTIVES,'Name the specialist perspective to dispatch.')
+    need(isinstance(request.get('package_hash'),str) and bool(request['package_hash'].strip()),'Name the package_hash to review.')
+    need(role!='item' or isinstance(request.get('item_id'),str) and bool(request['item_id'].strip()),'An item review names its item_id.')
+    need(isinstance(request.get('invocation_id'),str) and bool(request['invocation_id'].strip()),'Name the invocation_id of this dispatch.')
+    return {'role':role,'package_hash':request['package_hash'],
+            **({'perspective':perspective} if role!='acceptance' else {}),**({'item_id':request['item_id']} if role=='item' else {})}
+
+
+def _live_authorization(subject,request):
+    named=request.get('review_authorization_hash')
+    if named:return named
+    live=sorted(h for h in subject.get('review_model_authorizations',{}) if h not in subject.get('review_model_revocations',{}))
+    if len(live)>1:
+        raise WorkflowError('REVIEW_AUTHORIZATION_BLOCKED','Several current reviewer authorizations exist; name one in review_authorization_hash.',
+            {'run_id':subject.get('id'),'authorization_hashes':live})
+    return live[0] if live else None
+
+
+def ensure_reviewer_binding(root,request,operation_id):
+    """``{'request': <request with binding_id and revision>, 'binding': {...}}``, creating the reviewer binding when it does
+    not exist yet, atomically and only under the run's current reviewer authorization; or the authorize-model block when
+    the run has none (no binding is created then)."""
+    from .host_projection import read_host
+    from .store import transact
+    from .releases import release_descriptor
+    from .review_authorizations import current_authorization
+    root=Path(root).resolve();run_id=request.get('run_id')
+    scope=requested_scope(request)
+    ids=reviewer_identity(run_id,scope,request['invocation_id'])
+    view={**{k:v for k,v in request.items() if k not in SCOPE_FIELDS},'binding_id':ids['binding_id']}
+    for attempt in range(8):
+        state=read_host(root,request=view,run_id=run_id,operation_id=operation_id);data=state['data']
+        subject=data.get('runs',{}).get(run_id)
+        need(isinstance(subject,dict),'Review request names an unknown run.')
+        existing=data.get('host_bindings',{}).get(ids['binding_id'])
+        if existing:
+            need(existing.get('created_by')==CREATED_BY and existing.get('run_id')==run_id
+                 and existing.get('role')==scope['role']+'-reviewer' and all(existing.get(k)==scope.get(k) for k in ('package_hash','perspective','item_id')),
+                 'The derived reviewer binding belongs to another scope.')
+            if existing.get('status')!='active':
+                raise WorkflowError('STALE_BINDING','The reviewer binding for this invocation was detached; dispatch under a new invocation_id.',
+                    {'binding_id':ids['binding_id']})
+            binding={**ids,'revision':existing['revision'],'host':existing['host'],'created':False}
+            return {'request':{**view,'revision':existing['revision']},'binding':binding}
+        authorization_hash=_live_authorization(subject,request)
+        if not authorization_hash:
+            from .recovery import attach
+            return {'status':'block','reason_code':'NO_VALIDATED_PERMITTED_MODEL','next_action':'configure-eligible-review-route',
+                **attach('REVIEW_AUTHORIZATION_BLOCKED',{'run_id':run_id},{'root':str(root),'run_id':run_id}),
+                'message':'No recorded reviewer authorization: a person authorizes the exact model with review authorize-model before DevFlow creates a reviewer binding.'}
+        record=subject.get('review_model_authorizations',{}).get(authorization_hash) or {}
+        host=request.get('host') or ((record.get('proposal') or {}).get('selection') or {}).get('host')
+        current_authorization(subject,authorization_hash,{'role':scope['role'],**({'perspective':scope['perspective']} if scope.get('perspective') else {}),'host':host})
+        repositories=[repo.get('location') for repo in subject.get('repositories',{}).values() if isinstance(repo,dict)]
+        need(repositories and isinstance(repositories[0],str),'The run names no repository location.')
+        attach_request={**ids,'host':host,'role':scope['role']+'-reviewer','run_id':run_id,'project_dir':repositories[0],
+            'release':release_descriptor(),'package_hash':scope['package_hash'],
+            **({'perspective':scope['perspective']} if scope.get('perspective') else {}),
+            **({'item_id':scope['item_id']} if scope.get('item_id') else {}),
+            'created_by':CREATED_BY,'created_for_invocation':request['invocation_id']}
+        try:
+            transact(root,state['version'],str(operation_id)+':reviewer-attach',{'kind':'domain.host.attach','payload':{'request':attach_request}})
+        except WorkflowError as exc:
+            if exc.code!='STALE_STATE' or attempt==7:raise
+            continue
+        created=read_host(root,request=view,run_id=run_id)['data']['host_bindings'][ids['binding_id']]
+        binding={**ids,'revision':created['revision'],'host':created['host'],'created':True}
+        return {'request':{**view,'revision':created['revision']},'binding':binding}
+    raise WorkflowError('STALE_STATE','The state kept moving while the reviewer binding was created; dispatch again.')
 
 
 def _dispatch_workflow_review(root,request,operation_id):
