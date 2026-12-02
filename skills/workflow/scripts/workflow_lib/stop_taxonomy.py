@@ -15,7 +15,8 @@ Agent-recovered (ruling AL1). A non-human refusal R is agent-recovered only when
    ``host attach`` stop only for the same binding or reviewer scope its ``--file`` names (F8, ``_same_attach_subject``). When
    the recovery lists several steps, the success of the final
    command-kind step counts; a read (status, list, inspect, show) proves nothing, an unrelated command never counts,
-   and no human decision may come between. A hook stop only counts when its exact printed chain ran (``_runs_chain``);
+   and no human decision may come between. A hook stop is matched the same way, on its run and binding as well (F1,
+   ``_hook_scope``): the operation id is an idempotency key, not part of the action;
 3. R's code is not in the always-defect set (``always_defect``): ``WORKER_BACKEND_CHANGED`` and ``GATE_RUNNER_CHANGED``
    even when the in-run recovery covers them; a run restart (a recovery that starts a new run, a later ``run discard``);
    ``VERIFY_RUNNER_CHANGED`` (AM4); ``PREFLIGHT_CODES``, every code the AUT-4 run-start preflight surfaces before item work, which after run start is a
@@ -192,26 +193,6 @@ def record_stop(root: Path, stop: dict) -> dict:
 
 # -- matching a printed recovery ----------------------------------------------------------------------------------
 
-def _without_operation_ids(argv) -> list[str]:
-    out, skip = [], False
-    for token in (str(a) for a in argv):
-        if skip:
-            skip = False
-        elif token == '--operation-id':
-            skip = True
-        elif not token.startswith('--operation-id='):
-            out.append(token)
-    return out
-
-
-def _argv_matches(printed, actual) -> bool:
-    """Equal token for token; a ``<placeholder>`` matches any value, and operation ids are unique per call."""
-    if not isinstance(printed, list) or not isinstance(actual, list):
-        return False
-    left, right = _without_operation_ids(printed), _without_operation_ids(actual)
-    return len(left) == len(right) and all(PLACEHOLDER.match(a) or a == b for a, b in zip(left, right))
-
-
 def _words(argv) -> tuple:
     return tuple(t for t in (str(a) for a in argv or []) if not t.startswith('-'))[:2]
 
@@ -257,29 +238,6 @@ def _chain(entry: dict) -> list:
         if step != steps[-1]:
             steps.append(step)
     return steps
-
-
-def _runs_chain(chain: list, later: list, human_words: frozenset):
-    """The entry of the final step when every step of ``chain`` ran in order and succeeded, else False. Between them only
-    reads, successes and non-commands came, and no human decision. A failed step ends the search."""
-    position = 0
-    for entry in later:
-        if not isinstance(entry, dict):
-            continue
-        if _is_human_decision(entry, human_words):
-            return False
-        argv = entry.get('argv')
-        if not isinstance(argv, list):
-            continue  # a hook record is not a command
-        if _argv_matches(chain[position], argv):
-            if not _succeeded(entry):
-                return False
-            position += 1
-            if position == len(chain):
-                return entry
-        elif not _succeeded(entry) and not _read_only(argv):
-            return False
-    return False
 
 
 # -- AL1: the command a recovery names ---------------------------------------------------------------------------
@@ -333,14 +291,14 @@ def _is_read(argv) -> bool:
     return any(word in READ_ONLY for word in path)
 
 
-def _flag_values(argv) -> dict:
+def _flag_values(argv, flags=SUBJECT_IDENTITY_FLAGS) -> dict:
     tokens = [str(a) for a in argv or []]
     out = {}
     for index, token in enumerate(tokens[:-1]):
-        if token in SUBJECT_IDENTITY_FLAGS and not PLACEHOLDER.match(tokens[index + 1]):
+        if token in flags and not PLACEHOLDER.match(tokens[index + 1]):
             out.setdefault(token, tokens[index + 1])
     for token in tokens:
-        if token.startswith('--') and '=' in token and token.split('=', 1)[0] in SUBJECT_IDENTITY_FLAGS:
+        if token.startswith('--') and '=' in token and token.split('=', 1)[0] in flags:
             flag, value = token.split('=', 1)
             if not PLACEHOLDER.match(value):
                 out.setdefault(flag, value)
@@ -422,7 +380,8 @@ ATTACH_SCOPE_KEYS = ('binding_id', 'role', 'perspective', 'package_hash', 'item_
 def _same_attach_subject(stop: dict, entry: dict) -> bool:
     """F8: a `host attach` stop is cleared only by an attach of the same binding (and perspective), else of the same role,
     perspective, package and item, read from each row's input file (``attach_scope``). When the stop's file could not be
-    read, only an attach of the same --file counts (as AM1 falls back to the same invocation)."""
+    read, only an attach of the same --file counts (as AM1 falls back to the same invocation); a stop that names no file
+    (a hook block) keeps the command path and scope match."""
     mine = stop.get('attach_scope')
     if isinstance(mine, dict) and mine:
         theirs = entry.get('attach_scope') if isinstance(entry.get('attach_scope'), dict) else {}
@@ -430,17 +389,17 @@ def _same_attach_subject(stop: dict, entry: dict) -> bool:
         keys = [key for key in keys if key in mine]
         return bool(keys) and all(theirs.get(key) == mine[key] for key in keys)
     given = _flag(stop.get('argv'), '--file')
-    return bool(given) and _flag(entry.get('argv'), '--file') == given
+    return not given or _flag(entry.get('argv'), '--file') == given
 
 
-def _names_resolution(stop: dict, entries: list, later: list):
+def _names_resolution(stop: dict, entries: list, later: list, flags=SUBJECT_IDENTITY_FLAGS):
     """AL1 condition 2: the earliest later success that is the command the recovery names, as ``resolved_by``."""
     final = _final_step(entries)
     if not isinstance(final, list) or not _path(final) or _is_read(final):
         return None
     path = _path(final)
-    printed = _flag_values(final)
-    own = _flag_values(stop.get('argv'))
+    printed = _flag_values(final, flags)
+    own = _flag_values(stop.get('argv'), flags)
     # R's subject: what R names, on the flags the named command takes; the printed step fills any R does not name.
     subject = {flag: own.get(flag, value) for flag, value in printed.items()}
     subject.update({flag: value for flag, value in own.items() if flag in [str(t) for t in final]})
@@ -455,7 +414,7 @@ def _names_resolution(stop: dict, entries: list, later: list):
         argv = entry.get('argv')
         if not isinstance(argv, list) or not _succeeded(entry) or _path(argv) != path:
             continue
-        theirs = _flag_values(argv)
+        theirs = _flag_values(argv, flags)
         if not all(theirs.get(flag) == value for flag, value in subject.items()):
             continue
         if phase is not None and _flag(argv, '--phase') != phase:
@@ -466,6 +425,22 @@ def _names_resolution(stop: dict, entries: list, later: list):
             continue
         return {'operation_id': entry.get('operation_id'), 'command': ' '.join(path)}
     return None
+
+
+# F1: a hook stop has no argv; its scope is the run, binding, item, attempt, package and perspective it was evaluated for.
+HOOK_SCOPE_FLAGS = SUBJECT_IDENTITY_FLAGS + ('--run-id', '--binding-id')
+HOOK_SCOPE_FIELDS = (('--run-id', 'run_id'), ('--binding-id', 'binding_id'), ('--item', 'work_item'), ('--item', 'item_id'),
+                     ('--attempt-id', 'attempt_id'), ('--package-hash', 'package_hash'), ('--perspective', 'perspective'))
+
+
+def _hook_scope(stop: dict) -> dict:
+    """The hook stop with an argv that names only its scope, so the AL1 match compares the same flags a CLI refusal names."""
+    argv = []
+    for flag, field in HOOK_SCOPE_FIELDS:
+        value = stop.get(field)
+        if flag not in argv and _scalar_id(value) is not None and not isinstance(value, int):
+            argv += [flag, value]
+    return {**stop, 'argv': argv}
 
 
 # -- classification -----------------------------------------------------------------------------------------------
@@ -560,17 +535,12 @@ def classify_stop(stop: dict, later: list, earlier=()) -> dict:
         return {'class': 'defect', 'defect_kind': 'run-restart', 'reason_code': code}
     later = later or []
     if entries and not always_defect(stop, entries, later):  # AL1 conditions 1 and 3
-        if stop.get('source') == 'hook':  # a hook block is cleared only by its exact printed chain (no deadlock)
-            chain = _final_chain(entries)
-            human_words = frozenset(_words(e.get('argv')) for e in entries if e.get('kind') == 'human-decision')
-            ran = _runs_chain(chain, later, human_words) if chain and not _is_read(chain[-1]) else False
-            if ran:
-                return {'class': 'agent-recovered', 'reason_code': code,
-                        'resolved_by': {'operation_id': ran.get('operation_id'), 'command': ' '.join(_path(chain[-1]))}}
+        if stop.get('source') == 'hook':  # F1: the command path and scope, as for a CLI refusal, plus its run and binding
+            resolved = _names_resolution(_hook_scope(stop), entries, later, HOOK_SCOPE_FLAGS)
         else:
             resolved = _names_resolution(stop, entries, later)
-            if resolved:
-                return {'class': 'agent-recovered', 'reason_code': code, 'resolved_by': resolved}
+        if resolved:
+            return {'class': 'agent-recovered', 'reason_code': code, 'resolved_by': resolved}
     return {'class': 'defect', 'defect_kind': _defect_kind(stop, entries, later), 'reason_code': code}
 
 

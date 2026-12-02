@@ -30,7 +30,10 @@ exactly one class.
      binding and perspective (else the same role, perspective, package and item), read from each call's `--file`; when the
      stop's file cannot be read, only by an attach of the same file. When the recovery lists several steps, the success
      of the final command step counts. A read (`status`, `list`, `inspect`, `show`) or an unrelated command never
-     counts, and no human decision may come between. A hook stop counts only when its exact printed chain ran;
+     counts, and no human decision may come between. A hook stop is cleared the same way: a later success of its
+     recovery's command path and scope (run, item, attempt, binding, package and perspective, where named). The operation
+     id is an idempotency key, not part of the action, and a placeholder such as `<contract.json>` matches any value; a
+     failed attempt before the success does not undo it;
   3. its code is not in the always-defect set: `WORKER_BACKEND_CHANGED` and `GATE_RUNNER_CHANGED` (even when the
      in-run recovery covers them), any run restart (a recovery that starts a new run, a later `run discard`), every
      `VERIFY_RUNNER_CHANGED` (ruling AM4), every
