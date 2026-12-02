@@ -347,6 +347,8 @@ def _test_integrity(details, context):
                       then=apply, note='The user approves the exact proposal.'),
                 command(apply, {'--confirm-hash': {'from': 'the approved proposal'}}, then=ctx.rerun(),
                         note='Apply the approved proposal, then run the refused command again.')]
+    if details.get('integrity') in ('lineage-changed', 'lineage-untracked'):
+        return [_lineage_green(details, ctx)]
     if details.get('contract') == 'declaration':
         return _declaration_missing(details, context)
     if details.get('contract') == 'authority':
@@ -367,9 +369,40 @@ def _test_integrity(details, context):
     argv = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id,
             '--phase', 'red', '--argv-json', '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>',
             '--operation-id', ctx.op('red')]
+    refused = details.get('lineage_refused')
     return [command(argv, {'--argv-json': {'schema': 'verify-argv', 'item_id': ctx.item_id},
                            '--test-path': {'from': 'the approved item contract'},
-                           '--target-id': {'from': 'the approved item contract'}})]
+                           '--target-id': {'from': 'the approved item contract'}},
+                    **({'note': ordinary_path_note(refused)} if isinstance(refused, str) and refused else {}))]
+
+
+def ordinary_path_note(refused):
+    """Review N1: a GREEN the reviewer-requested lineage no longer covers takes the ordinary path, named explicitly."""
+    return ('The reviewer-requested lineage does not apply: ' + refused + ' Take the ordinary path: capture a RED of this '
+            'attempt first, then GREEN against it.')
+
+
+def _lineage_green(details, ctx):
+    """Review N1 and ruling AP8: a lineage GREEN refused because the repository changed or holds untracked files is verified
+    as GREEN again, for the same item and attempt, once the named files are dealt with; never with a RED."""
+    paths = [str(p) for p in details.get('paths') or [] if isinstance(p, str)]
+    attempt = details.get('attempt_id') if isinstance(details.get('attempt_id'), str) and details['attempt_id'] else ctx.attempt_id
+    named = ', '.join(paths) or 'the changed files'
+    note = ('Remove (or ignore) the untracked files that are not inputs of the reviewer-requested extension (' + named
+            + '), or commit them, then verify GREEN again for this attempt. A committed file that is not an extension input '
+              'counts as an implementation change, so that GREEN then needs a RED of this attempt.')
+    if details.get('integrity') == 'lineage-changed':
+        note = 'The repository changed since the lineage GREEN was recorded (' + named + '). ' + note
+    words = [str(a) for a in ctx.argv or []]
+    if words[:2] == ['build', 'verify'] and '--phase' in words[:-1] and words[words.index('--phase') + 1].lower() == 'green':
+        return command(words, {}, note=note)  # the refused GREEN itself, run again
+    argv = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', attempt, '--phase', 'green',
+            '--argv-json', '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>',
+            '--operation-id', ctx.op('green', 'lineage')]
+    return command(argv, {'--argv-json': {'schema': 'verify-argv', 'item_id': ctx.item_id},
+                          '--test-path': {'from': 'the lineage GREEN of this attempt'},
+                          '--target-id': {'from': 'the lineage GREEN of this attempt'}},
+                   then=ctx.rerun(), note=note)
 
 
 def _protected_change(details, context):
@@ -725,7 +758,8 @@ SCOPE_FIELDS = {'run': ('run_id',), 'proof': ('item_id', 'run_id'), 'repair': ('
 BLOCKER_FIELDS = {code: tuple(getattr(builder, 'ids', ())) or SCOPE_FIELDS.get(getattr(builder, 'scope', None), ())
                   for code, builder in RECOVERY.items()}
 BLOCKER_FIELDS.update({
-    'TEST_INTEGRITY_BLOCKED': ('field', 'item_id', 'blocker_ids'),  # blocker_ids: a refusal that names its gate (AL2, AL4)
+    # blocker_ids: a refusal that names its gate (AL2, AL4); paths and attempt_id: the lineage refusals (review N1, AP8)
+    'TEST_INTEGRITY_BLOCKED': ('field', 'item_id', 'blocker_ids', 'paths', 'attempt_id'),
     'PROTECTED_CHANGE_BLOCKED': ('changed_paths', 'observation_hash', 'protected_content_hash'),
     'GATE_RUNNER_CHANGED': ('gate_ids',),
     'REVIEW_AUTHORIZATION_BLOCKED': ('run_id',),

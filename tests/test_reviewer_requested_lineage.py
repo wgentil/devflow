@@ -453,6 +453,68 @@ class RequestedLineage(unittest.TestCase):
         with self.assertRaises(WorkflowError) as caught:
             self.package(green['id'])
         self.assertIn('changed since the lineage GREEN was recorded', caught.exception.message)
+        # Review N1: the recovery verifies GREEN again for the same item and attempt, never a RED.
+        exc = caught.exception
+        self.assertEqual((exc.details.get('integrity'), exc.details.get('paths'), exc.details.get('attempt_id')),
+                         ('lineage-changed', ['test_more.py'], token))
+        from workflow_lib.recovery import attach
+        package_argv = ['review', 'package', '--root', str(self.root), '--run-id', 'run-1', '--role', 'item', '--item', 'W1']
+        stop = attach(exc.code, exc.details, {'root': str(self.root), 'run_id': 'run-1', 'item_id': 'W1', 'argv': package_argv})
+        argvs = [entry['argv'] for entry in stop['recovery']]
+        self.assertEqual(len(argvs), 1, argvs)
+        argv = argvs[0]
+        self.assertEqual(argv[:2], ['build', 'verify'])
+        self.assertEqual(argv[argv.index('--phase') + 1], 'green')
+        self.assertEqual(argv[argv.index('--attempt-id') + 1], token)
+        self.assertEqual(argv[argv.index('--run-id') + 1], 'run-1')
+        self.assertNotIn('red', [token.lower() for token in argv])
+        self.assertNotIn('--red-proof-id', argv)  # a lineage GREEN is derived only without an explicit RED source
+        self.assertIn('test_more.py', stop['recovery'][0]['note'])
+        self.assertEqual(stop['recovery'][0]['then'], package_argv)
+
+    # -- round 4: review N4 (ruling AP8) ----------------------------------------------------------------------------
+    def test_an_undeclared_untracked_file_refuses_the_lineage_naming_it(self):
+        """AP8: an untracked file that is not an extension input still refuses the lineage, but by name, with a recovery
+        that removes or commits it and runs GREEN again, never a silent fall back to RED."""
+        token = self.prepared_retry()
+        (self.repo / 'host-input.json').write_text('{}\n')  # e.g. a host input file written into the project
+        self.observe()
+        with self.assertRaises(WorkflowError) as caught:
+            self.retried_green(token)
+        exc = caught.exception
+        self.assertEqual((exc.code, exc.details.get('integrity'), exc.details.get('paths')),
+                         ('TEST_INTEGRITY_BLOCKED', 'lineage-untracked', ['host-input.json']))
+        self.assertIn('host-input.json', exc.message)
+        from workflow_lib.recovery import attach
+        argv = ['build', 'verify', '--root', str(self.root), '--run-id', 'run-1', '--attempt-id', token, '--phase', 'green',
+                '--argv-json', 'argv.json', '--test-path', 'test_target.py', '--test-path', 'test_digits.py',
+                '--target-id', 'test_target', '--target-id', 'test_digits']
+        stop = attach(exc.code, exc.details, {'root': str(self.root), 'run_id': 'run-1', 'item_id': 'W1', 'attempt_id': token,
+                                              'argv': argv})
+        self.assertEqual([entry['argv'] for entry in stop['recovery']], [argv])
+        self.assertIn('host-input.json', stop['recovery'][0]['note'])
+        self.assertIn('commit', stop['recovery'][0]['note'])
+        self.assertIn('test-integrity:lineage-untracked', stop['blocker_ids'])
+        self.assertFalse([p for p in self.run_state()['verification_proofs'].values() if p.get('token') == token])
+        (self.repo / 'host-input.json').unlink()
+        self.observe()
+        self.assertTrue(self.retried_green(token)['passed'])
+
+    def test_a_lineage_no_longer_applying_names_the_ordinary_path(self):
+        """Review N1: when a rerun GREEN finds the lineage no longer applies, its recovery names RED-before-GREEN."""
+        token = self.prepared_retry()
+        (self.repo / 'helper.py').write_text('VALUE = 30\n')
+        self.git('add', 'helper.py')
+        self.git('commit', '-qm', 'refactor')
+        self.observe()
+        result = self.assert_needs_red(token)
+        entries = result['recovery']
+        self.assertEqual(len(entries), 1, entries)
+        argv = entries[0]['argv']
+        self.assertEqual(argv[argv.index('--phase') + 1], 'red')
+        self.assertEqual(argv[argv.index('--attempt-id') + 1], token)
+        self.assertIn('ordinary', entries[0]['note'])
+        self.assertIn('implementation changed', entries[0]['note'])
 
     def enforcement(self, action, record, ok=True):
         import contextlib, io

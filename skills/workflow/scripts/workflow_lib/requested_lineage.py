@@ -34,6 +34,19 @@ def blocked(message, details=None):
     raise WorkflowError('TEST_EXTENSION_BLOCKED', message, details or {})
 
 
+UNTRACKED_BLOCKER = 'test-integrity:lineage-untracked'
+CHANGED_BLOCKER = 'test-integrity:lineage-changed'
+
+
+def untracked_refused(paths: list, item_id: str, token) -> None:
+    """Ruling AP8: an untracked file the extension does not declare could change behaviour, so it refuses the lineage. The
+    refusal names it, and its recovery removes or commits it and verifies GREEN again; it never falls back to RED."""
+    raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Untracked files that are not inputs of the reviewer-requested extension: '
+                        + ', '.join(paths) + '. Remove (or ignore) them, or commit them, then verify GREEN again.',
+                        {'item_id': item_id, 'integrity': 'lineage-untracked', 'paths': list(paths),
+                         **({'attempt_id': token} if token else {}), 'blocker_ids': [UNTRACKED_BLOCKER, 'item:' + item_id, *('path:' + path for path in paths)]})
+
+
 def requested_finding(subject: dict, item_id: str, finding_id) -> dict:
     """(a): the finding must exist in this run, be open, belong to this item and come from a review the run recorded."""
     if not isinstance(finding_id, str) or not finding_id.strip():
@@ -152,9 +165,12 @@ def lineage_source(subject: dict, item: dict, extension: dict, green_contract: d
         blocked('The retry may only add files since the prior passed GREEN; a modified, deleted or renamed file means the '
                 'implementation changed, so the ordinary RED-before-GREEN rules apply.',
                 {'changed_paths': sorted(p for p, status in (statuses or {}).items() if status not in ADD_STATUSES)})
-    if not set(statuses) <= set(added['files']):
+    extra = set(statuses) - set(added['files'])
+    if any(statuses[path] != 'untracked' for path in extra):
         blocked('The implementation changed since the prior passed GREEN; the ordinary RED-before-GREEN rules apply.',
-                {'changed_paths': sorted(set(statuses) - set(added['files']))})
+                {'changed_paths': sorted(extra)})
+    if extra:  # AP8: only untracked files outside the extension: refused by name, never a silent fall back to RED
+        untracked_refused(sorted(extra), item['id'], extension.get('token'))
     perspective = (finding.get('provenance') or {}).get('perspective')
     return {'lineage': LINEAGE, 'run_id': run_id, 'proof_id': red['id'], 'token': red['token'],
             'prior_attempt': prior['token'], 'prior_green_id': green['id'], 'finding_id': finding['id'],
@@ -257,7 +273,12 @@ def recheck_lineage_greens(subject: dict, item_id: str, repo) -> None:
         if proof.get('item_id') != item_id or proof.get('token') != token or source.get('lineage') != LINEAGE:
             continue
         implementation = source.get('implementation') or {}
-        if changed_since(repo, implementation.get('base_head')) != implementation.get('statuses'):
+        recorded = implementation.get('statuses') if isinstance(implementation.get('statuses'), dict) else {}
+        live = changed_since(repo, implementation.get('base_head'))
+        if live != recorded:
+            # Review N1: the recovery verifies GREEN again for this item and attempt, never a RED.
+            paths = sorted(path for path in set(live) | set(recorded) if live.get(path) != recorded.get(path))
             raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'The repository changed since the lineage GREEN was recorded; '
-                                'its recorded additions no longer match. Verify GREEN again.',
-                                {'item_id': item_id, 'blocker_ids': ['test-integrity:lineage-changed', 'item:' + item_id]})
+                                'its recorded additions no longer match (' + ', '.join(paths) + '). Verify GREEN again.',
+                                {'item_id': item_id, 'integrity': 'lineage-changed', 'paths': paths, 'attempt_id': token,
+                                 'blocker_ids': [CHANGED_BLOCKER, 'item:' + item_id, *('path:' + path for path in paths)]})

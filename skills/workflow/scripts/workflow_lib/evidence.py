@@ -118,6 +118,17 @@ def _requested_lineage(run: dict, item: dict, integrity_contract: dict, repo: Pa
         return None, exc.message
 
 
+def _ordinary_path(root, run_id: str, item_id: str, token: str, refused: str) -> dict:
+    """Review N1: a GREEN the reviewer-requested lineage no longer covers names the ordinary path (a RED of this attempt
+    first) in its recovery, instead of leaving the agent to infer it."""
+    from .recovery import attach
+    from .test_integrity import LINKED_RED_MISSING_BLOCKER
+    stop = attach('TEST_INTEGRITY_BLOCKED', {'item_id': item_id, 'lineage_refused': refused,
+                                              'blocker_ids': [LINKED_RED_MISSING_BLOCKER, 'item:' + item_id]},
+                  {'root': str(root), 'run_id': run_id, 'item_id': item_id, 'attempt_id': token})
+    return {'recovery': stop['recovery']} if stop.get('recovery') else {}
+
+
 def _report(stdout: str, stderr: str = "", report_format: str = "json", red_proof_id: str | None = None,
                      red_run_id: str | None = None, operation_id: str | None = None, expected_source_identity: str | None = None) -> dict:
     if report_format == "unittest":
@@ -414,6 +425,8 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
                 'stdout_ref':_blob(root,stdout_raw),'stderr_ref':_blob(root,stderr_raw)}
         return {"passed": False, "failure": failure, "exit_code": exit_code,'phase':phase,
                 **({'lineage_refused': lineage_refused} if lineage_refused else {}),
+                **(_ordinary_path(root, run_id, item_id, token, lineage_refused)
+                   if lineage_refused and failure == 'RED_PROOF_REQUIRED' else {}),
                 **({'integrity':failed_integrity} if failed_integrity else {}),
                 "target_outcomes": target_outcomes, "test_counts": test_counts, "started_at": started, "finished_at": finished,
                 "stdout_ref": _blob(root, stdout_raw), "stderr_ref": _blob(root, stderr_raw)}

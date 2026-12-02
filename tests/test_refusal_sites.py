@@ -456,7 +456,8 @@ class RefusalSiteTests(unittest.TestCase):
         self.assertEqual(BLOCKER_FIELDS['GATE_RUNNER_CHANGED'], ('gate_ids',))
         self.assertEqual(BLOCKER_FIELDS['PROTECTED_CHANGE_BLOCKED'][:2], ('changed_paths', 'observation_hash'))
         # AL2/AL4: an integrity refusal that names its own gate carries blocker_ids, which win (see below).
-        self.assertEqual(BLOCKER_FIELDS['TEST_INTEGRITY_BLOCKED'], ('field', 'item_id', 'blocker_ids'))
+        # Round 4 (review N1, AP8): the lineage refusals also name their paths and attempt.
+        self.assertEqual(BLOCKER_FIELDS['TEST_INTEGRITY_BLOCKED'], ('field', 'item_id', 'blocker_ids', 'paths', 'attempt_id'))
         self.assertEqual(blocker_ids_for('GATE_RUNNER_CHANGED', {'gate_ids': ['b', 'a']}), ['gate-runner:a', 'gate-runner:b'])
         self.assertEqual(blocker_ids_for('GATE_RUNNER_CHANGED', {'gate_ids': []}), ['gate-runner:GATE_RUNNER_CHANGED'])
         ids = blocker_ids_for('PROTECTED_CHANGE_BLOCKED', {'changed_paths': ['a.py', 'b.py'], 'observation_hash': 'f' * 64})
