@@ -321,6 +321,38 @@ class RequestedLineage(unittest.TestCase):
         self.assertFalse(result['passed'])
         self.assertFalse([p for p in self.run_state()['verification_proofs'].values() if p.get('token') == token and p.get('phase') == 'GREEN'])
 
+    def test_a_requested_target_that_did_not_pass_with_exit_zero_recovers_by_green_not_red(self):
+        """The runner exits 0 but the requested target did not pass (skipped or deselected): the recovery makes the target
+        pass on the current source and runs GREEN again for the same item and attempt; it never records a RED."""
+        from copy import deepcopy
+        from workflow_lib.requested_lineage import check_lineage_pair
+        token = self.prepared_retry()
+        green = self.retried_green(token)
+        self.assertTrue(green['passed'], green)
+        proof = self.run_state()['verification_proofs'][green['id']]
+        integrity = deepcopy(proof['integrity'])
+        integrity['outcomes']['test_digits'] = 'skipped'  # the runner exited 0, yet the requested target did not pass
+        with self.assertRaises(WorkflowError) as caught:
+            check_lineage_pair(proof['red_baseline']['integrity'], integrity, proof['red_source'])
+        exc = caught.exception
+        self.assertEqual((exc.code, exc.message), ('TEST_INTEGRITY_BLOCKED', 'A reviewer-requested target must pass on the current source.'))
+        self.assertEqual(exc.details.get('targets'), ['test_digits'])
+        from workflow_lib.recovery import attach
+        argv = ['build', 'verify', '--root', str(self.root), '--run-id', 'run-1', '--attempt-id', token, '--phase', 'green',
+                '--argv-json', 'argv.json', '--test-path', 'test_target.py', '--test-path', 'test_digits.py',
+                '--target-id', 'test_target', '--target-id', 'test_digits']
+        for context_argv in (argv, None):
+            stop = attach(exc.code, exc.details, {'root': str(self.root), 'run_id': 'run-1', 'item_id': 'W1', 'attempt_id': token,
+                                                  **({'argv': context_argv} if context_argv else {})})
+            self.assertEqual(len(stop['recovery']), 1, stop['recovery'])
+            entry = stop['recovery'][0]
+            self.assertEqual(entry['argv'][:2], ['build', 'verify'])
+            self.assertEqual(entry['argv'][entry['argv'].index('--phase') + 1], 'green')
+            self.assertEqual(entry['argv'][entry['argv'].index('--attempt-id') + 1], token)
+            self.assertNotIn('red', [word.lower() for word in entry['argv']])
+            self.assertIn('skipped', entry['note'])
+            self.assertIn('GREEN', entry['note'])
+
     def test_an_ordinary_added_target_still_needs_red(self):
         self.first_attempt()
         self.raise_finding()

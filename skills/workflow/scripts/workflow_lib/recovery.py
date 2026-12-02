@@ -347,7 +347,7 @@ def _test_integrity(details, context):
                       then=apply, note='The user approves the exact proposal.'),
                 command(apply, {'--confirm-hash': {'from': 'the approved proposal'}}, then=ctx.rerun(),
                         note='Apply the approved proposal, then run the refused command again.')]
-    if details.get('integrity') in ('lineage-changed', 'lineage-untracked'):
+    if details.get('integrity') in ('lineage-changed', 'lineage-untracked', 'lineage-target-not-passed'):
         return [_lineage_green(details, ctx)]
     if details.get('contract') == 'declaration':
         return _declaration_missing(details, context)
@@ -388,9 +388,15 @@ def _lineage_green(details, ctx):
     paths = [str(p) for p in details.get('paths') or [] if isinstance(p, str)]
     attempt = details.get('attempt_id') if isinstance(details.get('attempt_id'), str) and details['attempt_id'] else ctx.attempt_id
     named = ', '.join(paths) or 'the changed files'
+    targets = ', '.join(str(t) for t in details.get('targets') or [] if isinstance(t, str)) or 'the requested targets'
     note = ('Remove (or ignore) the untracked files that are not inputs of the reviewer-requested extension (' + named
             + '), or commit them, then verify GREEN again for this attempt. A committed file that is not an extension input '
               'counts as an implementation change, so that GREEN then needs a RED of this attempt.')
+    if details.get('integrity') == 'lineage-target-not-passed':
+        # The runner can exit 0 while a requested target was skipped or not run: a RED would only invite a manufactured failure.
+        note = ('A reviewer-requested target did not pass on the current source (' + targets + '; for example it was skipped '
+                'or not run). Make it run and pass, not skipped or failing, then verify GREEN again for this item and attempt. '
+                'Do not record a RED.')
     if details.get('integrity') == 'lineage-changed':
         note = 'The repository changed since the lineage GREEN was recorded (' + named + '). ' + note
     words = [str(a) for a in ctx.argv or []]

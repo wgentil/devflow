@@ -232,7 +232,7 @@ def check_lineage_pair(red: dict, green: dict, source: dict) -> None:
     failing = [t for t in source.get('requested_targets') or [] if outcomes.get(t) != 'passed']
     if failing:
         raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'A reviewer-requested target must pass on the current source.',
-                            {'targets': failing})
+                            {'targets': failing, 'integrity': 'lineage-target-not-passed'})
 
 
 def validate_green_pair(red: dict, green_proof: dict, contract: dict) -> None:
