@@ -64,8 +64,9 @@ exactly one class.
   the agent clears it.
 
 `scripts/autonomy_acceptance_report.py --root R --run-id X --approval-limits <json> --output <json>` lists every stop
-with its class and code, counts human approvals per item, and passes only with zero defects and no item above its
-limit. A stop that names no run, outside that pre-start rule, is listed with `unattributed: true`. An item with no limit entry (and no `"*"`) is allowed none; run-level approvals count under `(run)`.
+with its class and code, counts human approvals per item, and passes only for a delivered run (a successful
+`delivery record`, else `pr complete`) with zero defects and no item above its limit. An undelivered run gets a
+`run-undelivered` defect (`RUN_UNDELIVERED`, ruling AP7): an AUT-10 pass means the run reached delivery autonomously. A stop that names no run, outside that pre-start rule, is listed with `unattributed: true`. An item with no limit entry (and no `"*"`) is allowed none; run-level approvals count under `(run)`.
 
 ## Evidence rules
 

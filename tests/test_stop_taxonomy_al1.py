@@ -9,6 +9,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
 sys.path.insert(0, str(ROOT / 'tests'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_stop_taxonomy import defects_of, passes_once_delivered  # noqa: E402
 from workflow_lib import recovery
 from workflow_lib.recovery import attach
 from workflow_lib.store import WorkflowError
@@ -194,12 +196,19 @@ class Report(unittest.TestCase):
         listed = [s for s in report['stops'] if s.get('reason_code') == 'TEST_QUALITY_BLOCKED']
         self.assertEqual([(s['class'], s['resolved_by']) for s in listed],
                          [('agent-recovered', {'operation_id': 'rr9', 'command': 'review record'})])
-        self.assertEqual(report['defects'], [])
-        self.assertTrue(report['passed'])
+        self.assertEqual(defects_of(report), [])
+        self.assertTrue(passes_once_delivered(report))
         import subprocess
         output = root.parent / 'report.json'
         done = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/autonomy_acceptance_report.py'), '--root', str(root),
                                '--run-id', RUN, '--approval-limits', '{"*": 0}', '--output', str(output)],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1, 'AP7: an undelivered run fails the script')
+        with (root / 'offload.jsonl').open('a', encoding='utf-8') as handle:  # deliver it: the run then passes
+            handle.write(json.dumps({'argv': ['delivery', 'record', '--root', str(root), '--run-id', RUN, '--manifest-file', 'm.json'],
+                                     'operation_id': 'deliver-1', 'result': 'ok', 'run_id': RUN, 'ts': '2026-12-01T10:02:00.000000Z'}) + '\n')
+        done = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/autonomy_acceptance_report.py'), '--root', str(root),
+                               '--run-id', RUN, '--approval-limits', '{"*": 1}', '--output', str(output)],
                               capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
 

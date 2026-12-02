@@ -9,6 +9,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
 sys.path.insert(0, str(ROOT / 'tests'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_stop_taxonomy import defects_of, passes_once_delivered  # noqa: E402
 from workflow_lib.stop_taxonomy import acceptance_report
 
 RUN = 'slugify-run'
@@ -66,8 +68,8 @@ class DispatchStops(unittest.TestCase):
     def test_a_perspective_never_dispatched_again_stays_a_defect(self):
         self.stale('security'); self.ok('test')
         report = self.report()
-        self.assertEqual([d['operation_id'] for d in report['defects']], ['dispatch-item-W1-security-1'])
-        self.assertFalse(report['passed'])
+        self.assertEqual([d['operation_id'] for d in defects_of(report)], ['dispatch-item-W1-security-1'])
+        self.assertFalse(passes_once_delivered(report))
 
 
 if __name__ == '__main__':

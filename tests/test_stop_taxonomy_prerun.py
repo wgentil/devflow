@@ -10,6 +10,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_stop_taxonomy import defects_of, passes_once_delivered  # noqa: E402
 from workflow_lib.stop_taxonomy import acceptance_report, record_stop
 
 RUN = 'slugify-run'
@@ -59,16 +61,16 @@ class PreRunStops(unittest.TestCase):
         listed = [s for s in report['stops'] if s.get('reason_code') == 'INVALID_INPUT']
         self.assertEqual([(s['class'], s.get('resolved_by')) for s in listed],
                          [('agent-recovered', {'operation_id': 'host-attach-1', 'command': 'host attach'})])
-        self.assertEqual(report['defects'], [])
-        self.assertTrue(report['passed'])
+        self.assertEqual(defects_of(report), [])
+        self.assertTrue(passes_once_delivered(report))
 
     def test_the_same_stop_in_a_root_with_two_runs_stays_unattributed(self):
         root = self.root(RUN, 'other-run')
         self.write(root, self.walkthrough_rows(root))
         report = acceptance_report(root, RUN, approval_limits={'*': 9})
         self.assertEqual([s['operation_id'] for s in report['unattributed']], ['host-attach-1'])
-        self.assertIn('host-attach-1', [d.get('operation_id') for d in report['defects'] if d.get('unattributed')])
-        self.assertFalse(report['passed'])
+        self.assertIn('host-attach-1', [d.get('operation_id') for d in defects_of(report) if d.get('unattributed')])
+        self.assertFalse(passes_once_delivered(report))
 
     def test_a_pre_run_stop_with_no_recovery_is_a_defect(self):
         root = self.root(RUN)
@@ -78,13 +80,13 @@ class PreRunStops(unittest.TestCase):
         self.write(root, [bare] + rows[1:])
         report = acceptance_report(root, RUN, approval_limits={'*': 9})
         self.assertEqual(report['unattributed'], [])
-        self.assertEqual([(d['reason_code'], d['defect_kind']) for d in report['defects']], [('PROJECT_INVALID', 'opaque-error')])
+        self.assertEqual([(d['reason_code'], d['defect_kind']) for d in defects_of(report)], [('PROJECT_INVALID', 'opaque-error')])
         # A hook block before the start is classified by the hook rules: with no recovery it is a hook deadlock.
         record_stop(root, {'source': 'hook', 'reason_code': 'BINDING_DETACHED', 'recovery': [], 'ts': '2026-12-02T04:58:11.000000Z'})
         report = acceptance_report(root, RUN, approval_limits={'*': 9})
         self.assertEqual(report['unattributed'], [])
-        self.assertIn(('BINDING_DETACHED', 'hook-deadlock'), [(d['reason_code'], d['defect_kind']) for d in report['defects']])
-        self.assertFalse(report['passed'])
+        self.assertIn(('BINDING_DETACHED', 'hook-deadlock'), [(d['reason_code'], d['defect_kind']) for d in defects_of(report)])
+        self.assertFalse(passes_once_delivered(report))
 
     def test_a_stop_after_the_run_start_that_names_no_run_still_fails(self):
         root = self.root(RUN)
@@ -92,7 +94,7 @@ class PreRunStops(unittest.TestCase):
         record_stop(root, {'source': 'hook', 'reason_code': 'BINDING_DETACHED', 'recovery': [], 'ts': '2026-12-02T04:59:00.000000Z'})
         report = acceptance_report(root, RUN, approval_limits={'*': 9})
         self.assertEqual([s['reason_code'] for s in report['unattributed']], ['BINDING_DETACHED'])
-        self.assertFalse(report['passed'])
+        self.assertFalse(passes_once_delivered(report))
 
 
 if __name__ == '__main__':

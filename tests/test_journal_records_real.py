@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
 sys.path.insert(0, str(ROOT / 'tests'))
 import run as devflow_run
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_stop_taxonomy import defects_of, passes_once_delivered  # noqa: E402
 from workflow_lib.recovery import attach
 from workflow_lib.stop_taxonomy import acceptance_report, journal_records
 from workflow_lib.store import read_state, transact
@@ -48,11 +50,11 @@ class DocumentApprovalIsTimed(unittest.TestCase):
         records = journal_records(case.root, RUN)
         self.assertEqual([(r['kind'], r['subject']) for r in records], [('document-approval', proposal['proposal_hash'])])
         report = acceptance_report(case.root, RUN, approval_limits={'(run)': 1})
-        self.assertEqual(report['defects'], [], report)
+        self.assertEqual(defects_of(report), [], report)
         self.assertEqual(report['human_approvals_per_item'], {'(run)': 1})
         refused = [s for s in report['stops'] if s.get('reason_code') == 'DOCUMENT_APPROVAL_REQUIRED']
         self.assertEqual([(s['class'], s['resolved_by']) for s in refused], [('human-approval', records[0]['op'])])
-        self.assertTrue(report['passed'], report)
+        self.assertTrue(passes_once_delivered(report), report)
 
 
 class ExtractorReadsRealEvents(unittest.TestCase):

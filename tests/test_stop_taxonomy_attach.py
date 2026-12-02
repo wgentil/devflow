@@ -9,6 +9,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
 sys.path.insert(0, str(ROOT / 'tests'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_stop_taxonomy import defects_of, passes_once_delivered  # noqa: E402
 from workflow_lib.stop_taxonomy import acceptance_report
 
 RUN = 'slugify-run'
@@ -88,8 +90,8 @@ class AttachStops(unittest.TestCase):
                 stop = stops['attach-item-%s-1' % perspective]
                 self.assertEqual(stop['class'], 'agent-recovered')
                 self.assertEqual(stop['resolved_by'], {'operation_id': 'attach-item-%s-2' % perspective, 'command': 'host attach'})
-        self.assertEqual(report['defects'], [])
-        self.assertTrue(report['passed'])
+        self.assertEqual(defects_of(report), [])
+        self.assertTrue(passes_once_delivered(report))
 
     def test_a_perspective_never_retried_stays_a_defect(self):
         for perspective in PERSPECTIVES:
@@ -100,8 +102,8 @@ class AttachStops(unittest.TestCase):
         stops = self.attach_stops(report)
         self.assertEqual(stops['attach-item-security-1']['class'], 'defect')
         self.assertNotIn('resolved_by', stops['attach-item-security-1'])
-        self.assertEqual([d['operation_id'] for d in report['defects']], ['attach-item-security-1'])
-        self.assertFalse(report['passed'])
+        self.assertEqual([d['operation_id'] for d in defects_of(report)], ['attach-item-security-1'])
+        self.assertFalse(passes_once_delivered(report))
 
     def test_an_attach_stop_is_attributed_from_the_run_id_in_its_file(self):
         self.conflict('code')
@@ -114,7 +116,7 @@ class AttachStops(unittest.TestCase):
         (self.root / 'inputs/attach-item-code.json').unlink()
         report = self.report()
         self.assertEqual([s['operation_id'] for s in report['unattributed']], ['attach-item-code-1'])
-        self.assertFalse(report['passed'])
+        self.assertFalse(passes_once_delivered(report))
 
     def test_an_attach_stop_naming_another_run_in_its_file_is_not_this_runs(self):
         self.conflict('code')

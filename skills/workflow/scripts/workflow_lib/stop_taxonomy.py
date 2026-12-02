@@ -1039,6 +1039,8 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
                       'reason_code': None, 'operation_id': found['op'], 'source': 'journal', 'work_item': found['item'], 'ts': found['at']})
         per_item[found['item']] = per_item.get(found['item'], 0) + 1
     delivered = _delivered(sequence)
+    if not delivered:  # AP7: an AUT-10 pass means the run reached delivery; an undelivered run fails
+        defects.append({'class': 'defect', 'defect_kind': 'run-undelivered', 'reason_code': 'RUN_UNDELIVERED', 'run_id': run_id})
     if delivered:  # a question nobody answered cannot be part of a delivered run
         for question in _pending_questions(root, run_id):
             defects.append({'class': 'defect', 'defect_kind': 'late-prerequisite', 'reason_code': 'BUSINESS_CLARIFICATION_REQUIRED',
