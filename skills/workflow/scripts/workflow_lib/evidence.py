@@ -98,6 +98,26 @@ def memoized_fingerprint(memo: dict | None, location: Path) -> dict:
     return memo[key]
 
 
+def _requested_lineage(run: dict, item: dict, integrity_contract: dict, repo: Path, run_id: str):
+    """AP1: (red_source, None) for a GREEN in a retried, test-only attempt whose extension a review finding requested, when
+    no RED of this attempt has the same contract; else (None, why the lineage does not apply, or None)."""
+    if not (run.get('test_extensions') or {}).get(item['id'], {}).get('requested_by_finding'):
+        return None, None
+    if any(p.get('phase') == 'RED' and p.get('token') == (run.get('active_attempt') or {}).get('token')
+           and (p.get('integrity') or {}).get('contract') == integrity_contract for p in run.get('verification_proofs', {}).values()):
+        return None, None  # an ordinary RED of this attempt is the baseline
+    from .requested_lineage import changed_since, lineage_source, prior_passed_attempt
+    from .test_extensions import current_extension
+    try:
+        _, green = prior_passed_attempt(run, item['id'])
+        changed = changed_since(repo, green.get('repository_head'))
+        return lineage_source(run, item, current_extension(run, item), integrity_contract, changed, run_id), None
+    except WorkflowError as exc:
+        if exc.code != 'TEST_EXTENSION_BLOCKED':
+            raise
+        return None, exc.message
+
+
 def _report(stdout: str, stderr: str = "", report_format: str = "json", red_proof_id: str | None = None,
                      red_run_id: str | None = None, operation_id: str | None = None, expected_source_identity: str | None = None) -> dict:
     if report_format == "unittest":
@@ -298,6 +318,9 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         raise WorkflowError('RED_REUSE_MISMATCH', 'Explicit RED source is valid only for GREEN verification.')
     if red_proof_id:
         red_source = select_red_source(state['data'],run_id,item_id,contract,red_proof_id,red_run_id)
+    lineage_refused = None
+    if phase == 'GREEN' and red_source is None and integrity_contract is not None:
+        red_source, lineage_refused = _requested_lineage(run, work_item, integrity_contract, repo, run_id)
     if argv is None:
         return {"passed": False, "failure": "COMMAND_FAILED", "message": "command not found", "exit_code": None}
     red = [proof for proof in run.get("verification_proofs", {}).values()
@@ -390,6 +413,7 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
                 'source_identity':before_observation['source_identity'],'exit_code':exit_code,
                 'stdout_ref':_blob(root,stdout_raw),'stderr_ref':_blob(root,stderr_raw)}
         return {"passed": False, "failure": failure, "exit_code": exit_code,'phase':phase,
+                **({'lineage_refused': lineage_refused} if lineage_refused else {}),
                 **({'integrity':failed_integrity} if failed_integrity else {}),
                 "target_outcomes": target_outcomes, "test_counts": test_counts, "started_at": started, "finished_at": finished,
                 "stdout_ref": _blob(root, stdout_raw), "stderr_ref": _blob(root, stderr_raw)}
@@ -436,14 +460,19 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
             if not sources:
                 from .test_integrity import LINKED_RED_MISSING_BLOCKER  # AL4: no RED for the current contract
                 raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Linked versioned RED proof required.',
-                                    {'item_id': item_id, 'blocker_ids': [LINKED_RED_MISSING_BLOCKER, 'item:' + item_id]})
+                                    {'item_id': item_id, 'blocker_ids': [LINKED_RED_MISSING_BLOCKER, 'item:' + item_id],
+                                     **({'lineage_refused': lineage_refused} if lineage_refused else {})})
             baseline = sources[-1].get('integrity')
             if not isinstance(baseline, dict):
                 from .test_integrity import LEGACY_RED_BLOCKER  # AM4
                 raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Versioned RED evidence required; legacy execution cannot be relabeled.',
                                     {'item_id': item_id, 'blocker_ids': [LEGACY_RED_BLOCKER, 'item:' + item_id]})
             integrity['baseline_source'] = baseline['source_identity']
-            validate_test_pair(baseline, integrity, integrity_contract, require_review=False)
+            if (red_source or {}).get('lineage'):
+                from .requested_lineage import check_lineage_pair  # AP1: the prior attempt's RED, plus requested targets
+                check_lineage_pair(baseline, integrity, red_source)
+            else:
+                validate_test_pair(baseline, integrity, integrity_contract, require_review=False)
         proof['integrity'] = integrity
         proof['source_identity'] = observation['source_identity']
         proof['source_observation'] = observation

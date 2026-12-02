@@ -441,7 +441,11 @@ Renew the current attempt/answers binding after retry; changes to approved inten
 still use clarification/amendment. Added test metadata alone does not invent a
 business-rule question. Supplemental bytes, contracts and review packages must
 remain current. Original protected files still require their existing change
-process. A report cannot close a finding it originated; later independent
+process. An extension that names `requested_by_finding` (a recorded open
+review finding of the item) on a retried, test-only attempt may pair its GREEN
+with the prior passed attempt's RED (`red_source.lineage:
+reviewer-requested-lineage`); see the [build guide](../../skills/build-work/GUIDE.md#a-test-a-reviewer-requested).
+The finding closes only through a later same-perspective review. A report cannot close a finding it originated; later independent
 assessment is required. [Developer command examples](../developer-cli.md#bounded-review-and-repair).
 
 

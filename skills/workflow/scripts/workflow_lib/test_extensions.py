@@ -41,7 +41,7 @@ def record_extension(subject,record):
     bounded(record,run=subject);require_review_policy(subject)
     need(subject.get('status')=='active','Active subject required.')
     need(not any(row.get('status') not in {'completed','failed','reconciled'} for row in list(subject.get('effects',{}).values())+list(subject.get('active_executions',{}).values())+list(subject.get('executions',{}).values())), 'Reconcile active workers before changing the locked regression contract.')
-    need(set(record)-{'actor_id'}=={'item_id','token','item_contract_hash','clarification_binding','source_identity','input_bindings','target_ids','reason'}
+    need(set(record)-{'actor_id','requested_by_finding'}=={'item_id','token','item_contract_hash','clarification_binding','source_identity','input_bindings','target_ids','reason'}
         and (record.get('actor_id') is None or (isinstance(record['actor_id'],str) and record['actor_id'].strip())),
         'Declare additive inputs/targets only; original plan/authority cannot be replaced.')
     item=(session_item(subject) if record['item_id']=='session' and subject.get('review_contract_hash') else next((i for i in subject.get('plan',{}).get('work_items',[]) if i['id']==record['item_id']),None))
@@ -56,6 +56,9 @@ def record_extension(subject,record):
     need(not set(inputs)&set(item.get('verification_inputs',[])), 'Additional files cannot replace original locked inputs.')
     need(isinstance(targets,list) and all(isinstance(t,str) and t for t in targets) and len(targets)==len(set(targets))
          and not set(targets)&set(item.get('verification_target_ids',[])) and record.get('reason'),'Declare distinct added targets and their regression purpose.')
+    if 'requested_by_finding' in record:  # AP1: a reviewer-requested test on the active retried attempt
+        from .requested_lineage import validate_requested_extension
+        validate_requested_extension(subject,record,item)
     previous=subject.get('test_extensions',{}).get(item['id'])
     if previous and previous.get('authority_hash')==binding['authority_hash']:
         need(set(previous['input_bindings']).issubset(inputs) and set(previous['target_ids']).issubset(targets)
@@ -100,7 +103,7 @@ def admit_extension(location,request,operation_id,actor_id=_LEGACY):
     if actor_id is not _LEGACY and (not isinstance(actor_id,str) or not actor_id.strip()):
         raise WorkflowError('TEST_EXTENSION_BLOCKED','Name the actor who asks for this amendment with --actor-id.',{'reason':'ACTOR_MISSING'})
     adapter=Subject(location,request);_,subject=adapter.read();adapter.live(subject)
-    need(not set(request)-{'session','run_id','item_id','input_paths','target_ids','reason'},'Only explicit additive test scope is accepted.')
+    need(not set(request)-{'session','run_id','item_id','input_paths','target_ids','reason','requested_by_finding'},'Only explicit additive test scope is accepted.')
     item=session_item(subject) if adapter.session else next((i for i in subject['plan']['work_items'] if i['id']==request.get('item_id')),None)
     need(item,'Select the actual workflow item or standalone verification contract.')
     repo=Path(subject['repositories'][item['repo_id']]['location'])
@@ -109,5 +112,8 @@ def admit_extension(location,request,operation_id,actor_id=_LEGACY):
     record.update(source_identity=subject['source_identity'],input_bindings=capture_input_bindings(repo,request.get('input_paths',[])),
         target_ids=request.get('target_ids'),reason=request.get('reason'))
     if actor_id is not _LEGACY:record['actor_id']=actor_id.strip()
+    if 'requested_by_finding' in request:
+        need(not adapter.session,'A standalone session has no recorded review finding to name.')
+        record['requested_by_finding']=request['requested_by_finding']
     record_extension(subject,record)
     return adapter.event('test-extension',record,operation_id)

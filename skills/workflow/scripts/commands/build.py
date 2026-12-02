@@ -117,7 +117,7 @@ def dispatch(parsed: argparse.Namespace) -> dict:
     if parsed.build_command == 'extend-tests':
         from workflow_lib.test_extensions import admit_extension
         request=cli_json_file(parsed.input)
-        if not isinstance(request,dict) or set(request)-{'input_paths','target_ids','reason'}:
+        if not isinstance(request,dict) or set(request)-{'input_paths','target_ids','reason','requested_by_finding'}:
             raise WorkflowError('TEST_EXTENSION_BLOCKED','Declare only additive inputs, targets and their purpose.')
         if parsed.session:
             if parsed.run_id or parsed.item:raise WorkflowError('TEST_EXTENSION_BLOCKED','Standalone selection cannot invent a workflow item.')

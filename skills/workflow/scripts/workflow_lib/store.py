@@ -272,7 +272,10 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
         if (not active or proof.get("token") != active.get("token")
                 or proof.get("item_id") != active.get("item_id") or proof.get("id") in run.setdefault("verification_proofs", {})):
             raise WorkflowError("INVALID_EVENT", "verification proof does not match the active attempt")
-        if proof.get('red_source') is not None:
+        if (proof.get('red_source') or {}).get('lineage') is not None:
+            from .requested_lineage import validate_recorded_lineage  # AP1: reviewer-requested tests in a retried attempt
+            validate_recorded_lineage(data, run, proof)
+        elif proof.get('red_source') is not None:
             from .red_reuse import select_red_source, verification_contract
             from .document_units import digest
             source = proof['red_source']
@@ -326,7 +329,11 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
                         raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Retained RED baseline differs from the original eligible proof.',
                                             {'field': 'red_baseline', 'item_id': proof['item_id'],
                                              'blocker_ids': [RETAINED_BASELINE_BLOCKER, 'proof-field:red_baseline', f"item:{proof['item_id']}"]})
-                validate_test_pair(baselines[-1], integrity, contract, require_review=False)
+                if proof['red_source'].get('lineage') if proof.get('red_source') else False:
+                    from .requested_lineage import check_lineage_pair
+                    check_lineage_pair(baselines[-1], integrity, proof['red_source'])
+                else:
+                    validate_test_pair(baselines[-1], integrity, contract, require_review=False)
             run['source_identity'] = observation['source_identity']
             run['source_observation'] = observation
         run["verification_proofs"][proof["id"]] = proof

@@ -345,6 +345,7 @@ def report_contract(role=None):
                 'meaning':'Actual linked RED/GREEN IDs, locked input hashes, targets, independent authority and failure relevance.'},
             'test_quality':{'contract_binding':'adversarial_bindings.inputs.contract_hash','limitations':'Explicit array.',
                 'oracle_kind':{'allowed':list(ORACLE_KINDS),'value':'where the expected value comes from; never the implementation output'},
+                'requested_tests':'A test you ask for in a finding may be added without its own RED when the code already meets it; it comes back to your perspective: resolve the finding only when the added test covers it.',
                 'behaviors':'Every contract behavior with id/item_id, authority_refs, independently justified oracle_kind/oracle_rationale, assertions (target_id/input_path/assertion_ref), and incorrect_behaviors (text/failure_relevance/red_proof_id/green_proof_id/target_ids).'}},
         'finding_lineage':{'finding_equivalences':'id, member_ids, exact finding_hashes, source_identity, same_failure (trigger/observed/expected), same_correction, reason, evidence_refs.',
             'finding_partitions':'id, canonical_id, groups covering every original member exactly once, exact finding_hashes, source_identity, reason, evidence_refs.',

@@ -59,7 +59,8 @@ def validate_oracle_acceptance(subject: dict, package: dict, review: dict) -> di
                      {'spec_hash': subject['plan']['spec_hash'], 'requirement_id': rid}
                      for rid in item.get('requirement_ids', [])],
                  'Oracle authority must match the current approved item and specification.')
-        validate_test_pair(red.get('integrity', {}), green.get('integrity', {}), contract, require_review=False)
+        from .requested_lineage import validate_green_pair  # AP1: a reviewer-requested GREEN pairs with its lineage RED
+        validate_green_pair(red.get('integrity', {}), green, contract)
         _require(oracle.get('input_hashes') == contract.get('input_hashes')
                  and set(oracle.get('target_ids', [])) == set(contract.get('targets', []))
                  and oracle.get('clarification_binding') == contract.get('clarification_binding')
