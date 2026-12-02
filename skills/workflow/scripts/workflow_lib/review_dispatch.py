@@ -253,8 +253,7 @@ def ensure_reviewer_binding(root,request,operation_id):
                  and existing.get('role')==scope['role']+'-reviewer' and all(existing.get(k)==scope.get(k) for k in ('package_hash','perspective','item_id')),
                  'The derived reviewer binding belongs to another scope.')
             if existing.get('status')!='active':
-                raise WorkflowError('STALE_BINDING','The reviewer binding for this invocation was detached; dispatch under a new invocation_id.',
-                    {'binding_id':ids['binding_id']})
+                raise WorkflowError('STALE_BINDING','The reviewer binding '+ids['binding_id']+' for this invocation was detached; dispatch under a new invocation_id.')
             binding={**ids,'revision':existing['revision'],'host':existing['host'],'created':False}
             return {'request':{**view,'revision':existing['revision']},'binding':binding}
         authorization_hash=_live_authorization(subject,request)
