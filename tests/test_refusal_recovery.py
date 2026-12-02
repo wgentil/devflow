@@ -489,6 +489,22 @@ class InputFileRefusalTests(RecoveryBase):
             self.assertIn(f"--input '{path}': ", error['message'])
             self.assertEqual(error['value'], str(path))
 
+    def test_a_directory_refused_with_permission_denied_is_still_not_a_file(self):
+        """Windows raises PermissionError(13) when a directory is opened as a file; it is still a directory, not an unreadable file."""
+        from unittest import mock
+        from workflow_lib import cli_input
+        with tempfile.TemporaryDirectory() as temporary:
+            with mock.patch.object(Path, 'read_text', side_effect=PermissionError(13, 'Permission denied', temporary)):
+                with self.assertRaises(cli_input.CliInputError) as caught:
+                    cli_input.cli_json_file(temporary)
+            self.assertEqual(caught.exception.reason, 'not-a-file')
+            file = Path(temporary) / 'locked.json'
+            file.write_text('{}', encoding='utf-8')
+            with mock.patch.object(Path, 'read_text', side_effect=PermissionError(13, 'Permission denied', str(file))):
+                with self.assertRaises(cli_input.CliInputError) as caught:
+                    cli_input.cli_json_file(file)
+            self.assertEqual(caught.exception.reason, 'unreadable')
+
     def test_other_json_file_options_are_covered_by_the_same_boundary(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)

@@ -50,9 +50,6 @@ class PatchBytes(unittest.TestCase):
         self.f = TestChangeTests('test_exact_approval_precedes_patch_application_and_records_hashes')
         self.f.setUp()
         self.addCleanup(self.f.tearDown)
-        # git apply writes the working tree under the user's EOL policy (GitHub's Windows runners set core.autocrlf=true
-        # globally). The byte assertions are about DevFlow, so pin the policy in the fixture repository.
-        subprocess.run(['git', 'config', 'core.autocrlf', 'false'], cwd=self.f.repo, check=True)
 
     def test_propose_hands_git_the_exact_patch_bytes_under_windows_text_mode(self):
         seen = []
@@ -69,7 +66,8 @@ class PatchBytes(unittest.TestCase):
         with windows_text_mode(), patch_bytes_seen_by_git(seen):
             test_changes.apply_approved_patch(self.f.repo, proposal, approval)
         self.assertTrue(seen and all(data == self.f.patch.encode('utf-8') for data in seen))
-        self.assertEqual(self.f.source.read_bytes(), b'def test_locked():\n    assert 1 == 2\n')
+        # The working tree's line endings are git's checkout policy (core.autocrlf on the machine), not DevFlow's: compare content.
+        self.assertEqual(self.f.source.read_bytes().replace(b'\r\n', b'\n'), b'def test_locked():\n    assert 1 == 2\n')
 
     def test_crlf_genuinely_in_the_patch_is_preserved(self):
         self.f.source.write_bytes(b'def test_locked():\r\n    assert 1 == 1\r\n')

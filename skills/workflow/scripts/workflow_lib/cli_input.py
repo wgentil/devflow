@@ -57,17 +57,18 @@ def cli_json_file(path):
         return json.loads(Path(path).read_text(encoding='utf-8'))
     except (OSError, ValueError) as exc:
         error = CliInputError(str(exc))
-        error.value, error.reason = str(path), _reason(exc)
+        error.value, error.reason = str(path), _reason(exc, path)
         raise error from exc
 
 
-def _reason(exc):
+def _reason(exc, path=None):
     if isinstance(exc, (FileNotFoundError, NotADirectoryError)):
         return 'missing'
     if isinstance(exc, IsADirectoryError):
         return 'not-a-file'
     if isinstance(exc, OSError):
-        return 'unreadable'
+        # Windows raises PermissionError (errno 13), not IsADirectoryError, when a directory is opened as a file.
+        return 'not-a-file' if path is not None and Path(path).is_dir() else 'unreadable'
     return 'not-utf-8' if isinstance(exc, UnicodeDecodeError) else 'not-json'
 
 
