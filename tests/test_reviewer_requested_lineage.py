@@ -27,7 +27,7 @@ raise SystemExit(0 if outcome=='passed' else 1)
 RUNNER = """import json, subprocess, sys
 from pathlib import Path
 tests = []
-for path in sys.argv[1:]:
+for path in [p for p in sys.argv[1:] if Path(p).name.startswith('test_')]:
     done = subprocess.run([sys.executable, str(path)], capture_output=True, text=True)
     tests += json.loads(done.stdout)['tests']
 print(json.dumps({'schema': 'devflow-test-report-v2', 'tests': tests}))
@@ -126,11 +126,12 @@ class RequestedLineage(unittest.TestCase):
             report['closure_dispositions'] = closure
         return report
 
-    def record(self, package, report):
+    def record(self, package, report, perspective='test'):
         from workflow_lib.reviews import record_review
         state = read_state(self.root)
         self.ops += 1
-        reviewer = {'role': 'item', 'actor_id': 'fixture-independent-reviewer', 'invocation_ref': 'fixture-call-%d' % self.ops,
+        report = {**report, 'perspective': perspective}
+        reviewer = {'role': 'item', 'actor_id': 'fixture-%s-reviewer' % perspective, 'invocation_ref': 'fixture-call-%d' % self.ops,
                     'tool_available': True}
         review = record_review(state['data']['runs']['run-1'], package['package_hash'], reviewer, report)
         transact(self.root, state['version'], 'review-%d' % self.ops, {'kind': 'review.recorded', 'payload': {'run_id': 'run-1', 'review': review}})
@@ -141,11 +142,12 @@ class RequestedLineage(unittest.TestCase):
         state = read_state(self.root)
         run = state['data']['runs']['run-1']
         finding = {'id': FINDING, 'item_id': 'W1', 'status': 'open', 'mandatory': True, 'severity': 'important',
-                   'obligations': ['digits-kept'],
+                   'obligations': ['digits-kept'], 'required_perspectives': ['test'],
                    'provenance': {'review_id': self.review['review_id'], 'perspective': 'test', 'role': 'item'}, **overrides}
         run['unresolved_findings'] = [finding]
         run['items']['W1']['status'] = 'pending'
-        transact(self.root, state['version'], 'finding-' + str(finding['id']), {'kind': 'fixture', 'payload': {'runs': {'run-1': run}}})
+        self.ops += 1
+        transact(self.root, state['version'], 'finding-%d' % self.ops, {'kind': 'fixture', 'payload': {'runs': {'run-1': run}}})
 
     def retry(self):
         from workflow_lib.runs import issue_attempt
@@ -252,10 +254,10 @@ class RequestedLineage(unittest.TestCase):
         self.assertIn(FINDING, self.blocking())
 
     # -- the rule's limits ------------------------------------------------------------------------------------------
-    def assert_needs_red(self, token, targets=('test_target', 'test_digits')):
+    def assert_needs_red(self, token, targets=('test_target', 'test_digits'), paths=None):
         """The ordinary RED-before-GREEN refusal: no GREEN is recorded without a RED of this attempt."""
         try:
-            result = self.retried_green(token, targets)
+            result = (self.capture(token, 'GREEN', paths, targets) if paths else self.retried_green(token, targets))
         except WorkflowError as exc:
             self.assertEqual((exc.code, exc.message), ('TEST_INTEGRITY_BLOCKED', 'Linked versioned RED proof required.'))
             return exc.details
@@ -287,9 +289,17 @@ class RequestedLineage(unittest.TestCase):
         self.add_digit_test()
         with self.assertRaises(WorkflowError) as caught:
             self.extend(finding='T-404')
-        self.assertEqual(caught.exception.code, 'TEST_EXTENSION_BLOCKED')
+        self.assertEqual((caught.exception.code, caught.exception.message),
+                         ('TEST_EXTENSION_BLOCKED', 'requested_by_finding must name a review finding recorded in this run.'))
+        expected = {'closed': 'The requested finding is no longer open.',
+                    'other item': 'The requested finding belongs to another item.',
+                    'invented': 'The requested finding must come from a review recorded in this run.',
+                    'no perspective': 'The requested finding must name the perspective that raised it, among its required perspectives.',
+                    'perspective not required': 'The requested finding must name the perspective that raised it, among its required perspectives.'}
         for name, overrides in (('closed', {'status': 'resolved'}), ('other item', {'item_id': 'W2'}),
-                                ('invented', {'provenance': {'review_id': 'self-asserted', 'perspective': 'test'}})):
+                                ('invented', {'provenance': {'review_id': 'self-asserted', 'perspective': 'test'}}),
+                                ('no perspective', {'provenance': {'review_id': self.review['review_id'], 'role': 'item'}}),
+                                ('perspective not required', {'required_perspectives': ['architecture']})):
             with self.subTest(name):
                 state = read_state(self.root)
                 run = state['data']['runs']['run-1']
@@ -297,7 +307,7 @@ class RequestedLineage(unittest.TestCase):
                 transact(self.root, state['version'], 'finding-' + name, {'kind': 'fixture', 'payload': {'runs': {'run-1': run}}})
                 with self.assertRaises(WorkflowError) as caught:
                     self.extend()
-                self.assertEqual(caught.exception.code, 'TEST_EXTENSION_BLOCKED')
+                self.assertEqual((caught.exception.code, caught.exception.message), ('TEST_EXTENSION_BLOCKED', expected[name]))
                 self.raise_finding()
         self.assertIsNotNone(token)
 
@@ -336,7 +346,115 @@ class RequestedLineage(unittest.TestCase):
                 self.retried_green(token)
         self.assertEqual(caught.exception.code, 'INVALID_EVENT')
 
-    def enforcement(self, action, record):
+    # -- round 3: review C1 (AP4), I2 (AP6), M1, M2 ----------------------------------------------------------------
+    def test_a_modified_implementation_file_cannot_be_declared_as_a_requested_input(self):
+        """Review C1, probe_lineage2: an existing impl.py changed in the retry and named as an extension input."""
+        (self.repo / 'impl.py').write_text('VALUE = 30\n')
+        self.git('add', 'impl.py')
+        self.git('commit', '-qm', 'implementation module')
+        self.first_attempt()
+        self.raise_finding()
+        self.retry()
+        (self.repo / 'impl.py').write_text('VALUE = 999\n')
+        self.git('commit', '-qam', 'change the implementation in the retry')
+        self.add_digit_test()
+        with self.assertRaises(WorkflowError) as caught:
+            self.extend(paths=('test_digits.py', 'impl.py'))
+        self.assertEqual(caught.exception.code, 'TEST_EXTENSION_BLOCKED')
+        self.assertIn('existed at the prior passed GREEN', caught.exception.message)
+        self.assertEqual(caught.exception.details.get('paths'), ['impl.py'])
+
+    def test_a_modified_file_falls_back_even_when_not_declared(self):
+        token = self.prepared_retry()
+        (self.repo / 'value.txt').write_text('30 ')  # an existing, tracked file modified (status M)
+        (self.repo / 'value.txt').write_text('30')
+        (self.repo / 'run_tests.py').write_text(RUNNER + '# touched\n')
+        self.git('commit', '-qam', 'modify the runner')
+        self.observe()
+        details = self.assert_needs_red(token)
+        self.assertIn('only add files', details['lineage_refused'])
+
+    def test_a_new_file_outside_the_test_directories_falls_back(self):
+        """Review C1, probe_lineage: a new non-test module declared as a requested input."""
+        self.first_attempt()
+        self.raise_finding()
+        token = self.retry()
+        (self.repo / 'src').mkdir()
+        (self.repo / 'src' / 'helper.py').write_text('HELP = 1\n')
+        self.git('add', 'src/helper.py')
+        self.git('commit', '-qm', 'helper')
+        self.add_digit_test()
+        self.extend(paths=('test_digits.py', 'src/helper.py'))
+        details = self.assert_needs_red(token, ('test_target', 'test_digits'), ('test_target.py', 'test_digits.py', 'src/helper.py'))
+        self.assertIn('directory', details['lineage_refused'])
+
+    def test_the_lineage_records_add_only_statuses(self):
+        token = self.prepared_retry()
+        green = self.retried_green(token)
+        self.assertEqual(green['red_source']['implementation']['statuses'], {'test_digits.py': 'A'})
+
+    def test_added_files_must_trail_the_runner_command(self):
+        token = self.prepared_retry()
+        from workflow_lib.evidence import capture_evidence
+        argv = [sys.executable, 'run_tests.py', 'test_digits.py', 'test_target.py']  # the added file before the RED-bound one
+        try:
+            result = capture_evidence(self.root, 'run-1', token, 'GREEN', argv, ['test_target.py', 'test_digits.py'],
+                                      ['test_target', 'test_digits'], 20)
+        except WorkflowError as exc:
+            details = exc.details
+        else:
+            self.assertEqual((result['passed'], result['failure']), (False, 'RED_PROOF_REQUIRED'), result)
+            details = result
+        self.assertIn('trailing', details['lineage_refused'])
+
+    def test_an_added_file_named_like_an_option_is_refused(self):
+        from workflow_lib.requested_lineage import contract_additions
+        red = {'targets': ['t'], 'input_hashes': {'test_a.py': 'h'}, 'input_bindings': {}, 'tool': ['python', 'run.py', 'test_a.py']}
+        green = {**red, 'targets': ['t', 'u'], 'input_hashes': {'test_a.py': 'h', '-test_b.py': 'g'},
+                 'tool': ['python', 'run.py', 'test_a.py', '-test_b.py']}
+        with self.assertRaises(WorkflowError) as caught:
+            contract_additions(red, green)
+        self.assertIn("starts with '-'", caught.exception.message)
+
+    def test_a_resolving_review_from_another_perspective_leaves_the_finding_open(self):
+        """Review I2 (AP6): only a re-review of the finding's own perspective closes it."""
+        token = self.prepared_retry()
+        green = self.retried_green(token)
+        self.result(token, green['id'])
+        from workflow_lib.finding_closure import finding_hash
+        self.enforcement('propose-fix', {'finding_id': FINDING, 'source_identity': self.run_state()['source_identity'],
+                                         'proof_ids': [green['id']], 'rationale': 'A digit test now covers R1.',
+                                         'finding_hash': finding_hash(self.run_state()['unresolved_findings'][0])})
+        package = self.package(green['id'])
+        pending = package['closure_required'][0]
+        entry = {'finding_id': FINDING, 'disposition': 'resolved', 'source_identity': package['source_identity'],
+                 'finding_hash': pending['finding_hash'], 'obligations': pending['obligations'], 'proof_ids': pending['proof_ids'],
+                 'proof_applicability': {proof: pending['obligations'] for proof in pending['proof_ids']}}
+        review = self.record(package, self.report(package, self.red['id'], green['id'], ['test_target', 'test_digits'], [entry]),
+                             perspective='architecture')
+        code, result = self.enforcement('close-finding', {'finding_id': FINDING, 'review_id': review['review_id']}, ok=False)
+        self.assertNotEqual(code, 0)
+        self.assertIn('required perspective', result['message'])
+        self.assertEqual(self.run_state()['unresolved_findings'][0]['status'], 'open')
+        self.assertIn(FINDING, self.blocking())
+
+    def test_the_review_package_rechecks_the_recorded_changes(self):
+        """Review M1: a lineage GREEN whose recorded changed paths miss a change is refused when the package is prepared."""
+        token = self.prepared_retry()
+        from unittest import mock
+        from workflow_lib import requested_lineage
+        real = requested_lineage.changed_since
+        (self.repo / 'test_more.py').write_text('# an untracked addition the capture leaves out\n')
+        self.observe()
+        with mock.patch.object(requested_lineage, 'changed_since',
+                               side_effect=lambda repo, head: {k: v for k, v in real(repo, head).items() if k != 'test_more.py'}):
+            green = self.retried_green(token)
+        self.result(token, green['id'])
+        with self.assertRaises(WorkflowError) as caught:
+            self.package(green['id'])
+        self.assertIn('changed since the lineage GREEN was recorded', caught.exception.message)
+
+    def enforcement(self, action, record, ok=True):
         import contextlib, io
         import run as devflow_run
         self.ops += 1
@@ -347,6 +465,8 @@ class RequestedLineage(unittest.TestCase):
             code = devflow_run.main(['enforcement', action, '--root', str(self.root), '--input', str(path),
                                      '--operation-id', '%s-%d' % (action, self.ops)])
         result = json.loads(out.getvalue())
+        if not ok:
+            return code, result
         self.assertEqual(code, 0, result)
         return result
 

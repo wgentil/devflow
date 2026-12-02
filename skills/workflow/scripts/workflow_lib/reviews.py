@@ -147,6 +147,12 @@ def prepare_review(run: dict, role: str, repo_heads: dict,
                    input_paths: dict | None = None) -> dict:
     if role not in ROLES or not isinstance(repo_heads, dict) or not repo_heads:
         raise ValueError("review role and repository head manifest are required")
+    if role == 'item' and item_id:  # review M1: a lineage GREEN's recorded additions are checked live before review
+        item = next((row for row in run.get('plan', {}).get('work_items', []) if row.get('id') == item_id), {})
+        location = (run.get('repositories', {}).get(item.get('repo_id')) or {}).get('location')
+        if location and any((p.get('red_source') or {}).get('lineage') for p in run.get('verification_proofs', {}).values()):
+            from .requested_lineage import recheck_lineage_greens
+            recheck_lineage_greens(run, item_id, location)
     if prior_findings is not None:
         if not isinstance(prior_findings,list):raise ValueError('prior findings must be an array of finding objects with unique IDs.')
         seen=set()

@@ -19,10 +19,12 @@ it. Every other GREEN keeps RED-before-GREEN unchanged.
 """
 from copy import deepcopy
 import hashlib
+import posixpath
 
 from .store import WorkflowError
 
 LINEAGE = 'reviewer-requested-lineage'
+ADD_STATUSES = ('A', 'untracked')  # AP4: the only changes a reviewer-requested retry may make
 CLEAN_WORKTREE = hashlib.sha256(b'').hexdigest()  # repository_fingerprint of a tree with no change and nothing untracked
 # Contract fields the requested additions may change; every other field must equal the RED's.
 ADDITIVE_FIELDS = ('targets', 'input_hashes', 'input_bindings', 'test_extension_hash', 'tool')
@@ -48,6 +50,11 @@ def requested_finding(subject: dict, item_id: str, finding_id) -> dict:
     source = next((row for row in reviews if provenance.get('review_id') and row.get('review_id') == provenance['review_id']), None)
     if source is None or (provenance.get('perspective') and source.get('perspective') not in (None, provenance['perspective'])):
         blocked('The requested finding must come from a review recorded in this run.', {'finding_id': finding_id})
+    # AP6: only a re-review of the raising perspective closes it, so that perspective must be one the closure requires.
+    perspective = provenance.get('perspective')
+    if not isinstance(perspective, str) or not perspective or perspective not in (finding.get('required_perspectives') or []):
+        blocked('The requested finding must name the perspective that raised it, among its required perspectives.',
+                {'finding_id': finding_id})
     return finding
 
 
@@ -99,9 +106,19 @@ def contract_additions(red_contract: dict, green_contract: dict) -> dict:
             green_bindings.get(name) != value for name, value in red_bindings.items()):
         blocked('A RED-bound test file or locked input changed; the ordinary RED-before-GREEN rules apply.')
     added_files = set(green_inputs) - set(red_inputs)
+    if any(name.startswith('-') for name in added_files):
+        blocked("An added test file name starts with '-'; it could be read as a runner option.", {'field': 'tool'})
+    # AP4: an added file sits in a directory that already holds one of the item's RED-bound test files.
+    red_dirs = {posixpath.dirname(name) for name in red_inputs}
+    outside = sorted(name for name in added_files if posixpath.dirname(name) not in red_dirs)
+    if outside:
+        blocked('An added file must sit in a directory that holds one of the item\'s RED-bound test files.', {'paths': outside})
+    # M2: the runner may only name the added files as trailing positional tokens after the RED's own command.
     red_tool, green_tool = list(red_contract.get('tool') or []), list(green_contract.get('tool') or [])
-    if [t for t in green_tool if t not in added_files] != red_tool or set(green_tool) - set(red_tool) - added_files:
-        blocked('The runner command may differ from the RED\'s only by naming the added test files.', {'field': 'tool'})
+    tail = green_tool[len(red_tool):]
+    if green_tool[:len(red_tool)] != red_tool or not set(tail) <= added_files or len(tail) != len(set(tail)):
+        blocked('The runner command may differ from the RED\'s only by naming the added test files as trailing arguments.',
+                {'field': 'tool'})
     targets = set(green_contract.get('targets') or [])
     if not set(red_contract.get('targets') or []) <= targets:
         blocked('Targets the RED bound cannot be dropped.')
@@ -129,24 +146,63 @@ def lineage_source(subject: dict, item: dict, extension: dict, green_contract: d
         blocked('A requested target in an existing RED-bound file needs its own RED.', {'targets': sorted(ran & set(added['targets']))})
     if green.get('worktree_digest') != CLEAN_WORKTREE:
         blocked('The prior passed GREEN ran on an uncommitted tree; the ordinary RED-before-GREEN rules apply.')
-    if not isinstance(changed_paths, list) or not set(changed_paths) <= set(added['files']):
+    # AP4: since the prior GREEN's commit the retry may only add files (status A or untracked), and only the added ones.
+    statuses = changed_paths if isinstance(changed_paths, dict) else None
+    if statuses is None or any(status not in ADD_STATUSES for status in statuses.values()):
+        blocked('The retry may only add files since the prior passed GREEN; a modified, deleted or renamed file means the '
+                'implementation changed, so the ordinary RED-before-GREEN rules apply.',
+                {'changed_paths': sorted(p for p, status in (statuses or {}).items() if status not in ADD_STATUSES)})
+    if not set(statuses) <= set(added['files']):
         blocked('The implementation changed since the prior passed GREEN; the ordinary RED-before-GREEN rules apply.',
-                {'changed_paths': sorted(set(changed_paths or []) - set(added['files']))})
+                {'changed_paths': sorted(set(statuses) - set(added['files']))})
     perspective = (finding.get('provenance') or {}).get('perspective')
     return {'lineage': LINEAGE, 'run_id': run_id, 'proof_id': red['id'], 'token': red['token'],
             'prior_attempt': prior['token'], 'prior_green_id': green['id'], 'finding_id': finding['id'],
             **({'perspective': perspective} if perspective else {}),
             'requested_targets': added['targets'], 'requested_files': added['files'],
-            'implementation': {'base_head': green.get('repository_head'), 'changed_paths': sorted(changed_paths)}}
+            'implementation': {'base_head': green.get('repository_head'), 'changed_paths': sorted(statuses),
+                               'statuses': dict(sorted(statuses.items()))}}
 
 
-def changed_since(repo, base_head: str) -> list:
-    """Every path that differs from ``base_head`` now: committed and uncommitted tracked changes and untracked files."""
+def changed_since(repo, base_head: str) -> dict:
+    """Every path that differs from ``base_head`` now, with its status: ``A``, ``M``, ``D``, ``R``... for committed and
+    uncommitted tracked changes (renames split into both names), ``untracked`` for an untracked file."""
+    import subprocess
     from .git_paths import git_paths
+    from .subprocess_env import minimal_env
     try:
-        return sorted(set(git_paths(repo, 'diff', '--name-only', base_head)) | set(git_paths(repo, 'ls-files', '--others', '--exclude-standard')))
+        raw = subprocess.run(['git', 'diff', '--name-status', '-z', '--no-renames', base_head], cwd=repo, capture_output=True,
+                             check=True, timeout=10, env=minimal_env()).stdout.decode('utf-8')
+        parts = raw.split('\0')[:-1] if raw else []
+        out = {}
+        for status, path in zip(parts[0::2], parts[1::2]):
+            out[path] = status[:1]
+        for path in git_paths(repo, 'ls-files', '--others', '--exclude-standard'):
+            out.setdefault(path, 'untracked')
+        return out
     except Exception as exc:
         blocked('The change since the prior passed GREEN cannot be read: ' + type(exc).__name__ + '.')
+
+
+def absent_at(repo, base_head: str, paths) -> list:
+    """AP4: the paths that already existed in the tree at ``base_head`` (``git cat-file -e``)."""
+    import subprocess
+    from .subprocess_env import minimal_env
+    present = []
+    for path in sorted(paths):
+        done = subprocess.run(['git', 'cat-file', '-e', base_head + ':' + path], cwd=repo, capture_output=True, timeout=10,
+                              env=minimal_env())
+        if done.returncode == 0:
+            present.append(path)
+    return present
+
+
+def check_added_inputs(subject: dict, item: dict, repo, input_paths) -> None:
+    """AP4, at extension time: every input of a reviewer-requested extension is new since the prior passed GREEN."""
+    _, green = prior_passed_attempt(subject, item['id'])
+    present = absent_at(repo, green.get('repository_head'), input_paths)
+    if present:
+        blocked('A reviewer-requested test adds files: these already existed at the prior passed GREEN.', {'paths': present})
 
 
 def check_lineage_pair(red: dict, green: dict, source: dict) -> None:
@@ -185,7 +241,23 @@ def validate_recorded_lineage(data: dict, run: dict, proof: dict) -> dict:
     extension = current_extension(run, item) if run.get('test_extensions', {}).get(item['id']) else None
     contract = (proof.get('integrity') or {}).get('contract') or {}
     expected = lineage_source(run, item, extension, contract,
-                              (source.get('implementation') or {}).get('changed_paths'), run['id'])
+                              (source.get('implementation') or {}).get('statuses'), run['id'])
     if expected != source:
         raise WorkflowError('INVALID_EVENT', 'Reviewer-requested lineage differs from the recorded state.')
     return deepcopy(run['verification_proofs'][source['proof_id']])
+
+
+def recheck_lineage_greens(subject: dict, item_id: str, repo) -> None:
+    """Review M1: the review package re-derives, live, the changes a lineage GREEN of the item's current attempt recorded,
+    so the reviewer sees a checked claim rather than a recorded one."""
+    attempts = (subject.get('items', {}).get(item_id) or {}).get('attempts', [])
+    token = attempts[-1].get('token') if attempts else None
+    for proof in subject.get('verification_proofs', {}).values():
+        source = proof.get('red_source') or {}
+        if proof.get('item_id') != item_id or proof.get('token') != token or source.get('lineage') != LINEAGE:
+            continue
+        implementation = source.get('implementation') or {}
+        if changed_since(repo, implementation.get('base_head')) != implementation.get('statuses'):
+            raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'The repository changed since the lineage GREEN was recorded; '
+                                'its recorded additions no longer match. Verify GREEN again.',
+                                {'item_id': item_id, 'blocker_ids': ['test-integrity:lineage-changed', 'item:' + item_id]})

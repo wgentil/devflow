@@ -115,5 +115,8 @@ def admit_extension(location,request,operation_id,actor_id=_LEGACY):
     if 'requested_by_finding' in request:
         need(not adapter.session,'A standalone session has no recorded review finding to name.')
         record['requested_by_finding']=request['requested_by_finding']
+        from .requested_lineage import check_added_inputs,requested_finding
+        requested_finding(subject,item['id'],request['requested_by_finding'])
+        check_added_inputs(subject,item,repo,request.get('input_paths',[]))  # AP4: inputs are new since the prior GREEN
     record_extension(subject,record)
     return adapter.event('test-extension',record,operation_id)
