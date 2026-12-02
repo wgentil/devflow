@@ -36,7 +36,8 @@ exactly one class.
      recovery's command path and scope (run, item, attempt, binding, package and perspective, where named). The operation
      id is an idempotency key, not part of the action, and a placeholder such as `<contract.json>` matches any value; a
      failed attempt before the success does not undo it. For a hook stop only a human decision that could resolve it
-     breaks the match: one of the stop's own decision kind, or of a human-decision kind its recovery names (ruling AP2);
+     breaks the match: one of the stop's own decision kind, or of a human-decision kind its recovery names, as a `human-decision` entry or as a
+     `command` step whose command records one, such as `enforcement answer` (rulings AP2, AP5);
      an unrelated decision in between, such as the effect-limits configuration or the governing-inventory authorization,
      does not;
   3. its code is not in the always-defect set: `WORKER_BACKEND_CHANGED` and `GATE_RUNNER_CHANGED` (even when the

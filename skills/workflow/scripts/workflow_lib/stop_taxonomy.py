@@ -419,6 +419,14 @@ def _related_decisions(stop: dict, entries: list):
     code = stop.get('reason_code')
     kinds = {kind for table in (HUMAN_APPROVALS, EXTRA_APPROVALS, SPEC_FAMILY) for kind, codes in table.items() if code in codes}
     kinds |= {e.get('decision') for e in entries if e.get('kind') == 'human-decision' and e.get('decision')}
+    # AP5: a `command` step whose command records a human decision (such as `enforcement answer`) names that decision too.
+    by_words = {w: kind for kind, commands in DECISION_COMMANDS.items() for w in commands}
+    for entry in entries:
+        if entry.get('kind') == 'command' and isinstance(entry.get('argv'), list):
+            plain = tuple(t for t in (str(a) for a in entry['argv']) if not t.startswith('-'))
+            for named in (plain[:2], plain[:3]):
+                if named in by_words and (named in HUMAN_COMMANDS or named in HUMAN_COMMANDS_3 or named == ('review', 'authorize-model')):
+                    kinds.add(by_words[named])
     words = {w for kind in kinds for w in DECISION_COMMANDS.get(kind, ())}
     words |= {tuple(t for t in (str(a) for a in e.get('argv') or []) if not t.startswith('-'))[:n]
               for e in entries if e.get('kind') == 'human-decision' for n in (2, 3)}

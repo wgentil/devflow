@@ -95,8 +95,11 @@ class HookScope(unittest.TestCase):
                          {'operation_id': 'x', 'command': 'run retry'})
 
     def test_a_failed_attempt_then_a_success_clears_it(self):
-        later = [call(contract('c1'), result='error', reason_code='IMPLEMENTATION_CONTRACT_BLOCKED')]
-        self.assertEqual(classify_stop(walkthrough_stop(), later)['defect_kind'], 'hook-deadlock')
+        # Before F1 the exact-chain match ended at the first failed step, so this was a hook deadlock (fails on af10c4b).
+        failed = call(contract('c1'), result='error', reason_code='IMPLEMENTATION_CONTRACT_BLOCKED')
+        self.assertEqual(classify_stop(walkthrough_stop(), [failed])['defect_kind'], 'hook-deadlock')
+        result = classify_stop(walkthrough_stop(), [failed, call(contract('c2'), operation_id='c2')])
+        self.assertEqual(result['resolved_by'], {'operation_id': 'c2', 'command': 'review contract'})
 
 
 class RelatedDecisions(unittest.TestCase):
@@ -128,6 +131,30 @@ class RelatedDecisions(unittest.TestCase):
         recorded = [{'source': 'human-decision', 'run_id': RUN, 'decision': 'protection-inventory-approval'},
                     call(contract('contract-W1-3'))]
         self.assertEqual(classify_stop(stop, recorded)['class'], 'defect')
+
+
+class CommandStepDecisions(unittest.TestCase):
+    """Round 3, ruling AP5 (review I1): a recovery step of kind `command` whose command records a human decision (here
+    `enforcement answer`) is a related decision. walkthrough 1's hook stops printed answer, then two contract steps."""
+
+    def stop(self):
+        answer = ['enforcement', 'answer', '--root', CONTROL, '--input', '<answer.json>', '--operation-id', 'answer:slugify-run:2:finding:W1-code-1']
+        first = ['review', 'contract', '--root', CONTROL, '--run-id', RUN, '--input', '<contract.json>', '--operation-id', 'c:BUSINESS']
+        second = ['review', 'contract', '--root', CONTROL, '--run-id', RUN, '--input', '<contract.json>', '--operation-id', 'c:MISSING']
+        return hook_stop([recovery.command(answer), recovery.command(first), recovery.command(second)], binding_id='claude-impl-1')
+
+    def test_the_human_answer_the_recovery_names_breaks_the_match(self):
+        later = [call(['enforcement', 'answer', '--root', CONTROL, '--input', '/p/answer.json', '--operation-id', 'answer-finding-W1-code-1']),
+                 call(contract('contract-W1-3'))]
+        result = classify_stop(self.stop(), later)
+        self.assertEqual((result['class'], result['defect_kind']), ('defect', 'hook-deadlock'))
+
+    def test_a_recorded_answer_row_breaks_it_too(self):
+        later = [{'source': 'human-decision', 'run_id': RUN, 'decision': 'reviewer-question-answer'}, call(contract('contract-W1-3'))]
+        self.assertEqual(classify_stop(self.stop(), later)['class'], 'defect')
+
+    def test_without_the_answer_the_contract_clears_it(self):
+        self.assertEqual(classify_stop(self.stop(), [call(contract('contract-W1-3'))])['class'], 'agent-recovered')
 
 
 if __name__ == '__main__':
