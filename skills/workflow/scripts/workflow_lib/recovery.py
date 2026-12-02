@@ -295,6 +295,30 @@ def _plan_stale(details, context):
     return [validate]
 
 
+def _dispatch_rerun(fix, context, note):
+    ctx = _Ctx(context)
+    return [command(['review', 'dispatch', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<dispatch.json>',
+                     '--operation-id', '<new-operation-id>'], {'--input': fix}, note=note)]
+
+
+def _stale_binding(details, context):
+    """A detached binding: reattach it, except a binding review dispatch derived itself (review I3), which is never
+    host-attached: dispatch again under a new invocation_id, which derives a new binding."""
+    if details.get('derived') is True:
+        return _dispatch_rerun({'invocation_id': {'new': True, 'needs': 'a new invocation_id; DevFlow derives a new reviewer binding'}},
+                               context, 'Dispatch again under a new invocation_id; never host attach a DevFlow-created reviewer.')
+    return _attach_binding(details, context)
+
+
+def _review_model_blocked(details, context):
+    """A dispatch input that misses a reviewer scope field names it (review I3); other refusals keep the catalog recovery."""
+    field = details.get('field')
+    if isinstance(field, str) and field:
+        return _dispatch_rerun({field: {'needs': 'the reviewer scope field ' + field + ', or an attached binding_id and revision'}},
+                               context, 'Add ' + field + ' to the dispatch input, then dispatch again.')
+    return recovery_catalog.CATALOG['REVIEW_MODEL_BLOCKED'](details, context)
+
+
 def _attach_binding(details, context):
     ctx = _Ctx(context)
     return [command(['host', 'attach', '--root', ctx.root, '--file', '<attachment.json>', '--loaded-release', '<release>'],
@@ -683,7 +707,8 @@ RECOVERY = {
     # Host hook decisions that repair the attachment or name the run state to read.
     'CONTROL_ROOT_UNAVAILABLE': _reattach, 'NOT_ATTACHED': _reattach, 'ATTACHMENT_NOT_DISCOVERED': _reattach,
     'LOCATOR_MISSING': _reattach, 'LOCATOR_ROOT_MISMATCH': _reattach, 'LOCATOR_BINDING_MISMATCH': _reattach,
-    'PROJECT_BINDING_MISMATCH': _reattach, 'TASK_MAPPING_UNAVAILABLE': _reattach, 'STALE_BINDING': _reattach,
+    'PROJECT_BINDING_MISMATCH': _reattach, 'TASK_MAPPING_UNAVAILABLE': _reattach, 'STALE_BINDING': _stale_binding,
+    'REVIEW_MODEL_BLOCKED': _review_model_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status,
     'ACTIVE_ATTEMPT': _run_status, 'TASK_ATTEMPT_STALE': _run_status, 'FINAL_PROOF_REQUIRED': _run_status,
@@ -713,7 +738,7 @@ BLOCKER_FIELDS.update({
     'VERIFICATION_DECLARATION_MISSING': ('item_id',), 'ENV_ALLOW_INVALID': ('item_id',),
     'VERIFY_INTERPRETER_FORBIDDEN': ('item_id',), 'REUSE_RUN_CONFIG_UNAVAILABLE': ('run_id',), 'ACTOR_REQUIRED': ('run_id',),
     'WORKER_BACKEND_CHANGED': ('host',), 'BACKEND_PIN_SUPERSEDED': ('host',),
-    'TEST_EXTENSION_BLOCKED': ('item_id',), 'GATE_ENV_NOT_ALLOWED': ('names',), 'CONTEXT_SECTION_UNAVAILABLE': ('heading',),
+    'TEST_EXTENSION_BLOCKED': ('item_id',), 'STALE_BINDING': ('binding_id',), 'REVIEW_MODEL_BLOCKED': ('field',), 'GATE_ENV_NOT_ALLOWED': ('names',), 'CONTEXT_SECTION_UNAVAILABLE': ('heading',),
     'CONTEXT_BUDGET_EXCEEDED': ('artifact_id',), 'DOCUMENT_APPROVAL_REQUIRED': ('repo_id', 'path'),
     'HOOK_REFERENCE_INVALID': ('field',), 'HUMAN_APPROVAL_INVALID': ('subject_hash',), 'HUMAN_APPROVAL_REQUIRED': ('subject_hash',),
     'ISSUE_POLICY_SELECTION_REQUIRED': ('operation_id', 'sequence'), 'SETTINGS_INVALID': ('field', 'path'),

@@ -6,6 +6,8 @@ reviewer scope (role, package_hash, perspective, item_id for an item) and create
 current reviewer authorization, through the same attach reducer. Passing an attached binding_id keeps working, and every
 refusal stays."""
 import copy
+import json
+from pathlib import Path
 import itertools
 import unittest
 from unittest.mock import patch
@@ -160,13 +162,20 @@ class ScopeDispatch(unittest.TestCase):
 
     def test_a_perspective_the_authorization_does_not_cover_is_refused(self):
         root, request, backend, policy, package_hash = self.fixture()
-        state = store.read_state(root)
+        from test_review_authorizations import selection
+        state = store.read_state(root)  # a genuine consent that covers only the security perspective
         run = state['data']['runs']['run']
-        record = run['review_model_authorizations'][request['review_authorization_hash']]
-        record['proposal']['selection']['perspectives'] = ['security']
+        run.pop('review_model_authorizations')
+        proposal = auth.propose_authorization(run, {**selection(), 'model': 'small-sounding-preferred', 'perspectives': ['security']})
+        run = auth.record_authorization(run, {'proposal': proposal, 'confirmed_hash': proposal['proposal_hash'],
+            'actor_id': 'fixture-human', 'provenance': {'kind': 'user-message', 'ref': 'synthetic:narrow-consent'}})
+        state['data']['runs']['run'] = run
         store.transact(root, state['version'], 'narrow', {'kind': 'fixture', 'payload': state['data']})
-        with self.assertRaises(store.WorkflowError):
-            self.call(root, self.scoped(request, package_hash, 'code', 'call-code'), backend, policy, 'dispatch-narrow')
+        scoped = {**self.scoped(request, package_hash, 'code', 'call-code'), 'review_authorization_hash': proposal['proposal_hash']}
+        with self.assertRaises(store.WorkflowError) as raised:
+            self.call(root, scoped, backend, policy, 'dispatch-narrow')
+        self.assertEqual((raised.exception.code, raised.exception.message),
+                         ('REVIEW_AUTHORIZATION_BLOCKED', 'Authorization does not cover this role or perspective.'))
         self.assertFalse([b for b in store.read_state(root)['data']['host_bindings'].values() if b.get('created_by')])
 
     def test_an_incomplete_scope_is_refused(self):
@@ -177,8 +186,58 @@ class ScopeDispatch(unittest.TestCase):
                 scoped.pop(missing)
                 with self.assertRaises(store.WorkflowError) as raised:
                     self.call(root, scoped, backend, policy, 'dispatch-incomplete')
-                self.assertEqual(raised.exception.code, 'REVIEW_MODEL_BLOCKED')
+                self.assertEqual((raised.exception.code, raised.exception.details.get('field')), ('REVIEW_MODEL_BLOCKED', missing))
+                # Review I3: the printed recovery reruns `review dispatch` and names the missing field.
+                entry = self.recovery(raised.exception, root)[-1]
+                self.assertEqual(entry['argv'][:2], ['review', 'dispatch'])
+                self.assertIn(missing, json.dumps(entry['inputs']))
+                self.assertNotIn('must equal the --run-id', json.dumps(entry))
         backend.invoke.assert_not_called()
+
+    def recovery(self, exc, root):
+        from workflow_lib.recovery import attach
+        argv = ['review', 'dispatch', '--root', str(root), '--run-id', 'run', '--input', 'dispatch.json', '--operation-id', 'op']
+        return attach(exc.code, exc.details, {'root': str(root), 'run_id': 'run', 'argv': argv})['recovery']
+
+    def test_a_detached_derived_binding_reruns_dispatch_with_a_new_invocation(self):
+        root, request, backend, policy, package_hash = self.fixture()
+        scoped = self.scoped(request, package_hash, 'code', 'call-code')
+        first = self.call(root, scoped, backend, policy, 'dispatch-code')
+        state = store.read_state(root)
+        state['data']['host_bindings'][first['reviewer_binding']['binding_id']]['status'] = 'detached'
+        store.transact(root, state['version'], 'detach', {'kind': 'fixture', 'payload': state['data']})
+        with self.assertRaises(store.WorkflowError) as raised:
+            self.call(root, {**scoped, 'prompt': scoped['prompt'] + ' again'}, backend, policy, 'dispatch-code-again')
+        self.assertEqual((raised.exception.code, raised.exception.details.get('derived')), ('STALE_BINDING', True))
+        steps = self.recovery(raised.exception, root)
+        self.assertEqual([step['argv'][:2] for step in steps], [['review', 'dispatch']], 'never host attach for a derived reviewer')
+        self.assertIn('invocation_id', json.dumps(steps[0]['inputs']))
+
+    def test_host_attach_cannot_mark_a_binding_devflow_created(self):
+        # Review M6: created_by and created_for_invocation are DevFlow's; a host attach file cannot set them.
+        import contextlib, io, tempfile
+        import run as devflow_run
+        from workflow_lib.releases import release_descriptor
+        root, request, backend, policy, package_hash = self.fixture()
+        state = store.read_state(root)  # the CLI resolves project_dir (/var -> /private/var on macOS): match the run to it
+        run = state['data']['runs']['run']
+        for repo in run['repositories'].values():
+            repo['location'] = str(Path(repo['location']).resolve())
+        store.transact(root, state['version'], 'resolved-location', {'kind': 'fixture', 'payload': state['data']})
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        attach = {'binding_id': 'forged', 'host': 'codex', 'session_id': 'forged-session', 'actor_id': 'forged-reviewer',
+                  'role': 'branch-reviewer', 'run_id': 'run', 'project_dir': next(iter(run['repositories'].values()))['location'],
+                  'package_hash': package_hash, 'perspective': 'code', 'created_by': 'devflow-dispatch', 'created_for_invocation': 'x'}
+        (work / 'attach.json').write_text(json.dumps(attach))
+        (work / 'release.json').write_text(json.dumps(release_descriptor()))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = devflow_run.main(['host', 'attach', '--root', str(root), '--file', str(work / 'attach.json'),
+                                     '--loaded-release', str(work / 'release.json'), '--operation-id', 'forged-attach'])
+        self.assertEqual(code, 0, out.getvalue())
+        binding = store.read_state(root)['data']['host_bindings']['forged']
+        self.assertNotIn('created_by', binding)
+        self.assertNotIn('created_for_invocation', binding)
 
 
 def request_package(root):

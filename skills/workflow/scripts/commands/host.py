@@ -174,6 +174,9 @@ def _dispatch(parsed):
         return _resolve_model(state['data'],binding,parsed.stage,parsed.root)
     request = cli_json_file(parsed.file)
     if not isinstance(request,dict):raise ValueError('host request must be an object')
+    if parsed.host_command in {'attach','legacy-adopt'}:
+        # Review M6: only review dispatch marks a binding DevFlow-created; a host attach file cannot claim it.
+        for reserved in ('created_by','created_for_invocation'):request.pop(reserved,None)
     from workflow_lib.journal_domains import digest
     client={'kind':parsed.host_command,'request':request}
     if getattr(parsed,'loaded_release',None):client['loaded_release']=cli_json_file(parsed.loaded_release)

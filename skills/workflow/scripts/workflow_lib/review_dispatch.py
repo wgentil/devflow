@@ -208,15 +208,20 @@ def reviewer_identity(run_id,scope,invocation_id):
             'actor_id':'devflow-reviewer-'+tag+'-'+actor[:12]}
 
 
+def need_field(ok,message,field):
+    """A scope refusal that names the missing input field, so its recovery reruns the dispatch naming it (review I3)."""
+    if not ok:raise WorkflowError('REVIEW_MODEL_BLOCKED',message,{'field':field})
+
+
 def requested_scope(request):
     role=str(request.get('role') or '').removesuffix('-reviewer')
-    need(role in REVIEW_ROLES,'Name an attached binding_id, or the reviewer scope: role (item, branch, pr or acceptance), '
-         'package_hash, perspective, and item_id for an item.')
+    need_field(role in REVIEW_ROLES,'Name an attached binding_id, or the reviewer scope: role (item, branch, pr or acceptance), '
+               'package_hash, perspective, and item_id for an item.','role')
     perspective=request.get('perspective')
-    need(role=='acceptance' or perspective in PERSPECTIVES,'Name the specialist perspective to dispatch.')
-    need(isinstance(request.get('package_hash'),str) and bool(request['package_hash'].strip()),'Name the package_hash to review.')
-    need(role!='item' or isinstance(request.get('item_id'),str) and bool(request['item_id'].strip()),'An item review names its item_id.')
-    need(isinstance(request.get('invocation_id'),str) and bool(request['invocation_id'].strip()),'Name the invocation_id of this dispatch.')
+    need_field(role=='acceptance' or perspective in PERSPECTIVES,'Name the specialist perspective to dispatch.','perspective')
+    need_field(isinstance(request.get('package_hash'),str) and bool(request['package_hash'].strip()),'Name the package_hash to review.','package_hash')
+    need_field(role!='item' or isinstance(request.get('item_id'),str) and bool(request['item_id'].strip()),'An item review names its item_id.','item_id')
+    need_field(isinstance(request.get('invocation_id'),str) and bool(request['invocation_id'].strip()),'Name the invocation_id of this dispatch.','invocation_id')
     return {'role':role,'package_hash':request['package_hash'],
             **({'perspective':perspective} if role!='acceptance' else {}),**({'item_id':request['item_id']} if role=='item' else {})}
 
@@ -253,7 +258,8 @@ def ensure_reviewer_binding(root,request,operation_id):
                  and existing.get('role')==scope['role']+'-reviewer' and all(existing.get(k)==scope.get(k) for k in ('package_hash','perspective','item_id')),
                  'The derived reviewer binding belongs to another scope.')
             if existing.get('status')!='active':
-                raise WorkflowError('STALE_BINDING','The reviewer binding '+ids['binding_id']+' for this invocation was detached; dispatch under a new invocation_id.')
+                raise WorkflowError('STALE_BINDING','The reviewer binding '+ids['binding_id']+' for this invocation was detached; dispatch under a new invocation_id.',
+                    {'binding_id':ids['binding_id'],'derived':True})
             binding={**ids,'revision':existing['revision'],'host':existing['host'],'created':False}
             return {'request':{**view,'revision':existing['revision']},'binding':binding}
         authorization_hash=_live_authorization(subject,request)

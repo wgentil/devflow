@@ -124,7 +124,12 @@ authorization the dispatch is refused (`NO_VALIDATED_PERMITTED_MODEL`, naming
 `review authorize-model`) and no binding is created; every other refusal stays. A
 re-dispatch of the same invocation (after `STALE_STATE`, say) reuses its binding,
 and a new invocation gets a binding and session of its own, so no `HOST_CONFLICT`
-arises. Input naming an attached `binding_id` and `revision` instead keeps working. An explicit `diagnostic: true` permits inspection of
+arises. A scope field that is missing is refused with `REVIEW_MODEL_BLOCKED` naming
+it (`field`), and a derived binding found detached is refused with `STALE_BINDING`
+(`derived: true`); both recoveries rerun `review dispatch` (the second under a new
+`invocation_id`), never `host attach`. A `host attach` file cannot set
+`created_by` or `created_for_invocation`: the CLI drops them. Input naming an
+attached `binding_id` and `revision` instead keeps working. An explicit `diagnostic: true` permits inspection of
 missing prerequisites; it never grants a passing assessment. Ordinary requirement
 acceptance retains its independent acceptance role and ordinary execution path.
 
