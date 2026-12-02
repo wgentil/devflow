@@ -97,6 +97,10 @@ def execute_challenge(repository:Path,request:dict,artifact_dir:Path)->dict:
     return receipt
 
 
+# The oracle labels a test review may give a behavior; report_contract lists them for the reviewer (task 27b F6).
+ORACLE_KINDS=('approved-rule','actual-user-decision','independent-example','published-contract')
+
+
 def validate_test_quality(subject:dict,package:dict,report:dict)->dict:
     """Validate an independent review's semantic mapping against real bound proof.
 
@@ -117,7 +121,7 @@ def validate_test_quality(subject:dict,package:dict,report:dict)->dict:
     accepted={}
     for row in behaviors:
         contract,behavior=expected[key(row)];authority=set(behavior['authority_refs'])
-        need(row.get('oracle_kind') in {'approved-rule','actual-user-decision','independent-example','published-contract'}
+        need(row.get('oracle_kind') in ORACLE_KINDS
              and row.get('oracle_rationale') and authority.issubset(set(row.get('authority_refs',[]))), 'Do not copy expected values from implementation output.')
         assertions=row.get('assertions',[]);alternatives=row.get('incorrect_behaviors',[])
         need(isinstance(assertions,list) and assertions and all(isinstance(a,dict) and a.get('target_id') and a.get('input_path') and a.get('assertion_ref') for a in assertions), 'Map authority to actual assertion locations and targets.')

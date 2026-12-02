@@ -327,6 +327,7 @@ def report_contract(role=None):
     from .reviews import (REVIEW_VERDICTS,PR_VERDICTS,FINDING_SHAPE,PERSPECTIVES,RECORD_FIELDS,LINEAGE_RECORD_FIELDS,
                           RECORD_SHAPE,closure_contract)
     from .oracle_acceptance import TEST_ORACLE_FIELDS
+    from .test_challenges import ORACLE_KINDS
     contract={'schema_version':1,'common_required':['package_hash','verdict','findings','review_input_ref','reviewed_inputs'],
         'package_hash':'Exactly this package\'s package_hash (the hash review record --package-hash names); any other value is refused.',
         'item_id':'For an item package, exactly this package\'s item_id.',
@@ -343,6 +344,7 @@ def report_contract(role=None):
         'test_perspective':{'test_oracles':{'shape':RECORD_SHAPE,'record_fields':list(TEST_ORACLE_FIELDS),
                 'meaning':'Actual linked RED/GREEN IDs, locked input hashes, targets, independent authority and failure relevance.'},
             'test_quality':{'contract_binding':'adversarial_bindings.inputs.contract_hash','limitations':'Explicit array.',
+                'oracle_kind':{'allowed':list(ORACLE_KINDS),'value':'where the expected value comes from; never the implementation output'},
                 'behaviors':'Every contract behavior with id/item_id, authority_refs, independently justified oracle_kind/oracle_rationale, assertions (target_id/input_path/assertion_ref), and incorrect_behaviors (text/failure_relevance/red_proof_id/green_proof_id/target_ids).'}},
         'finding_lineage':{'finding_equivalences':'id, member_ids, exact finding_hashes, source_identity, same_failure (trigger/observed/expected), same_correction, reason, evidence_refs.',
             'finding_partitions':'id, canonical_id, groups covering every original member exactly once, exact finding_hashes, source_identity, reason, evidence_refs.',
