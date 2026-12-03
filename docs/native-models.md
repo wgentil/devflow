@@ -302,9 +302,11 @@ so same-model applies there until a second one is added. A model that is neither
 shipped nor discovered is never chosen. If the implementer's model is unknown
 (its latest receipt observed none), the selection is recorded `same-model` with
 the rationale "implementer model unknown". A `host attach` file may declare the
-implementer host's own model (`declared_model`, implementer role only); it is used
-only when no receipt observed a model, and the rationale says it was declared at
-host attach, not observed.
+implementer host's own model (`declared_model`, implementer role only), fixed at the
+first attach (a refresh or resume cannot change it). It is used only when no receipt
+of that binding ever observed a model; a declaration that differs from an observed
+model is refused, naming both. The rationale says it was declared at host attach,
+not observed.
 
 The proposal and review evidence record `reviewer_independence`
 (`different-model`, `same-model` or `cross-harness`) and a `rationale`, for a

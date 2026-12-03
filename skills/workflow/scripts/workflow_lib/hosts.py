@@ -155,6 +155,12 @@ def apply_host_event(state: dict, kind: str, request: dict) -> dict:
         if terminal_prior:require_no_native_work(state['runs'][terminal_prior['run_id']],terminal_prior['binding_id'])
         prior = bindings.get(req['binding_id'])
         if prior and (req.get('resume') or req.get('refresh')):require_no_native_work(run,prior['binding_id'])
+        if (req.get('resume') or req.get('refresh')) and prior:
+            # Review M5 (task 27d): the declared model is fixed at the first attach; omitted, it is kept.
+            require('declared_model' not in req or req['declared_model'] == prior.get('declared_model'),
+                    'declared_model cannot change on a refresh or resume; it is fixed at the first attach.')
+            if 'declared_model' in prior:
+                req['declared_model'] = prior['declared_model']
         if req.get('resume'):
             require(not req.get('refresh') and prior and prior['status']=='detached' and prior['revision']==req.get('revision'), 'Resume needs exact detached binding revision.', 'STALE_BINDING')
             require(all(prior.get(k)==req.get(k) for k in ('host','session_id','actor_id','role','run_id','project_dir','package_hash','item_id')), 'Resume cannot change attachment identity or work scope.')

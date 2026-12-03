@@ -133,11 +133,15 @@ class DeclaredImplementerModel(unittest.TestCase):
 
     def test_an_observed_receipt_wins_over_the_declared_model(self):
         run = run_with_receipts(('impl', 'claude-sonnet-5-5'))
-        data = data_for(binding('impl', 'claude', declared_model='claude-opus-5-5'))
+        data = data_for(binding('impl', 'claude', declared_model='claude-sonnet-5-5'))  # agrees: the observed one is used
         self.assertEqual(review_proposals.implementer_evidence(run, data['host_bindings']['impl']),
                          ('claude-sonnet-5-5', 'observed'))
         _, proposal = propose_named(run, data, named())
         self.assertEqual(proposal['reviewer_independence'], 'same-model')
+        # Round 3 (I1): a declaration that differs from an observed model is refused, not silently outranked.
+        differing = data_for(binding('impl', 'claude', declared_model='claude-opus-5-5'))
+        with self.assertRaises(WorkflowError):
+            review_proposals.implementer_evidence(run, differing['host_bindings']['impl'])
 
     def test_the_named_rationale_says_the_model_was_declared(self):
         run = run_with_receipts()

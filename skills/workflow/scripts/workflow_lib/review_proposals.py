@@ -24,15 +24,43 @@ def implementer_model(run, binding_id):
     return None
 
 
+def _observed_models(run, binding_id):
+    """Every model a binding-scoped, non-repin receipt of ``binding_id`` observed, in receipt order, without repeats."""
+    from .backend_pin import is_repin
+    seen = []
+    for receipt in (run.get('model_receipts') or {}).values():
+        scope = receipt.get('scope') if isinstance(receipt, dict) else None
+        if is_repin(receipt) or not (isinstance(scope, dict) and scope.get('binding_id') == binding_id):
+            continue
+        observed = receipt.get('observed')
+        model = observed.get('model') if isinstance(observed, dict) else None
+        if isinstance(model, str) and model and model not in seen:
+            seen.append(model)
+    return seen
+
+
 def implementer_evidence(run, binding):
     """(model, evidence class) of the implementer: 'observed' from its latest model receipt; else the model its host
-    attach declared (ruling AU4: 'declared', never observed); else (None, 'unknown')."""
+    attach declared (ruling AU4: 'declared', never observed); else (None, 'unknown').
+
+    Review I1 (task 27d): the declared model is a fallback only. It is used only when no binding-scoped, non-repin
+    receipt ever observed a model. A declared value that differs from any observed model is refused, naming both; when
+    a receipt observed a model but the latest did not, the model is unknown, as before."""
     binding = binding if isinstance(binding, dict) else {}
+    declared = binding.get('declared_model')
+    declared = declared if isinstance(declared, str) and declared else None
+    observed_models = _observed_models(run, binding.get('binding_id'))
+    if declared is not None and any(model != declared for model in observed_models):
+        raise _blocked('The implementer binding declared model ' + declared + ' at host attach, but its receipts observed '
+                       + ', '.join(observed_models) + '. A declared model never overrides an observed one.',
+                       blocker_ids=['binding:declared-model-differs'], declared_model=declared,
+                       observed_models=observed_models)
     observed = implementer_model(run, binding.get('binding_id'))
     if observed:
         return observed, 'observed'
-    declared = binding.get('declared_model')
-    if isinstance(declared, str) and declared:
+    if observed_models:
+        return None, 'unknown'
+    if declared is not None:
         return declared, 'declared'
     return None, 'unknown'
 
