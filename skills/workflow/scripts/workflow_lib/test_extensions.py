@@ -131,9 +131,8 @@ def admit_extension(location,request,operation_id,actor_id=_LEGACY):
         requested_finding(subject,item['id'],request['requested_by_finding'])
         check_added_inputs(subject,item,repo,request.get('input_paths',[]))  # AP4: inputs are new since the prior GREEN
     record_extension(subject,record)
-    binding_note=None if adapter.session else declared_argv_binding(repo,item,request.get('input_paths',[]))
-    receipt=adapter.event('test-extension',record,operation_id)
-    return {**receipt,'argv_binding':binding_note} if binding_note and isinstance(receipt,dict) else receipt
+    if not adapter.session:declared_argv_binding(repo,item,request.get('input_paths',[]))
+    return adapter.event('test-extension',record,operation_id)
 
 
 def declared_argv_binding(repo,item,added):
@@ -141,7 +140,7 @@ def declared_argv_binding(repo,item,added):
 
     With a declared verification_command, every input (the item's own and the extension's) must bind to its argv by the
     unchanged rule, or the extension is refused before anything is recorded. With none, the RED --argv-json is the first
-    argv: the receipt lists every path it must name."""
+    argv and build verify checks it there. The committed-event receipt keeps its shape (REPAIR-4A), so nothing is added."""
     from pathlib import Path
     from .evidence import bind_argv_inputs
     paths=[name for name in item.get('verification_inputs') or [] if isinstance(name,str)]
@@ -149,9 +148,7 @@ def declared_argv_binding(repo,item,added):
     declared=item.get('verification_command')
     argv=declared.get('argv') if isinstance(declared,dict) else None
     if not (isinstance(argv,list) and argv and all(isinstance(a,str) for a in argv)):
-        return {'required_paths':sorted(paths),
-                'note':'Every path here must appear in the RED --argv-json, as an argv token or inside a declared runner '
-                       'configuration that is itself an argv token, and be passed as a --test-path.'}
+        return None
     contents={}
     for name in paths:
         try:contents[name]=(Path(repo)/name).read_bytes()

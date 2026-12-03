@@ -114,12 +114,11 @@ class ExtendTestsBindsTheDeclaredArgv(unittest.TestCase):
         self.assertEqual(code, 0, value)
         self.assertIn('W1', store.read_state(self.root)['data']['runs']['run']['test_extensions'])
 
-    def test_with_no_declared_command_the_receipt_lists_every_path_the_red_argv_must_name(self):
+    def test_with_no_declared_command_the_extension_is_recorded_with_its_receipt_unchanged(self):
         self.fixture()
         code, value = self.extend()
         self.assertEqual(code, 0, value)
-        self.assertEqual(value['argv_binding']['required_paths'], ['AGENTS.md', 'test.py'])
-        self.assertIn('--argv-json', value['argv_binding']['note'])
+        self.assertNotIn('argv_binding', value)  # the committed-event receipt shape is fixed (REPAIR-4A)
 
 
 class RedTimeRecovery(unittest.TestCase):
