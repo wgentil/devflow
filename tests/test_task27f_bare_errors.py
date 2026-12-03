@@ -112,6 +112,8 @@ class Inventory(unittest.TestCase):
         found = bare_raises()
         grown = {name: (count, BARE_RAISES.get(name, 0)) for name, count in found.items() if count > BARE_RAISES.get(name, 0)}
         self.assertEqual(grown, {}, 'new bare raise sites (found, allowed): raise a named WorkflowError with a recovery')
+        # Review F6 (27f round 1): a ratchet. A converted site must lower its pin, so the count can never regrow.
+        self.assertEqual(found, BARE_RAISES, 'bare raise sites changed: lower BARE_RAISES to the new counts')
 
 
 class ExcludeWrite(unittest.TestCase):

@@ -347,7 +347,7 @@ def prepare(path,operation_id):
         package['review_inputs']=subject['review_contract']['request'].get('review_inputs',[])
         package['review_requirements']=assessment(subject,{'role':'session'})
         from .adversarial_reviews import report_contract
-        package['report_contract']=report_contract()
+        package['report_contract']=report_contract('session')
         from .adversarial_reviews import review_material
         package.update(review_material(subject,{'role':'session'}))
         package['risk_record']=subject.get('risk_assessments',{}).get(digest({'role':'session'}))

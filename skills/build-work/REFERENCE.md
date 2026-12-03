@@ -63,21 +63,21 @@ The argv must name every `--test-path` as a token (`path`, `./path`, `--opt=path
 
 For IaC, run `build verify-iac-plan` with separate plan and policy argv JSON arrays. A passing policy command must emit JSON containing an empty `violations` list. After plan verification, record explicit scope with `build authorize-apply`, binding the active attempt, repository, exact argv arrays, actor, and plan proof ID; then apply with the returned authorization ID. Authorization is journaled and rejected if the repository changes after planning. For agent-configuration evaluation, record `verify-eval-set --phase baseline`, then run `--phase post --baseline-id ID` with the same case IDs and the configured pass-rate threshold.
 
-Inspect recorded proposals with `build test-change list --root <control> --run-id <run>`: no proposal ID is needed; `proposals` is empty or complete. Listing skips live-input preflight and receipt refresh and changes no state: it does not approve, apply or establish work readiness. See the [example](../../docs/examples/test-change-list.md).
+Inspect recorded proposals with `build test-change list --root <control> --run-id <run>`: no proposal ID is needed; `proposals` is empty or complete. Listing skips live-input preflight and receipt refresh and changes no workflow state: it does not approve, apply or establish work readiness. See the [example](../../docs/examples/test-change-list.md).
 
 If a RED-locked test needs a correction, propose a content-only patch with `build test-change propose`, review its returned patch and hash, then separately approve and apply that exact hash with the approving human's actor ID. An `applying` event is journaled before touching files, so gates refuse affected GREEN proofs even if interrupted. A retry reconciles an applied patch; re-run verification after applying. `build verify --report-format unittest` reads verbose Python unittest output (JSON and JUnit also work). At the correction limit, stop and record independent adjudication instead of cycling changes.
 
 ## Reusing recorded RED
 
-For a new attempt's GREEN, pass `--red-proof-id ID`; add
-`--red-run-id RUN` only for another run of this control root. The helper
-requires identical plan/spec/governing/item/repository identities, test hashes,
-target IDs, argv and report format, and a real failed target in the source RED.
-GREEN still runs fresh under the current token. Legacy proofs without this
-contract are not reusable. A qualifying recorded RED needs no code
-removal. A changed test or verifier requires new RED: put a review-driven fix's
-regression tests in a new file (`build extend-tests`) so RED-bound files stay
-byte-identical and their RED counts (`red_evidence`).
+For a new attempt's GREEN, pass `--red-proof-id ID`; add `--red-run-id RUN` only
+for another run of this control root. It requires identical
+plan/spec/governing/item/repository identities, test hashes, target IDs, argv
+and report format, and a real failed target in the source RED. GREEN still runs
+fresh under the current token. Legacy proofs are not reusable. A qualifying
+recorded RED needs no code removal. A changed test or verifier requires new RED:
+put a review-driven fix's regression tests in a new file beside them, as a
+trailing argv path (`build extend-tests`): RED-bound files stay byte-identical,
+so their RED counts.
 
 ## Reverify completed work
 

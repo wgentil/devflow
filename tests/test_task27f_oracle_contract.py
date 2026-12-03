@@ -87,5 +87,16 @@ class OracleContract(unittest.TestCase):
         self.assertEqual(caught.exception.details['field'], 'test_oracles')
 
 
+    def test_a_session_contract_keeps_test_quality_but_no_oracles(self):
+        """Review F5: standalone sessions take no test_oracles (validate_oracle_acceptance supports item and branch)."""
+        contract = report_contract('session')
+        self.assertNotIn('test_oracles', contract['test_perspective'])
+        self.assertIn('test_quality', contract['test_perspective'])
+        self.assertIn('absent', contract['test_oracles'])
+        from pathlib import Path as _Path
+        source = (_Path(__file__).resolve().parents[1] / 'skills/workflow/scripts/workflow_lib/session_evidence.py').read_text()
+        self.assertIn("report_contract('session')", source)
+
+
 if __name__ == '__main__':
     unittest.main()

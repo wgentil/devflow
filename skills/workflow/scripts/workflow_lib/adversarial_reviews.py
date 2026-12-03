@@ -408,6 +408,10 @@ def report_contract(role=None):
             'finding_dispositions':'id, finding_id, exact finding_hash, source_identity, disposition rejected/deferred, reason, evidence_refs and approved authority_refs for rejection; no model waiver or unproved resolution.'},
         'whole_scope_code':'risk_confirmation needs exact review_requirements.assessment_hash, disposition confirmed/conservative/raise, reason and package evidence; raising lists required_perspectives.',
         'limitations':'Unavailable or surviving required discrimination blocks pass. Missing business intent creates an actual question. Do not invent proof, decisions or execution.'}
+    if role=='session':
+        # Review F5 (27f round 1): a standalone session review keeps its test-quality rules but approves no oracles.
+        contract['test_perspective'].pop('test_oracles')
+        contract['test_oracles']='Must be absent or []: oracle approval belongs to independent item or branch review.'
     if role=='acceptance':
         # Task 27f G3 (ruling AX9): oracle approval belongs to item and branch review; an acceptance report carries none.
         contract.pop('test_perspective')

@@ -180,6 +180,30 @@ class RetainedRed(unittest.TestCase):
             with self.subTest(case=name), self.assertRaises(WorkflowError):
                 validate_test_quality(subject, package, report)
 
+    def test_the_retained_path_names_why_each_red_does_not_qualify(self):
+        """Review F9 (27f round 1): retained_red_refusal's own branches, and a token that is no earlier attempt."""
+        from workflow_lib.test_challenges import retained_red_refusal
+        cases = {'other-item': ('item_id', 'W2', 'another item'), 'not-fresh': ('fresh', False, 'fresh'),
+                 'unknown-token': ('token', 'zz', 'earlier attempt'), 'not-red': ('phase', 'GREEN', 'fresh RED')}
+        for name, (field, value, reason) in cases.items():
+            subject, _, _ = fixture()
+            subject['verification_proofs']['r1'][field] = value
+            problem = retained_red_refusal(subject, subject['verification_proofs']['r1'], subject['verification_proofs']['g2'])
+            with self.subTest(case=name):
+                self.assertIn(reason, problem or '')
+        subject, package, report = fixture()
+        subject['verification_proofs']['r1']['token'] = 'zz'
+        with self.assertRaises(WorkflowError) as caught:
+            validate_test_quality(subject, package, report)
+        self.assertEqual(caught.exception.details['reason'], 'RED_EVIDENCE_UNAVAILABLE')
+        self.assertIn('earlier attempt', caught.exception.details['refused_reds']['r1'])
+        for name in ('other-item', 'not-fresh'):
+            subject, package, report = fixture()
+            subject['verification_proofs']['r1'].update({'item_id': 'W2'} if name == 'other-item' else {'fresh': False})
+            with self.subTest(case=name), self.assertRaises(WorkflowError) as caught:
+                validate_test_quality(subject, package, report)
+            self.assertEqual(caught.exception.code, 'TEST_QUALITY_BLOCKED')
+
     def test_current_pair_must_still_validate(self):
         subject, package, report = fixture()
         subject['verification_proofs']['r2']['integrity']['source_identity'] = 'elsewhere'  # breaks g2's own pairing
