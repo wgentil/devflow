@@ -30,7 +30,9 @@ def protection_observations(subject: dict) -> dict:
     from .protected_changes import observe_protected_changes, validate_protected_changes
     protections = subject.get('protected_inventories')
     if not isinstance(protections, dict) or set(protections) != set(subject.get('repositories', {})):
-        raise WorkflowError('PROTECTION_INVENTORY_REQUIRED', 'Declare the governing protection inventory for every repository.')
+        missing = sorted(set(subject.get('repositories', {})) - set(protections if isinstance(protections, dict) else {}))
+        raise WorkflowError('PROTECTION_INVENTORY_REQUIRED', 'Declare the governing protection inventory for every repository.',
+                            {'repo_ids': missing} if missing else None)
     observations = {}
     for key,row in protections.items():
         observations[key] = observe_protected_changes(Path(subject['repositories'][key]['location']), row['inventory'], row['baseline'])

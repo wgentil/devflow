@@ -1120,7 +1120,7 @@ class ApprovalMatching(unittest.TestCase):
 
     def test_the_decisions_are_registered(self):
         from workflow_lib.stop_taxonomy import EXTRA_APPROVALS, RUN_LEVEL
-        self.assertEqual(EXTRA_APPROVALS['protection-inventory-approval'], frozenset({'PROTECTION_INVENTORY_BLOCKED'}))
+        self.assertEqual(EXTRA_APPROVALS['protection-inventory-approval'], frozenset({'PROTECTION_INVENTORY_BLOCKED', 'PROTECTION_INVENTORY_REQUIRED'}))
         self.assertEqual(EXTRA_APPROVALS['effect-limits-approval'], frozenset({'EFFECT_BLOCKED'}))
         self.assertIn('NO_VALIDATED_PERMITTED_MODEL', EXTRA_APPROVALS['reviewer-authorization'])
         self.assertTrue({'protection-inventory-approval', 'effect-limits-approval'} <= RUN_LEVEL)

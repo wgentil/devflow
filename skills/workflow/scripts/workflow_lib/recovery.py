@@ -642,8 +642,9 @@ def _extend_tests(details, context, why):
     item = details.get('item_id') if isinstance(details.get('item_id'), str) else ctx.item_id or '<item-id>'
     return command(['build', 'extend-tests', '--root', ctx.root, '--run-id', ctx.run_id, '--item', item,
                     '--input', '<extension.json>', '--operation-id', ctx.op('extend-tests', item), '--actor-id', '<actor-id>'],
-                   {'--input': {'schema': 'test-extension', 'item_id': item,
-                                'needs': ['input_paths', 'target_ids', 'reason']},
+                   {'--input': {'schema': 'test-extension',
+                                'needs': ['input_paths', 'target_ids', 'reason'],
+                                'note': 'Only these keys (and requested_by_finding); the run and item come from --run-id and --item.'},
                     '--actor-id': {'needs': ACTOR_NEEDS}},
                    note=why + ' Needs an issued attempt for the item.')
 
@@ -671,6 +672,13 @@ def _renew_extension(details, ctx, then, note):
                    then=then, note=note)
 
 
+def _verification_command_undeclared(details, context):
+    return _amend_item({**details, 'code': 'command'}, context,
+                       'Declare verification_command (argv naming each test path, env_allow, report_format json or junit) whose '
+                       'runner emits devflow-test-report-v2 rows with failure_phase or JUnit assertion markers, so RED can prove '
+                       'an assertion failure; or keep it and pass such a runner as --argv-json at RED.')
+
+
 def _extension_blocked(details, context):
     ctx = _Ctx(context)
     if details.get('reason') == 'EXTENSION_STALE':
@@ -678,6 +686,13 @@ def _extension_blocked(details, context):
                                  'The extension was recorded for an earlier attempt (after reverification, say). Record it again '
                                  'for this attempt with the same content, then run the refused command again: a RED proved under '
                                  'the same extension content stays reusable with --red-proof-id.')]
+    if details.get('reason') == 'UNEXPECTED_FIELDS':
+        unexpected = [str(f) for f in details.get('unexpected_fields') or []]
+        return [command(ctx.rerun(), {'--input': {'schema': 'test-extension', 'remove': unexpected,
+                                                  'needs': ['input_paths', 'target_ids', 'reason'],
+                                                  'note': 'Only input_paths, target_ids, reason and requested_by_finding.'}},
+                        note='Remove ' + ', '.join(unexpected) + ' from the input file (the run and item come from --run-id '
+                             'and --item), then run the command again.')]
     if details.get('reason') != 'ACTOR_MISSING':
         return [command(ctx.rerun(), {'--input': {'fix': 'declare only additive inputs, targets and their purpose, for the actual workflow run and item'}},
                         note='A test extension declares additive inputs and targets for an item of an actual run; correct the request.')]
@@ -802,6 +817,7 @@ RECOVERY = {
     'PROJECT_BINDING_MISMATCH': _reattach, 'TASK_MAPPING_UNAVAILABLE': _reattach, 'STALE_BINDING': _stale_binding,
     'REVIEW_MODEL_BLOCKED': _review_model_blocked,
     'REVIEWER_ROLE_IDENTITY_CONFLICT': _role_identity_conflict,
+    'VERIFICATION_COMMAND_UNDECLARED': _verification_command_undeclared,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status,
     'ACTIVE_ATTEMPT': _run_status, 'TASK_ATTEMPT_STALE': _run_status, 'FINAL_PROOF_REQUIRED': _run_status,
@@ -832,7 +848,7 @@ BLOCKER_FIELDS.update({
     'VERIFICATION_DECLARATION_MISSING': ('item_id',), 'ENV_ALLOW_INVALID': ('item_id',),
     'VERIFY_INTERPRETER_FORBIDDEN': ('item_id',), 'REUSE_RUN_CONFIG_UNAVAILABLE': ('run_id',), 'ACTOR_REQUIRED': ('run_id',),
     'WORKER_BACKEND_CHANGED': ('host',), 'BACKEND_PIN_SUPERSEDED': ('host',),
-    'TEST_EXTENSION_BLOCKED': ('item_id',), 'STALE_BINDING': ('binding_id',), 'REVIEWER_ROLE_IDENTITY_CONFLICT': ('role', 'perspective'), 'REVIEW_MODEL_BLOCKED': ('field',), 'GATE_ENV_NOT_ALLOWED': ('names',), 'CONTEXT_SECTION_UNAVAILABLE': ('heading',),
+    'TEST_EXTENSION_BLOCKED': ('item_id',), 'PROTECTION_INVENTORY_REQUIRED': ('repo_ids', 'repo_id'), 'STALE_BINDING': ('binding_id',), 'REVIEWER_ROLE_IDENTITY_CONFLICT': ('role', 'perspective'), 'REVIEW_MODEL_BLOCKED': ('field',), 'GATE_ENV_NOT_ALLOWED': ('names',), 'CONTEXT_SECTION_UNAVAILABLE': ('heading',),
     'CONTEXT_BUDGET_EXCEEDED': ('artifact_id',), 'DOCUMENT_APPROVAL_REQUIRED': ('repo_id', 'path'),
     'HOOK_REFERENCE_INVALID': ('field',), 'HUMAN_APPROVAL_INVALID': ('subject_hash',), 'HUMAN_APPROVAL_REQUIRED': ('subject_hash',),
     'ISSUE_POLICY_SELECTION_REQUIRED': ('operation_id', 'sequence'), 'SETTINGS_INVALID': ('field', 'path'),
@@ -843,7 +859,7 @@ BLOCKER_FIELD_PREFIX = {'gate_ids': 'gate-runner', 'gate_id': 'gate', 'changed_p
                         'names': 'env', 'heading': 'heading', 'artifact_id': 'artifact', 'repo_id': 'repository',
                         'operation_id': 'operation', 'sequence': 'sequence', 'subject_hash': 'subject', 'binding_id': 'binding',
                         'question_ids': 'question', 'changed': 'binding-changed',
-                        'role': 'role', 'perspective': 'perspective'}
+                        'role': 'role', 'perspective': 'perspective', 'repo_ids': 'repository'}
 
 SCOPES = {'SPEC_NOT_APPROVED': 'spec', 'SPEC_APPROVAL_STALE': 'spec', 'PLAN_STALE': 'plan', 'BINDING_DETACHED': 'binding',
           'TEST_INTEGRITY_BLOCKED': 'test-integrity', 'PROTECTED_CHANGE_BLOCKED': 'protected-change',

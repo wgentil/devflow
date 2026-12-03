@@ -14,7 +14,7 @@ exactly one class.
   approval, a run-scoped limit override, an enforced-run amend-item approval and delivery. Tampered release files, a
   release refresh and a reached repair limit are also human, but outside that list: a report that holds one fails.
   Four more decisions are human and counted, though outside the pinned ten: the governing-inventory authorization
-  (`protection-inventory-approval`, `PROTECTION_INVENTORY_BLOCKED`), the effect-limits configuration
+  (`protection-inventory-approval`, `PROTECTION_INVENTORY_BLOCKED` or `PROTECTION_INVENTORY_REQUIRED`), the effect-limits configuration
   (`effect-limits-approval`, `EFFECT_BLOCKED` for missing limits), a reviewer question answer
   (`reviewer-question-answer`, `BUSINESS_CLARIFICATION_REQUIRED`) and, on an enforced run, a gate change after the run's
   first `harden configure` (`gate-change-approval`, `HUMAN_APPROVAL_REQUIRED` with approval kind `gate-change`, bound to

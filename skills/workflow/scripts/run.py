@@ -486,6 +486,20 @@ def _refusal(exc: WorkflowError, parsed, argv) -> dict:
     return {"error": exc.code, "message": fill_text(exc.message, context), **attach(exc.code, exc.details, context)}
 
 
+def _early_prerequisites(root, data, run):
+    """Task 27c F1 (AUT-4): the missing protection inventories (a pending human step) and the items with no declared
+    verification command (a warning), reported beside the preflight report."""
+    from workflow_lib.run_preflight import protection_inventory_pending, verification_command_advisories
+    out = {}
+    pending = protection_inventory_pending(root, data, run)
+    if pending:
+        out["protection_inventory_pending"] = pending
+    advisories = verification_command_advisories(root, run)
+    if advisories:
+        out["advisories"] = advisories
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     started = time.monotonic()
     parsed = None
@@ -770,6 +784,7 @@ def main(argv: list[str] | None = None) -> int:
                 pending = effect_limits_pending(root, run_state)  # AUT-4: a human sets the effect limits before any worker runs
                 if pending:
                     result["effect_limits_pending"] = pending
+                result.update(_early_prerequisites(root, data, run_state))
         elif parsed.command == "run" and parsed.run_command in {"next", "retry"}:
             root = Path(parsed.root).expanduser().resolve()
             from workflow_lib.context_preparation import read_context_state,prepare_context,commit_prepared_attempt
@@ -960,6 +975,7 @@ def main(argv: list[str] | None = None) -> int:
             pending = effect_limits_pending(Path(parsed.root), run)  # AUT-4: a human sets the effect limits before any worker runs
             if pending:
                 result["effect_limits_pending"] = pending
+            result.update(_early_prerequisites(Path(parsed.root), state["data"], run))
         elif parsed.command == "run" and parsed.run_command == "amend-item":
             state = initial_state if initial_state is not None else read_command(Path(parsed.root), parsed)
             run = state["data"].get("runs", {}).get(parsed.run_id)

@@ -68,7 +68,7 @@ HUMAN_APPROVALS: dict[str, frozenset[str]] = {
 # Their refusals never count themselves: the approval is the run's recorded decision, and a refusal with no recorded
 # decision after it is a defect (never a zero-count approval).
 EXTRA_APPROVALS: dict[str, frozenset[str]] = {
-    'protection-inventory-approval': frozenset({'PROTECTION_INVENTORY_BLOCKED'}),
+    'protection-inventory-approval': frozenset({'PROTECTION_INVENTORY_BLOCKED', 'PROTECTION_INVENTORY_REQUIRED'}),
     'effect-limits-approval': frozenset({'EFFECT_BLOCKED'}),
     'reviewer-question-answer': frozenset({'BUSINESS_CLARIFICATION_REQUIRED'}),
     # Also a code of a pinned decision: a dispatch with no recorded reviewer authorization prints the authorize-model recovery.

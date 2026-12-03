@@ -351,6 +351,40 @@ def effect_limits_pending(root: Path, run: dict) -> dict | None:
     return {**problem, 'severity': 'pending-human'}
 
 
+def protection_inventory_pending(root: Path, data: dict, run: dict) -> list[dict]:
+    """Task 27c F1c (AUT-4): each repository of an enforced run with no protected inventory yet, as a pending human step.
+
+    Extend-tests, RED and GREEN refuse PROTECTION_INVENTORY_REQUIRED without one, and declaring it is the person's
+    authorization (`enforcement protect-inventory`), so run start and run preflight name it beside the report, never
+    inside it, like ``effect_limits_pending``."""
+    from .action_policy import enforcement_version
+    if enforcement_version(run) is None:
+        return []
+    repositories = set(run.get('repositories') or {}) | {i.get('repo_id') for i in (run.get('plan') or {}).get('work_items', [])
+                                                         if isinstance(i, dict) and i.get('repo_id')}
+    declared = set(run.get('protected_inventories') or {})
+    context = {'root': str(root), 'run_id': run.get('id')}
+    return [{**_problem('PROTECTION_INVENTORY_REQUIRED', {'repo_id': repo_id},
+                        f'Repository {repo_id} has no protected inventory: the person authorizes the exact governing '
+                        'inventory with enforcement protect-inventory before extend-tests, RED or GREEN.', context),
+             'severity': 'pending-human'} for repo_id in sorted(r for r in repositories if isinstance(r, str)) if repo_id not in declared]
+
+
+def verification_command_advisories(root: Path, run: dict) -> list[dict]:
+    """Task 27c F1 (AUT-4 AC2): an enforced code item with no verification_command gets no runner dry run, so nothing
+    shows before RED that its runner can prove an assertion failure. Reported beside the preflight report as a warning."""
+    from .action_policy import enforcement_version
+    if enforcement_version(run) is None:
+        return []
+    context = {'root': str(root), 'run_id': run.get('id')}
+    return [{**_problem('VERIFICATION_COMMAND_UNDECLARED', {'item_id': item['id']},
+                        f"Work item {item['id']} declares no verification_command, so no dry run checked its runner. RED needs a "
+                        f'runner that emits devflow-test-report-v2 rows with failure_phase, or JUnit assertion markers; see {REPORT_DOC}.',
+                        context, doc=REPORT_DOC), 'severity': 'warn'}
+            for item in (run.get('plan') or {}).get('work_items', [])
+            if isinstance(item, dict) and item.get('kind') == 'code' and item.get('verification_command') is None]
+
+
 def report(problems: list[dict]) -> dict:
     blocking = any(p['severity'] == 'block' for p in problems)
     return {'status': 'block' if blocking else 'warn' if problems else 'ok', 'problems': problems}

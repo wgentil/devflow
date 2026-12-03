@@ -117,8 +117,15 @@ def dispatch(parsed: argparse.Namespace) -> dict:
     if parsed.build_command == 'extend-tests':
         from workflow_lib.test_extensions import admit_extension
         request=cli_json_file(parsed.input)
-        if not isinstance(request,dict) or set(request)-{'input_paths','target_ids','reason','requested_by_finding'}:
+        accepted={'input_paths','target_ids','reason','requested_by_finding'}
+        if not isinstance(request,dict):
             raise WorkflowError('TEST_EXTENSION_BLOCKED','Declare only additive inputs, targets and their purpose.')
+        if set(request)-accepted:
+            unexpected=sorted(set(request)-accepted)
+            # Task 27c F1a: named, so the recovery says which fields to drop; run and item come from --run-id and --item.
+            raise WorkflowError('TEST_EXTENSION_BLOCKED','Declare only additive inputs, targets and their purpose; remove '
+                                +', '.join(unexpected)+' from the input file (the run and item come from --run-id and --item).',
+                                {'reason':'UNEXPECTED_FIELDS','unexpected_fields':unexpected,'accepted_fields':sorted(accepted)})
         if parsed.session:
             if parsed.run_id or parsed.item:raise WorkflowError('TEST_EXTENSION_BLOCKED','Standalone selection cannot invent a workflow item.')
             selection={'session':True};location=parsed.session

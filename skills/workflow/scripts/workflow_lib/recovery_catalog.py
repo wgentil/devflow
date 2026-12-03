@@ -557,7 +557,14 @@ register({
         {'--input': {'schema': 'protect-inventory', 'run_id': '$run_id',
                      'needs': 'the person\'s exact authorization: {approved: true, actor_id, reason, inventory_hash, governing_digest}'}},
         'The exact governing inventory needs the person\'s authorization; an agent cannot give it.', then='rerun')),
-    'PROTECTION_INVENTORY_REQUIRED': steps(ENF('protect-inventory', 'protect-inventory', 'Declare the governing inventory first.', run_id='$run_id')),
+    # Task 27c F1c: declaring the inventory is the person's authorization, so this is the same human decision as BLOCKED.
+    'PROTECTION_INVENTORY_REQUIRED': steps(ask(
+        'protection-inventory-approval', ['enforcement', 'protect-inventory', '--root', '$root', '--input', '<inventory.json>',
+                                          '--operation-id', '$op:protect-inventory'],
+        {'--input': {'schema': 'protect-inventory', 'run_id': '$run_id',
+                     'needs': 'for each repository without one: repo_id, the protected paths and the person\'s exact authorization '
+                              '{approved: true, actor_id, reason, inventory_hash, governing_digest}'}},
+        'Each repository of an enforced run needs a protected inventory the person authorizes; an agent cannot give it.', then='rerun')),
     'EFFECT_POLICY_BLOCKED': steps(ENF('extend-effects', 'effect-policy-extension', 'Approve an exact monotonic extension after workers are reconciled.')),
     'TRANSPORT_RECEIPT_REQUIRED': steps(step(['host', 'model-reconcile', '--root', '$root', '--operation-id', '$op:reconcile', '--file', '<reconcile.json>'],
                                              {'--file': {'schema': 'model-reconciliation'}}, 'A bound worker completion is recorded by its transport adapter, not by a generic event.', then='rerun')),
