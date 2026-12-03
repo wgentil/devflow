@@ -79,17 +79,18 @@ qualifying recorded RED exists. A changed test or verifier requires new RED.
 
 ## Reverify completed work
 
-When later commits make a completed code item's exact-head proof stale, use
-`run reverify --root CONTROL --run-id RUN --item ITEM`. It issues a fresh token
-and makes that item pending. Keep implementation files in place; run GREEN with
-`--red-proof-id` (and explicit `--red-run-id` for another run) only when its
-recorded contract qualifies, then submit `passed` with the new proof ID.
-Old tokens/proofs cannot complete the new attempt. Affected item and higher-level
-review/acceptance evidence remains in history but requires renewal. Existing same-token workflows
-still work. Unrelated commits are not assumed harmless: exact repository freshness
-remains required. Finish all planned commits, then reverify stale code items at
-that final state without further commits between checks. Stop/reconcile active
-workers or repairs first. Non-code items require their existing verifier flows.
+When later commits stale a completed code item's exact-head proof, run
+`enforcement observe-source` and renew the item's `review contract` (any commit
+stales it), then `run reverify --root CONTROL --run-id RUN --item ITEM`. It
+issues a fresh token and makes the item pending. Keep implementation files; run
+GREEN with `--red-proof-id` only when its recorded contract qualifies (above),
+then submit `passed` with the new proof ID.
+Reverify one item at a time (reverify, GREEN, `run result`): a run has one
+active attempt. Old tokens/proofs cannot complete the new attempt. Affected item
+evidence stays in history; its reviews and acceptance need renewal. Same-token
+workflows still work. Unrelated commits also stale proofs. Finish all planned
+commits first; commit nothing between checks. Stop/reconcile active workers or
+repairs first. Non-code items use their existing verifier flows.
 
 ## Result proof identity
 

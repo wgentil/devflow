@@ -233,8 +233,13 @@ def _gate_status(run: dict, live: bool = True, control_root=None, fingerprints: 
                     review.get("package_hash") == accepted[-1].get("package_hash") and _review_current(run, review, live,control_root)
                     for review in run.get("reviews", {}).get("acceptance", []))):
                 stage = "delivery" if hardening_ready(run, live, fingerprints) else "hardening"
-    actions = [{'item_id':item['id'],'command':'run reverify',
-                'reason':'Completed code proof no longer matches the repository; issue a fresh attempt and GREEN proof.'}
+    # Task 27e M1-F4/M1-F2: any commit stales every implementation contract (it binds the observed source), so the
+    # contract is renewed first; and a run has one active attempt, so items are reverified one at a time.
+    actions = [{'item_id':item['id'],'command':'run reverify','before':['enforcement observe-source','review contract'],
+                'sequence':'one-at-a-time',
+                'reason':'Completed code proof no longer matches the repository; issue a fresh attempt and GREEN proof. '
+                         'First observe the source and renew the item\'s implementation contract (any commit makes it '
+                         'stale); then reverify one item at a time: reverify, GREEN, result, then the next item.'}
                for item in run.get('plan',{}).get('work_items',[]) if item['id'] in unverified
                and item.get('kind') == 'code' and run.get('items',{}).get(item['id'],{}).get('status') == 'complete']
     recovery = {'reverification_actions':actions} if actions else {}
