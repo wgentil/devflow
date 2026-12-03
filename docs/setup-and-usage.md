@@ -94,6 +94,7 @@ It initializes missing `.devflow/control` records, registers a stable repository
 identity and preserves existing data. `.devflow/hosts` holds rebuildable session
 locators. Git excludes runtime data locally, and ingestion excludes it independently.
 Mutable inputs/artifacts belong in the project/control root, never plugin caches.
+Write the input files a host passes with `--input`, `--file` or `--report-json` under `<control>/inputs/`, one file per operation, and never edit one after use: the acceptance report rereads them. Never use a name DevFlow owns (`artifacts`, `events`, `objects`, `store-v2`, `pins`, `maintenance`, `context-*`, `native-*`, `*.jsonl`), and keep throwaway scratch outside both the control root and the repository. Verification runners and other tools a command or gate runs belong in the repository, committed and reviewed, so their proofs can be reproduced from the delivered code; a runner kept in the control root cannot be.
 
 No Git project requires a focused project choice; DevFlow does not initialize Git
 or choose a sibling project. Several resumable runs require a run selection.

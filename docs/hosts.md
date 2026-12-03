@@ -301,6 +301,8 @@ Known mapped completion blocks on locator/root/binding inconsistencies, includin
 a wrong existing journal. Repair attachment against the task index's intended
 control root; never edit authoritative history to make a task complete.
 
+Write the input files a host passes with `--input`, `--file` or `--report-json` under `<control>/inputs/`, one file per operation, and never edit one after use: the acceptance report rereads them. Never use a name DevFlow owns (`artifacts`, `events`, `objects`, `store-v2`, `pins`, `maintenance`, `context-*`, `native-*`, `*.jsonl`), and keep throwaway scratch outside both the control root and the repository. Verification runners and other tools a command or gate runs belong in the repository, committed and reviewed, so their proofs can be reproduced from the delivered code; a runner kept in the control root cannot be.
+
 Native discovery, selected-model probes and scoped launch are integrated. Hooks
 and portable read-only resolution never launch workers or contact providers.
 No representative capability-validated automatic mappings ship in this release.
