@@ -487,7 +487,17 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
                 from .requested_lineage import check_lineage_pair  # AP1: the prior attempt's RED, plus requested targets
                 check_lineage_pair(baseline, integrity, red_source)
             else:
-                validate_test_pair(baseline, integrity, integrity_contract, require_review=False)
+                try:
+                    validate_test_pair(baseline, integrity, integrity_contract, require_review=False)
+                except WorkflowError as exc:
+                    if (exc.details or {}).get('integrity') == 'contract-mismatch':
+                        # Round 1 M3: name the retained REDs of this item proved under the current contract, if any, so the
+                        # recovery is the reuse path when one qualifies and a fresh genuine RED when none does.
+                        exc.details = {**exc.details, 'item_id': item_id, 'attempt_id': token, 'reusable_red_ids': sorted(
+                            pid for pid, row in run.get('verification_proofs', {}).items()
+                            if row.get('phase') == 'RED' and row.get('passed') is True and row.get('item_id') == item_id
+                            and (row.get('integrity') or {}).get('contract') == integrity_contract)}
+                    raise
         proof['integrity'] = integrity
         proof['source_identity'] = observation['source_identity']
         proof['source_observation'] = observation

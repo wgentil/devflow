@@ -393,13 +393,28 @@ def _reuse_red(details, ctx):
     """Task 27c F3, ruling AL2: GREEN's contract differs from its RED's. A RED of committed code would be manufactured, so
     the recovery is the RED-reuse path: renew the item's test extension for this attempt when it has one, then GREEN with
     --red-proof-id of the RED proved under the same contract. Never a RED step."""
+    reusable = details.get('reusable_red_ids')
+    if isinstance(reusable, list) and not reusable:
+        # Round 1 M3: no retained RED was proved under this contract. The honest next step is a fresh RED on source that
+        # genuinely fails the changed test; never restore older code to make a test fail.
+        argv = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id, '--phase', 'red',
+                '--argv-json', '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>',
+                '--operation-id', ctx.op('red', 'fresh')]
+        return [command(argv, {'--argv-json': {'schema': 'verify-argv', 'item_id': ctx.item_id},
+                               '--test-path': {'from': 'the current test contract'}, '--target-id': {'from': 'the current test contract'}},
+                        note='No retained RED was proved under the current test contract. Record a fresh RED only on source '
+                             'that genuinely fails the changed test (a behaviour the code still lacks). Never restore or revert '
+                             'older code to make a test fail; if the code already meets the changed test, report it to the person.')]
     words = [str(a) for a in ctx.argv or []]
+    if isinstance(reusable, list) and reusable and '--red-proof-id' not in words:
+        words = []
     if words[:2] == ['build', 'verify'] and '--red-proof-id' in words[:-1]:
         green = words
     else:
         green = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id, '--phase', 'green',
                  '--argv-json', '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>',
-                 '--red-proof-id', '<red-proof-id>', '--red-run-id', ctx.run_id, '--operation-id', ctx.op('green', 'reuse')]
+                 '--red-proof-id', reusable[-1] if isinstance(reusable, list) and reusable else '<red-proof-id>',
+                 '--red-run-id', ctx.run_id, '--operation-id', ctx.op('green', 'reuse')]
     inputs = {} if green is words else {'--argv-json': {'schema': 'verify-argv', 'item_id': ctx.item_id},
                                         '--test-path': {'from': 'the RED proof being reused'},
                                         '--target-id': {'from': 'the RED proof being reused'},

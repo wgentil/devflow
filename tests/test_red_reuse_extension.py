@@ -24,14 +24,14 @@ class RedReuseAfterReverify(unittest.TestCase):
         self.h.setUp()
         self.addCleanup(self.h.doCleanups)
 
-    def extend(self, reason='The digit case the item must keep.'):
+    def extend(self, reason='The digit case the item must keep.', paths=('test_digits.py',), targets=('test_digits',)):
         from workflow_lib.test_extensions import admit_extension
         h = self.h
         h.ops += 1
         h.review_policy(True)
         try:
-            return admit_extension(h.root, {'run_id': 'run-1', 'item_id': 'W1', 'input_paths': ['test_digits.py'],
-                                            'target_ids': ['test_digits'], 'reason': reason},
+            return admit_extension(h.root, {'run_id': 'run-1', 'item_id': 'W1', 'input_paths': list(paths),
+                                            'target_ids': list(targets), 'reason': reason},
                                    'extend-%d' % h.ops, actor_id='fixture-author')
         finally:
             h.review_policy(False)
@@ -82,6 +82,47 @@ class RedReuseAfterReverify(unittest.TestCase):
         with self.assertRaises(WorkflowError) as raised:
             self.green(token, red_proof_id=red['id'])
         self.assertEqual(raised.exception.code, 'TEST_INTEGRITY_BLOCKED')
+        # Round 1 M3: no RED was proved under the changed contract, so the recovery is a fresh genuine RED, never a restore.
+        exc = raised.exception
+        self.assertEqual(exc.details.get('reusable_red_ids'), [])
+        from workflow_lib.recovery import attach
+        steps = attach(exc.code, exc.details, {'root': '/c', 'run_id': 'run-1', 'argv': ['build', 'verify']})['recovery']
+        self.assertEqual([s['argv'][s['argv'].index('--phase') + 1] for s in steps], ['red'])
+        self.assertIn('Never restore', steps[0]['note'])
+
+    def test_changed_targets_or_input_paths_still_need_a_red(self):
+        # Round 1 M4: renewing with an added target and input path refuses the old RED, and the recovery asks for a
+        # fresh genuine RED (no RED proved under the new contract), never a restore of older code.
+        red, token = self.walkthrough3()
+        h = self.h
+        (h.repo / 'test_more.py').write_text(lineage.DIGITS.replace('test_digits', 'test_more') % '30')
+        h.git('add', 'test_more.py')
+        h.git('commit', '-qm', 'test: one more case')
+        h.observe()
+        self.extend(paths=('test_digits.py', 'test_more.py'), targets=('test_digits', 'test_more'))
+        from workflow_lib.evidence import capture_evidence
+        paths = PATHS + ('test_more.py',)
+        with self.assertRaises(WorkflowError) as raised:
+            capture_evidence(h.root, 'run-1', token, 'GREEN', h.argv + list(paths), list(paths),
+                             list(TARGETS) + ['test_more'], 20, red_proof_id=red['id'])
+        exc = raised.exception
+        self.assertIn(exc.code, {'RED_REUSE_MISMATCH', 'TEST_INTEGRITY_BLOCKED'})  # the old RED no longer qualifies
+        from workflow_lib.recovery import attach
+        steps = attach(exc.code, exc.details, {'root': '/c', 'run_id': 'run-1', 'argv': ['build', 'verify']})['recovery']
+        if exc.details.get('integrity') == 'contract-mismatch':
+            self.assertEqual(exc.details.get('reusable_red_ids'), [])
+            self.assertEqual(len(steps), 1)
+            argv = steps[0]['argv']
+            self.assertEqual(argv[argv.index('--phase') + 1], 'red')
+            self.assertIn('Never restore', steps[0]['note'])
+        self.assertNotIn('checkout', str(steps))
+
+    def test_a_qualifying_red_is_named_in_the_reuse_recovery(self):
+        from workflow_lib.recovery import attach
+        details = {'integrity': 'contract-mismatch', 'item_id': 'W1', 'reusable_red_ids': ['red-9']}
+        steps = attach('TEST_INTEGRITY_BLOCKED', details, {'root': '/c', 'run_id': 'run-1', 'argv': ['build', 'verify']})['recovery']
+        argv = steps[-1]['argv']
+        self.assertEqual(argv[argv.index('--red-proof-id') + 1], 'red-9')
 
     def test_a_stale_extension_names_its_renewal(self):
         red, token = self.walkthrough3()
