@@ -941,6 +941,43 @@ def _item_ineligible(details, context):
 _item_ineligible.scope, _item_ineligible.ids, _item_ineligible.invariant = 'run', (), False  # the catalog entry's
 
 
+def _item_review_superseded(details, context):
+    """Task 27f G1-a (ruling AX1, #16): a report on a superseded item package cannot count. Reopened: fix the findings in
+    a new attempt, then review the new package from every required perspective. A new attempt or changed governing
+    inputs: prepare the package again for the current state and dispatch each perspective against it."""
+    ctx = _Ctx(context)
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) and details['item_id'] else ctx.item_id or '<item-id>'
+    package = ['review', 'package', '--root', ctx.root, '--run-id', ctx.run_id, '--role', 'item', '--item', item,
+               '--repositories-json', '<repositories.json>', '--operation-id', ctx.op('repackage', item)]
+    dispatch = ['review', 'dispatch', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<dispatch.json>',
+                '--operation-id', ctx.op('dispatch', item)]
+    dispatch_inputs = {'--input': {'schema': 'review-dispatch', 'role': 'item', 'item_id': item,
+                                   'package_hash': '<new-package-hash>', 'perspective': '<each required perspective>',
+                                   'invocation_id': '<new invocation id>'}}
+    if details.get('reason') == 'item-reopened':
+        by = details.get('reopened_by_review_id')
+        return [command(['run', 'retry', '--root', ctx.root, '--run-id', ctx.run_id, '--item', item,
+                         '--operation-id', ctx.op('retry', item)], {},
+                        note='The ' + (str(details.get('reopened_by_perspective')) + ' ' if details.get('reopened_by_perspective') else '')
+                             + 'request-changes review' + (' ' + str(by) if by else '') + ' reopened ' + item
+                             + ', so no other report on package ' + str(details.get('package_hash')) + ' can count; do not '
+                             'dispatch or record more perspectives on it. Fix the findings in a new attempt: `run retry`, '
+                             'RED, GREEN, `run result`, then `review package` and dispatch every required perspective '
+                             'again against the new package.')]
+    why = {'attempt-changed': 'The item has a newer attempt than the package reviews',
+           'governing-changed': 'The governing inputs changed after the package was prepared (record any governing '
+                                'reassessment the run asks for first)'}.get(details.get('reason'),
+                                                                           'The item is not reviewable in its current state')
+    return [command(package, {'--repositories-json': {'needs': 'the repositories file for the current heads'}},
+                    note=why + ': prepare the package again for the current state.'),
+            command(dispatch, dispatch_inputs, note='Dispatch each required perspective against the new package, then '
+                                                    'record its report.')]
+
+
+_item_review_superseded.scope, _item_review_superseded.ids, _item_review_superseded.invariant = (
+    'review', ('run_id', 'item_id'), False)
+
+
 def _red_evidence_unavailable(details, context):
     """Task 27f G2 side defect 1: no RED shows a behaviour's target failing (multi-item2: the regression test was edited
     into a RED-bound file, so the earlier attempt's RED no longer qualifies). No reviewer output can supply evidence, so
@@ -1184,6 +1221,7 @@ RECOVERY = {
     'FINDING_INDEX_BLOCKED': _finding_index_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status, 'ATTEMPT_ACTIVE': _attempt_active, 'ITEM_INELIGIBLE': _item_ineligible,
+    'ITEM_REVIEW_SUPERSEDED': _item_review_superseded,
     'ACTIVE_ATTEMPT': _run_status, 'TASK_ATTEMPT_STALE': _run_status, 'FINAL_PROOF_REQUIRED': _run_status,
     'VERIFIED_RESULT_REQUIRED': _run_status,
 }

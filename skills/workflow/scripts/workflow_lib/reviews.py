@@ -492,11 +492,56 @@ def validate_item_review_scope(run: dict, package: dict, report: dict) -> None:
     if package.get('role') == 'item' and report.get('item_id') != item_id:
         raise report_invalid('Item review must match the completed item, current attempt and governing inputs.',
                              field='item_id', expected=item_id, package_hash=package.get('package_hash'))
-    if (package.get('role') != 'item' or report.get('item_id') != item_id
-            or not item_review_candidate(run,item_id) or not item.get('attempts')
-            or item['attempts'][-1].get('token') != package.get('item_attempt_token')
-            or package.get('governing_digest') != run.get('governing_digest')):
+    if package.get('role') != 'item' or report.get('item_id') != item_id:
         raise ValueError('Item review must match the completed item, current attempt and governing inputs.')
+    require_item_review_current(run, package)
+
+
+class ItemReviewSuperseded(WorkflowError, ValueError):
+    """Task 27f G1-a (ruling AX1, #16): an item package that can no longer be reviewed. Still a ValueError, so the reducer
+    keeps wrapping it as INVALID_EVENT on replay; the CLI reports this named refusal with its reason and recovery."""
+
+
+def item_review_superseded(run: dict, package: dict):
+    """Why an item package's reports can no longer be recorded, as refusal details, or None while it is current:
+    ``attempt-changed`` (a new attempt), ``governing-changed``, ``item-reopened`` (a request-changes review of the item, by
+    another perspective, made it pending) or ``not-review-candidate``."""
+    item_id = package.get('item_id')
+    item = run.get('items', {}).get(item_id, {})
+    attempts = item.get('attempts') or []
+    base = {'item_id': item_id, 'package_hash': package.get('package_hash'), 'run_id': run.get('id')}
+    current = attempts[-1].get('token') if attempts else None
+    if current != package.get('item_attempt_token'):
+        return {**base, 'reason': 'attempt-changed', 'package_attempt_token': package.get('item_attempt_token'),
+                'current_attempt_token': current}
+    if package.get('governing_digest') != run.get('governing_digest'):
+        return {**base, 'reason': 'governing-changed'}
+    if not item_review_candidate(run, item_id):
+        reopening = [row for row in run.get('reviews', {}).get('item', []) if isinstance(row, dict)
+                     and row.get('item_id') == item_id and row.get('verdict') == 'request-changes']
+        if item.get('status') == 'pending' and reopening:
+            latest = reopening[-1]
+            return {**base, 'reason': 'item-reopened', 'reopened_by_review_id': latest.get('review_id'),
+                    **({'reopened_by_perspective': latest['perspective']} if latest.get('perspective') else {}),
+                    'status': item.get('status')}
+        return {**base, 'reason': 'not-review-candidate', 'status': item.get('status')}
+    return None
+
+
+_SUPERSEDED_TEXT = {
+    'attempt-changed': 'the item has a newer attempt than the one this package reviews',
+    'governing-changed': 'the governing inputs changed after this package was prepared',
+    'item-reopened': 'a request-changes review of the item reopened it, so no report on this package can count',
+    'not-review-candidate': 'the item is neither complete nor under an active reviewable attempt'}
+
+
+def require_item_review_current(run: dict, package: dict) -> None:
+    """Refuse ITEM_REVIEW_SUPERSEDED (record time, and dispatch time before any effect)."""
+    details = item_review_superseded(run, package)
+    if details:
+        raise ItemReviewSuperseded('ITEM_REVIEW_SUPERSEDED', 'Item review package ' + str(package.get('package_hash'))
+                                   + ' for ' + str(package.get('item_id')) + ' is superseded: '
+                                   + _SUPERSEDED_TEXT[details['reason']] + '.', details)
 
 
 def validate_review_contract(run,review):
