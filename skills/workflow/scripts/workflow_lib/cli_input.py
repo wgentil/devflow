@@ -124,6 +124,9 @@ def input_refusal(exc, argv, option):
         again = _replace_value(safe_argv(given), option, '<json-value>') if option else safe_argv(given)
         details['recovery'] = [command(again, {option or 'arguments': {'needs': expects}},
                                        note=f'Write {option or "the inline JSON argument"} as one valid JSON value, then run this again.')]
+        receipt = _receipt_route(given, option, exc.value)
+        if receipt is not None:
+            details['recovery'] = [receipt]
     elif option is None:
         details['recovery'] = [command(given, {'arguments': {'fix': expects}}, note='Correct the input that failed.')]
     elif option == '--loaded-release':
@@ -139,6 +142,34 @@ def input_refusal(exc, argv, option):
         details['recovery'] = [command(given, {option: {'needs': expects}}, note=f'Correct {option}.')]
     details['blocker_ids'] = ['input:' + (option or 'unnamed')]
     return message, details
+
+
+def _receipt_route(given, option, value):
+    """Task 27d W4-F3: a `review record --report-json` holding a fenced report is recorded from the dispatch receipt
+    instead (`--report-from-receipt`), so the host never edits reviewer output. None for any other refusal."""
+    from .recovery import command
+    from .review_report_text import report_text
+    if option != '--report-json' or given[:2] != ['review', 'record'] or report_text(value) == value:
+        return None
+    try:
+        json.loads(report_text(value))
+    except ValueError:
+        return None
+    from .stop_taxonomy import safe_argv
+    argv, skip = [], False
+    for token in safe_argv(given):
+        if skip:
+            skip = False
+        elif token == option:
+            skip = True
+        elif not token.startswith(option + '='):
+            argv.append(token)
+    argv.append('--report-from-receipt')
+    if '--model-invocation-id' not in argv[:-1] and not any(t.startswith('--model-invocation-id=') for t in argv):
+        argv += ['--model-invocation-id', '<model-invocation-id>']
+    return command(argv, {'--model-invocation-id': {'needs': 'the dispatch receipt whose output this report is'}},
+                   note='The report is fenced reviewer output. Never edit reviewer output: record it from its dispatch receipt, '
+                        'which removes exactly one fence the way the seal did.')
 
 
 def _replace_value(given, option, replacement):

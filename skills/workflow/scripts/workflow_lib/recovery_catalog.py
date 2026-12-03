@@ -439,7 +439,9 @@ def adversarial_blocked(details, context):
     ctx = _Ctx(context)
     if isinstance(details.get('field'), str) and details['field']:
         return report_field_redispatch(details, context)
-    return [_build(_REDISPATCH if details.get('reason') == 'REPORT_DIFFERS_FROM_OUTPUT' else _RECORD_AGAIN, details, ctx)]
+    # Task 27d W4-F3: a receipt whose output is no report (prose, a second fence) is cured the same way.
+    redispatch = details.get('reason') in ('REPORT_DIFFERS_FROM_OUTPUT', 'OUTPUT_NOT_REPORT')
+    return [_build(_REDISPATCH if redispatch else _RECORD_AGAIN, details, ctx)]
 
 
 adversarial_blocked.scope, adversarial_blocked.ids, adversarial_blocked.invariant = None, (), False

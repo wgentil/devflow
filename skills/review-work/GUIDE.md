@@ -33,6 +33,9 @@ REPORT_JSON=$(cat review-report.json)
 df review record --root "$CONTROL" --run-id greeting-run --package-hash "$PACKAGE_HASH" --actor-id reviewer-item-1 --invocation-ref "$REVIEW_INVOCATION" --tool-available --report-json "$REPORT_JSON" --operation-id item-review-v1
 ```
 
+Never edit reviewer output. For a review DevFlow dispatched, pass `--report-from-receipt --model-invocation-id ID`
+instead of `--report-json`: DevFlow reads the receipt's output and removes one code fence, as its seal did.
+
 ## Branch review and acceptance
 
 After all items, repeat package/record with role `branch`, then `acceptance`,
