@@ -112,16 +112,25 @@ def _refuse_unclaimed_named(parsed, record) -> None:
     if not (isinstance(proposal, dict) and proposal.get('schema_version') == 1
             and not any(key in proposal for key in SHIPPED_FIELDS)):
         return
-    state = read_current(Path(parsed.root), run_id=parsed.run_id)
+    from workflow_lib.storage_scopes import EntityQuery  # a v2 scoped read omits host bindings: read the run's explicitly
+    state = read_current(Path(parsed.root), run_id=parsed.run_id,
+                         queries=(EntityQuery('host_bindings', (('run_id', parsed.run_id),)),))
     run = state['data'].get('runs', {}).get(parsed.run_id) or {}
     if proposal.get('proposal_hash') in (run.get('review_model_authorizations') or {}):
         return
-    from workflow_lib.review_proposals import _require_different
+    from workflow_lib.review_proposals import _implementer_binding, _require_different
     if _require_different(state['data']):
+        # Review N1 (round 4): the recovery is a current proposal (`unclaimed_named`), never turning the setting off.
+        details = {'setting': SETTING, 'unclaimed_named': True, 'run_id': parsed.run_id,
+                   'blocker_ids': ['setting:' + SETTING]}
+        binding = _implementer_binding(state['data'], {**run, 'id': run.get('id', parsed.run_id)}, None, required=False)
+        found = [key for key, value in (state['data'].get('host_bindings') or {}).items() if value is binding]
+        if binding is not None and found:
+            details['binding_id'] = found[0]
         raise WorkflowError('REVIEW_AUTHORIZATION_BLOCKED',
                             'This named proposal records no reviewer independence and ' + SETTING + ' requires a different '
                             'model: prepare a new proposal with review model-proposal, which compares the model with the '
-                            'implementer.', {'setting': SETTING})
+                            'implementer.', details)
 
 
 def _shipped_input(parsed) -> bool:

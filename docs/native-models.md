@@ -315,8 +315,11 @@ shipped proposal and for a human-named model alike: a named proposal
 the implementer (`--binding-id`, else the run's implementer binding) the same way. They are
 the claim the human approved with the proposal hash; admission does not
 re-verify them. `review.require_different_model` (`docs/devflow-settings.json`,
-default `false`) refuses the same-model case, and an unknown implementer model,
-with a recovery that names the setting. Naming a `host` that differs from the
+default `false`) refuses the same-model case, and an unknown implementer model.
+Its recovery is a human decision: a person makes a second capable model available or
+changes the setting; an agent never turns it off. A new schema-1 named proposal
+refused at `review authorize-model` recovers to `review model-proposal`, with the run
+and the implementer binding filled in. Naming a `host` that differs from the
 implementer's is an explicit opt-in and is recorded `cross-harness`; it needs a
 binding on that host already in the run.
 

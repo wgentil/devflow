@@ -58,7 +58,8 @@ class NamedProposalIndependence(unittest.TestCase):
         self.assertEqual(exc.details['setting'], SETTING)
         self.assertIn(SETTING, exc.message)
         entry = attach(exc.code, exc.details, CTX)['recovery'][0]
-        self.assertEqual(entry['key'], SETTING)
+        # Review N1 (round 4): a person decides; no agent settings change turns the gate off.
+        self.assertEqual((entry['kind'], entry['decision']), ('human-decision', 'reviewer-authorization'))
         assert_entry_parses(self, entry)
 
     def test_an_unknown_implementer_model_is_refused_when_a_different_model_is_required(self):

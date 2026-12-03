@@ -179,7 +179,8 @@ class ShippedReviewerMappingTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 'REVIEW_AUTHORIZATION_BLOCKED')
         self.assertEqual(caught.exception.details['setting'], 'review.require_different_model')
         entry = attach(caught.exception.code, caught.exception.details, CTX)['recovery'][0]
-        self.assertEqual(entry['key'], 'review.require_different_model')
+        # Review N1 (task 27d round 4): a person decides; no agent settings change turns the gate off.
+        self.assertEqual((entry['kind'], entry['decision']), ('human-decision', 'reviewer-authorization'))
         self.assert_entry_parses(entry)
 
     def test_require_different_setting_refuses_naming_setting(self):
@@ -193,7 +194,9 @@ class ShippedReviewerMappingTests(unittest.TestCase):
         attached = attach(exc.code, exc.details, CTX)
         self.assertIn('setting:review.require_different_model', attached['blocker_ids'])
         entry = attached['recovery'][0]
-        self.assertEqual((entry['kind'], entry['key'], entry['file']), ('settings-change', 'review.require_different_model', 'docs/devflow-settings.json'))
+        # Review N1 (task 27d round 4): a person decides; no agent settings change turns the gate off.
+        self.assertEqual((entry['kind'], entry['decision']), ('human-decision', 'reviewer-authorization'))
+        self.assertIn('review.require_different_model', entry['note'])
         self.assert_entry_parses(entry)
         # An alternative model satisfies the setting.
         run = run_with_receipts(('impl', 'claude-opus-5-5'))

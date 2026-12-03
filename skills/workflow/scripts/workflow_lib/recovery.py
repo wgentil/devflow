@@ -525,11 +525,26 @@ def _actor_required(details, context):
 
 def _review_authorization(details, context):
     ctx = _Ctx(context)
+    if details.get('unclaimed_named') is True:
+        # Review N1 (task 27d round 4): a schema-1 named proposal records no independence. The honest next step is a
+        # current proposal, which compares the model with the implementer; never turning the setting off.
+        run_id = str(details.get('run_id') or ctx.run_id)
+        binding = ['--binding-id', str(details['binding_id'])] if details.get('binding_id') else []
+        return [command(['review', 'model-proposal', '--root', ctx.root, '--run-id', run_id, *binding, '--input', '<selection.json>'],
+                        {'--input': {'schema': 'review-named-selection', 'run_id': run_id}},
+                        note='Propose the named model again with review model-proposal: the current proposal records '
+                             'reviewer_independence against the implementer; then authorize that proposal.')]
     if details.get('setting') == 'review.require_different_model':
-        # AUT-8: one capable model only. The project chooses between same-model review and a second model.
-        return [setting('review.require_different_model', False, ctx.rerun(),
-                        note='Set false to accept same-model review at the required effort, or make a second capable '
-                             'model available to the host; then run `then` again.')]
+        # AUT-8 and the named path: the setting itself refused (one capable model, the implementer model named, or the
+        # implementer model unknown). Review N1: turning the gate off is a person's call, never an agent's settings change.
+        return [human('reviewer-authorization',
+                      ['review', 'authorize-model', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<authorization.json>',
+                       '--operation-id', ctx.op('authorize')],
+                      inputs={'--input': {'schema': 'review-authorization', 'run_id': ctx.run_id}},
+                      then=ctx.rerun(),
+                      note='A person decides: make a second capable model available (or name one that differs from the '
+                           'implementer) and propose it with review model-proposal, or change the project\'s '
+                           'review.require_different_model setting themselves. The agent does not change the setting.')]
     if details.get('binding') == 'implementer-required':
         # The recovery command is the retry: --binding-id is supplied by the agent, never echoed from the refusal.
         return [command(['review', 'model-proposal', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<selection.json>'],
