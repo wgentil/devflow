@@ -18,7 +18,7 @@ exactly one class.
   (`effect-limits-approval`, `EFFECT_BLOCKED` for missing limits), a reviewer question answer
   (`reviewer-question-answer`, `BUSINESS_CLARIFICATION_REQUIRED`) and, on an enforced run, a gate change after the run's
   first `harden configure` (`gate-change-approval`, `HUMAN_APPROVAL_REQUIRED` with approval kind `gate-change`, bound to
-  the run and the old and new `config_hash`; an identical configuration and the `--reuse-run-config` re-pin need none). A dispatch with no recorded reviewer authorization
+  the run and the old and new `config_hash`; an identical configuration and a `--reuse-run-config` that changes only runner identities need none). A dispatch with no recorded reviewer authorization
   (`NO_VALIDATED_PERMITTED_MODEL` with the `review authorize-model` recovery) is also a `reviewer-authorization` refusal.
 - Agent-recovered (not a stop, ruling AL1): a gate that fires correctly and is cleared by the command its recovery
   names. A non-human refusal is agent-recovered only when all of these hold:

@@ -221,7 +221,8 @@ malformed output and reported findings fail the gate even on exit zero. The
 shows both contracts. Per-gate `timeout_seconds` optionally sets an integer 1–1200 seconds (default 900, or the project's committed `gate.timeout_seconds`), capped by remaining run time; invalid values refuse with `INVALID_GATE_TIMEOUT` and the limit fields ([limits](reference/limits.md)).
 On an enforced run, gates are changed only with a person's approval after the first `harden configure`: a later
 configuration with another `config_hash` refuses with `HUMAN_APPROVAL_REQUIRED` (kind `gate-change`) until `run approve`
-records the exact old and new hash. An identical configuration and `--reuse-run-config` need none.
+records the exact old and new hash.
+An identical configuration needs none. A `--reuse-run-config` that changes only runner identities needs none; one that changes anything else (a timeout read from committed settings, say) needs the approval. Each approval is used once, and only from the configuration it names.
 
 Reviewers use separate invocations and distinct actors, excluding every actor who
 implemented the run. Item reviews allow four correction waves; branch/acceptance

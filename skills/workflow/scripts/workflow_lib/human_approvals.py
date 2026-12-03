@@ -77,6 +77,6 @@ def record_human_approval(run: dict, record: dict) -> dict:
 
 def require_human_approval(run: dict, kind: str, subject: dict) -> dict:
     found = (run.get('human_approvals') or {}).get(approval_key(kind, subject))
-    if not found:
+    if not found or found.get('consumed'):  # a gate-change approval is single-use (task 27c round 1 M1)
         raise _required(kind, subject, 'Record one with `run approve`.')
     return found

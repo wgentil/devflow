@@ -704,6 +704,16 @@ def _reduce(data, kind, req, version, *, metrics_source_hash=None):
         allow = req.get('interpreter_allow')
         if allow is not None:
             validate_interpreter_allow(allow)
+        change = req.get('gate_change')
+        if change is not None:
+            # Task 27c round 1 M1: the approved change applies only from the configuration it names, once.
+            approval = (run.get('human_approvals') or {}).get(change.get('approval_key')) if isinstance(change, dict) else None
+            require(isinstance(approval, dict) and approval.get('kind') == 'gate-change' and not approval.get('consumed')
+                    and approval.get('subject') == {k: change.get(k) for k in ('run_id', 'old_config_hash', 'new_config_hash')}
+                    and change.get('run_id') == req['run_id'] and run.get('hardening_config_hash') == change.get('old_config_hash')
+                    and hardening_config_hash(gates, req.get('interpreter_allow')) == change.get('new_config_hash'),
+                    'gate-change approval is stale: the configuration changed since it was approved')
+            approval['consumed'] = True
         previous_config = run.get('hardening_config') or {}
         previous_proofs = run.get('hardening_proofs') or {}
         previous_allow = run.get('verify_interpreter_allow')

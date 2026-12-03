@@ -177,18 +177,31 @@ def _reuse_run_config_request(parsed):
     return request
 
 
-def _require_gate_change_approval(parsed, request):
+def _without_runners(gates):
+    return {identifier: {k: v for k, v in gate.items() if k != 'runner'} for identifier, gate in (gates or {}).items()
+            if isinstance(gate, dict)}
+
+
+def _require_gate_change_approval(parsed, request, *, reuse=False):
     """Task 27c F8: on an enforced run, a configuration after the first one whose config_hash differs needs a recorded
     human `gate-change` approval bound to the run and both hashes, whether it adds, loosens or removes gates. An identical
-    configuration and the AUT-11 `--reuse-run-config` re-pin need none. Checked here, at the command entry point; the
-    journal reducer only stores what was accepted, so journals recorded before this rule replay unchanged."""
+    configuration needs none, and neither does the AUT-11 `--reuse-run-config` re-pin while only the runner identities
+    change (round 1 C1: a reuse that changes anything else, such as a timeout read from committed settings, needs the
+    approval too). The request names the approval it uses (``gate_change``); the reducer checks the old hash is still
+    current and consumes it (round 1 M1). Journals recorded before this rule carry no ``gate_change`` and replay unchanged."""
     if not parsed.root:
         return
     from workflow_lib.action_policy import enforcement_version
-    from workflow_lib.human_approvals import require_human_approval
+    from workflow_lib.human_approvals import approval_key, require_human_approval
     from workflow_lib.journal_domains import hardening_config_hash
     run_id = request.get('run_id')
     state = read_command(Path(parsed.root), parsed, family='harden', request={'run_id': run_id})
+    previous = (state.get('operations') or {}).get(getattr(parsed, 'operation_id', None))
+    if previous is not None and previous.get('kind') == 'domain.harden.configure':
+        stored = (previous.get('payload') or {}).get('request') or {}
+        if 'gate_change' in stored:  # an exact retry carries the approval its first attempt used
+            request['gate_change'] = stored['gate_change']
+        return
     run = state['data'].get('runs', {}).get(run_id) or {}
     old = run.get('hardening_config_hash')
     if enforcement_version(run) is None or not old or not isinstance(request.get('gates'), dict):
@@ -196,8 +209,12 @@ def _require_gate_change_approval(parsed, request):
     new = hardening_config_hash(request['gates'], request.get('interpreter_allow'))
     if new == old:
         return
+    if reuse and _without_runners(request['gates']) == _without_runners(run.get('hardening_config')) \
+            and request.get('interpreter_allow') == run.get('verify_interpreter_allow'):
+        return
     subject = {'run_id': run_id, 'old_config_hash': old, 'new_config_hash': new}
     require_human_approval(run, 'gate-change', subject)
+    request['gate_change'] = {'approval_key': approval_key('gate-change', subject), **subject}
 
 
 def _gate_runner_refusal(exc, state, run_id, gates, resolve_other):
@@ -239,8 +256,7 @@ def _dispatch(parsed):
         request['gates'] = {identifier: {**config, 'contract': normalize_contract(config)}
                             for identifier, config in request['gates'].items()}
         request = _configure_runners(parsed, request, _gate_timeouts(parsed, request))
-        if parsed.reuse_run_config is None:
-            _require_gate_change_approval(parsed, request)
+        _require_gate_change_approval(parsed, request, reuse=parsed.reuse_run_config is not None)
         return commit(parsed, 'domain.harden.configure', request)
     if not parsed.root or not parsed.operation_id_explicit:
         raise WorkflowError('OPERATION_ID_REQUIRED', 'gate execution requires --root and --operation-id')
