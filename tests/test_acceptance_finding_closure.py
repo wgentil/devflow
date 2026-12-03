@@ -157,7 +157,33 @@ class AcceptanceFindingClosure(unittest.TestCase):
         steps = attach(raised.exception.code, raised.exception.details,
                        {'root': '/c', 'run_id': self.current['id'], 'argv': ['enforcement', 'finding-disposition']})['recovery']
         self.assertIn('ACC-1', steps[0]['note'])
-        self.assertIn('resolve-finding', steps[0]['note'])
+        # Ruling AT2 (round 3 S1): on an enforced run the only recovery is a later acceptance review on the current source;
+        # `run resolve-finding` is refused on every enforced run, so it is never offered there.
+        self.assertTrue(raised.exception.details.get('enforced'))
+        self.assertNotIn('resolve-finding', str(steps))
+        self.assertEqual([s['argv'][:2] for s in steps], [['review', 'package'], ['review', 'dispatch']])
+        self.assertEqual(steps[0]['argv'][steps[0]['argv'].index('--role') + 1], 'acceptance')
+
+    def test_the_recovery_runs_on_an_enforced_run(self):
+        # Round 3 S1: following the recovery (a later acceptance review on the current source that disposes of the
+        # finding) is accepted on this enforced run, while the dropped alternative is refused there.
+        from workflow_lib.action_policy import enforcement_version
+        from workflow_lib.gates import resolve_finding
+        self.record('request-changes', [ACC], 'acc-1')
+        self.assertIsNotNone(enforcement_version(self.current))
+        with self.assertRaises(WorkflowError) as raised:
+            resolve_finding(self.current, 'ACC-1', 'wayne', 'decided', ['message-1'])
+        self.assertEqual(raised.exception.code, 'INDEPENDENT_CLOSURE_REQUIRED')
+        with self.assertRaises(WorkflowError):
+            self.disposition('branch', 'rejected')
+        updated = self.disposition('acceptance', 'rejected')
+        self.assertEqual(next(f for f in updated['unresolved_findings'] if f['id'] == 'ACC-1')['status'], 'rejected')
+
+    def test_an_unenforced_run_keeps_the_person_alternative(self):
+        from workflow_lib.recovery import attach
+        steps = attach('FINDING_INDEX_BLOCKED', {'finding_id': 'ACC-1', 'review_role': 'branch', 'rule': 'r', 'enforced': False},
+                       {'root': '/c', 'run_id': 'run', 'argv': ['enforcement', 'finding-disposition']})['recovery']
+        self.assertIn('resolve-finding', str(steps))
 
     def test_an_acceptance_review_can_reject_it(self):
         self.record('request-changes', [ACC], 'acc-1')

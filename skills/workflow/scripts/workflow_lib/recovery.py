@@ -699,12 +699,19 @@ def _finding_index_blocked(details, context):
     the current source) or the person decides it; other finding-index refusals keep the catalog recovery."""
     if details.get('review_role') and details.get('finding_id'):
         ctx = _Ctx(context)
-        return [command(['review', 'dispatch', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<dispatch.json>',
-                         '--operation-id', '<new-operation-id>'],
-                        {'--input': {'schema': 'review-dispatch', 'role': 'acceptance', 'package_hash': '<new acceptance package>'}},
+        # Ruling AT2 (round 3 S1): `run resolve-finding` is refused on every enforced run, so there the only recovery is a
+        # later acceptance review on the current source; an unenforced run may also let the person resolve it.
+        person = '' if details.get('enforced') is not False else ', or ask the person to decide it (`run resolve-finding`)'
+        return [command(['review', 'package', '--root', ctx.root, '--run-id', ctx.run_id, '--role', 'acceptance',
+                         '--repositories-json', '<repositories.json>', '--operation-id', '<new-operation-id>'],
+                        {'--repositories-json': {'from': 'the current repository heads'}},
                         note='Finding ' + str(details['finding_id']) + ' came from acceptance: ' + str(details.get('rule')) +
-                             '. Prepare a new acceptance package and dispatch the acceptance reviewer, or ask the person to '
-                             'decide it (`run resolve-finding`).')]
+                             '. Prepare a new acceptance package on the current source' + person + '.'),
+                command(['review', 'dispatch', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<dispatch.json>',
+                         '--operation-id', '<new-operation-id>'],
+                        {'--input': {'schema': 'review-dispatch', 'role': 'acceptance', 'package_hash': 'the new acceptance package'}},
+                        note='Dispatch the acceptance reviewer; its closure_dispositions or finding_dispositions dispose of '
+                             + str(details['finding_id']) + '.')]
     return recovery_catalog.CATALOG['FINDING_INDEX_BLOCKED'](details, context)
 
 

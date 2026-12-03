@@ -216,11 +216,12 @@ def record_disposition(subject,record):
     need(len(rows)==1,'Use the exact independently recorded disposition.')
     disposition=rows[0];kind=disposition.get('disposition')
     from .finding_closure import acceptance_finding
+    from .action_policy import enforcement_version
     # Ruling AT1 (round 2 R1): only a recorded acceptance review on the current source disposes of an acceptance finding;
     # otherwise a person decides it (run resolve-finding, the waiver rules).
     need(not acceptance_finding(finding) or review.get('role')=='acceptance',
          'An acceptance finding is disposed only by a later acceptance review on the current source, or a person\'s decision.',
-         {'finding_id':finding['id'],'review_role':review.get('role'),
+         {'finding_id':finding['id'],'review_role':review.get('role'),'enforced':enforcement_version(subject) is not None,
           'rule':'only an acceptance review on the current source, or a person, disposes of an acceptance finding'})
     need(kind in {'rejected','deferred'},'Resolved needs proof-backed closure; waived needs actual user authorization; duplicates retain member obligations.')
     need(disposition.get('finding_hash')==finding_hash(finding) and disposition.get('source_identity')==subject.get('source_identity')
