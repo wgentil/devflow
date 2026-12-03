@@ -14,8 +14,10 @@ from .test_integrity import parse_test_evidence,validate_test_pair
 from .subprocess_env import minimal_env
 
 
-def need(ok,message):
-    if not ok:raise WorkflowError('TEST_QUALITY_BLOCKED',message)
+def need(ok,message,*,field=None,rule=None):
+    """Task 27c F6: a refusal of a submitted test-perspective report names its report field and the rule it broke."""
+    if not ok:raise WorkflowError('TEST_QUALITY_BLOCKED',message+(f' ({field}: {rule})' if field else ''),
+        {'field':field,'rule':rule,'perspective':'test'} if field else None)
 
 
 def _paths(repo,names):
@@ -110,45 +112,67 @@ def validate_test_quality(subject:dict,package:dict,report:dict)->dict:
     from .implementation_contracts import selected_contracts,contract_current,contract_binding
     scope={'role':report.get('role','session'),**({'item_id':report['item_id']} if report.get('item_id') else {})}
     contracts=selected_contracts(subject,scope)
-    need(contracts and all(contract_current(subject,c) for c in contracts),'Current derived intent required for test-quality assessment.')
-    need(package.get('source_identity')==subject.get('source_identity') and subject.get('source_identity'),'Review actual current source.')
+    need(contracts and all(contract_current(subject,c) for c in contracts),'Current derived intent required for test-quality assessment.',
+         field='test_quality',rule='the item or scope needs a current implementation contract before a test review')
+    need(package.get('source_identity')==subject.get('source_identity') and subject.get('source_identity'),'Review actual current source.',
+         field='package_hash',rule='the package must be prepared on the current source')
     quality=report.get('test_quality',{})
-    need(isinstance(quality,dict) and quality.get('contract_binding')==contract_binding(subject,scope),'Bind test quality to exact derived contracts.')
+    need(isinstance(quality,dict) and 'contract_binding' in quality,'Bind test quality to exact derived contracts.',
+         field='test_quality.contract_binding',rule='required: the package adversarial_bindings.inputs.contract_hash')
+    need(quality.get('contract_binding')==contract_binding(subject,scope),'Bind test quality to exact derived contracts.',
+         field='test_quality.contract_binding',rule='must equal the package adversarial_bindings.inputs.contract_hash')
     behaviors=quality.get('behaviors');expected={(c['scope'].get('item_id'),b['id']):(c,b) for c in contracts for b in c['behaviors']}
     def key(row):return (row.get('item_id',report.get('item_id')),row.get('id'))
-    need(isinstance(behaviors,list) and len(behaviors)==len(expected) and all(isinstance(b,dict) for b in behaviors) and {key(b) for b in behaviors}==set(expected),'Map every changed behavior to assertions.')
-    need(isinstance(quality.get('limitations'),list),'Disclose limitations explicitly, including an empty list when none are known.')
+    need(isinstance(behaviors,list) and len(behaviors)==len(expected) and all(isinstance(b,dict) for b in behaviors) and {key(b) for b in behaviors}==set(expected),'Map every changed behavior to assertions.',
+         field='test_quality.behaviors',rule='exactly one row per contract behavior (id, and item_id outside an item package)')
+    need(isinstance(quality.get('limitations'),list),'Disclose limitations explicitly, including an empty list when none are known.',
+         field='test_quality.limitations',rule='required array, [] when none')
     accepted={}
     for row in behaviors:
         contract,behavior=expected[key(row)];authority=set(behavior['authority_refs'])
+        at='test_quality.behaviors['+str(row.get('id'))+']'
         need(row.get('oracle_kind') in ORACLE_KINDS
-             and row.get('oracle_rationale') and authority.issubset(set(row.get('authority_refs',[]))), 'Do not copy expected values from implementation output.')
+             and row.get('oracle_rationale') and authority.issubset(set(row.get('authority_refs',[]))), 'Do not copy expected values from implementation output.',
+             field=at+'.oracle_kind',rule='oracle_kind from the allowed list, an oracle_rationale, and every authority_ref of the behavior')
         assertions=row.get('assertions',[]);alternatives=row.get('incorrect_behaviors',[])
-        need(isinstance(assertions,list) and assertions and all(isinstance(a,dict) and a.get('target_id') and a.get('input_path') and a.get('assertion_ref') for a in assertions), 'Map authority to actual assertion locations and targets.')
-        need(isinstance(alternatives,list) and alternatives and all(a.get('text') and a.get('failure_relevance') for a in alternatives),'Identify plausible wrong behaviors and why the assertion detects them.')
+        need(isinstance(assertions,list) and assertions and all(isinstance(a,dict) and a.get('target_id') and a.get('input_path') and a.get('assertion_ref') for a in assertions), 'Map authority to actual assertion locations and targets.',
+             field=at+'.assertions',rule='a nonempty array of {target_id, input_path, assertion_ref}')
+        need(isinstance(alternatives,list) and alternatives and all(a.get('text') and a.get('failure_relevance') for a in alternatives),'Identify plausible wrong behaviors and why the assertion detects them.',
+             field=at+'.incorrect_behaviors',rule='a nonempty array, each with text and failure_relevance')
         required=set(behavior.get('target_ids',[]))|{t for n in contract.get('neighboring',[]) for t in n.get('target_ids',[])}
-        need(required.issubset({a['target_id'] for a in assertions}),'Cover declared behavior and at-risk neighboring targets.')
-        for alternative in alternatives:
+        need(required.issubset({a['target_id'] for a in assertions}),'Cover declared behavior and at-risk neighboring targets.',
+             field=at+'.assertions',rule='assert every target of the behavior and of its neighboring cases: '+', '.join(sorted(required)))
+        for number,alternative in enumerate(alternatives):
+            wrong=at+'.incorrect_behaviors['+str(number)+']'
             green=subject.get('verification_proofs',{}).get(alternative.get('green_proof_id'),{})
             red=subject.get('verification_proofs',{}).get(alternative.get('red_proof_id'),{})
             if not red and green.get('red_source',{}).get('proof_id')==alternative.get('red_proof_id'):red=green.get('red_baseline',{})
             need(green.get('passed') is True and green.get('fresh') is not False and red.get('passed') is True
-                 and red.get('fresh') is not False and green.get('source_identity')==subject['source_identity'],'Actual current linked regression evidence required; a disposition cannot manufacture proof.')
+                 and red.get('fresh') is not False and green.get('source_identity')==subject['source_identity'],'Actual current linked regression evidence required; a disposition cannot manufacture proof.',
+                 field=wrong+'.red_proof_id',rule='a passing, fresh RED and current GREEN proof of this run')
             item_id=contract['scope'].get('item_id')
             if item_id:
                 attempts=subject.get('items',{}).get(item_id,{}).get('attempts',[])
                 need(attempts and green.get('item_id')==item_id and red.get('item_id')==item_id
-                     and green.get('token')==attempts[-1].get('token'), 'A behavior must use its own current item attempt proof.')
+                     and green.get('token')==attempts[-1].get('token'), 'A behavior must use its own current item attempt proof.',
+                     field=wrong+'.green_proof_id',rule="the GREEN of the item's current attempt")
             integrity=green.get('integrity',{});verification=integrity.get('contract',{})
             from .requested_lineage import validate_green_pair
             validate_green_pair(red.get('integrity',{}),green,verification)
-            need(red['integrity']['source_identity']!=integrity['source_identity'],'Unchanged source does not demonstrate a corrected implementation defect.')
-            need(all(a['target_id'] in verification['targets'] and a['input_path'] in verification['input_hashes'] for a in assertions),'Assertions must exist in the executed locked verifier inputs.')
+            need(red['integrity']['source_identity']!=integrity['source_identity'],'Unchanged source does not demonstrate a corrected implementation defect.',
+                 field=wrong+'.red_proof_id',rule='the RED must be on source before the correction')
+            need(all(a['target_id'] in verification['targets'] and a['input_path'] in verification['input_hashes'] for a in assertions),'Assertions must exist in the executed locked verifier inputs.',
+                 field=at+'.assertions',rule="each target_id and input_path must be in the GREEN's verification contract")
             relevant=alternative.get('target_ids',[])
-            need(relevant and set(relevant).issubset({a['target_id'] for a in assertions}) and any(
-                red['integrity']['outcomes'].get(t)=='failed' and red['integrity']['classification'].get(t)=='assertion' for t in relevant),'Actual relevant assertion RED required, not setup/import failure or unrelated RED.')
+            need(relevant and set(relevant).issubset({a['target_id'] for a in assertions}),
+                 'Cite only targets this behavior asserts.',
+                 field=wrong+'.target_ids',rule="nonempty, and each target_id one of this behavior's assertions[].target_id")
+            need(any(red['integrity']['outcomes'].get(t)=='failed' and red['integrity']['classification'].get(t)=='assertion' for t in relevant),
+                 'Actual relevant assertion RED required, not setup/import failure or unrelated RED.',
+                 field=wrong+'.target_ids',rule='at least one cited target failed by assertion in the RED')
             for challenge_id in alternative.get('challenge_ids',[]):
                 challenge=subject.get('test_challenges',{}).get(challenge_id,{})
-                need(challenge.get('detected') is True and challenge.get('user_source_unchanged') is True,'Surviving relevant wrong behavior prevents a pass.')
+                need(challenge.get('detected') is True and challenge.get('user_source_unchanged') is True,'Surviving relevant wrong behavior prevents a pass.',
+                     field=wrong+'.challenge_ids',rule='each cited challenge detected the wrong behavior with user source unchanged')
         accepted[(str(key(row)[0])+':'+row['id'])]={'authority_refs':sorted(authority),'assertion_targets':[a['target_id'] for a in assertions]}
     return {'passed':True,'behaviors':accepted,'contract_binding':quality['contract_binding'],'limitations':quality['limitations']}

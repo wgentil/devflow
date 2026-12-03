@@ -415,9 +415,24 @@ _REDISPATCH = step(['review', 'dispatch', '--root', '$root', '--run-id', '$run_i
                    'perspective again and record exactly the report it returns, unchanged.', then=RECORD_REVIEW)
 
 
+_FIELD_REDISPATCH = step(['review', 'dispatch', '--root', '$root', '--run-id', '$run_id', '--input', '<dispatch.json>', '--operation-id', '$op:redispatch'],
+                         {'--input': {'schema': 'review-dispatch', 'perspective': '{perspective}', 'package_hash': '{package_hash}',
+                                      'fix': '{field}: {rule}'}},
+                         'The {perspective} report breaks the rule for {field} ({rule}). The recorded report must be the '
+                         'reviewer\'s actual output, so dispatch the perspective again with that rule in the prompt and record '
+                         'exactly the report it returns.', then=RECORD_REVIEW)
+
+
+def report_field_redispatch(details, context):
+    """Task 27c F6: a test-perspective report that breaks a named rule is cured by a new dispatch naming the field."""
+    return [_build(_FIELD_REDISPATCH, {'perspective': 'test', 'package_hash': '<package-hash>', **details}, _Ctx(context))]
+
+
 def adversarial_blocked(details, context):
     """A report that differs from the actual output is cured by dispatching that perspective again, not by recording it again."""
     ctx = _Ctx(context)
+    if isinstance(details.get('field'), str) and details['field']:
+        return report_field_redispatch(details, context)
     return [_build(_REDISPATCH if details.get('reason') == 'REPORT_DIFFERS_FROM_OUTPUT' else _RECORD_AGAIN, details, ctx)]
 
 

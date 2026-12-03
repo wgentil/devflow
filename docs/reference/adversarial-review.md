@@ -184,6 +184,13 @@ are relative to `review_input.evidence_root`. The context artifact limit is the 
 unavailable/oversized required inputs block review. Review remains scoped to the
 explicit package; a standalone assessment cannot satisfy workflow acceptance.
 
+The `report_contract` states the rules its validators enforce: omit `item_id` outside an item package,
+`test_quality.contract_binding` is required, and each incorrect behavior's `target_ids` may cite only targets its own
+behavior's assertions assert. A test-perspective report that breaks one is refused (`TEST_QUALITY_BLOCKED`, or
+`ADVERSARIAL_REVIEW_BLOCKED` for `item_id`) naming the report `field` (for example
+`test_quality.behaviors[B8].incorrect_behaviors[0].target_ids`) and the `rule`; the recovery dispatches the perspective
+again with that rule, since the recorded report must be the reviewer's actual output.
+
 A passing report identifies its `review_input_ref` artifact ID and every exact
 `reviewed_inputs` row (`repo_id`, `path`). Whole and scoped packages include dirty
 tracked and untracked changes with repository identity. The controller binds stage,

@@ -81,9 +81,11 @@ def normalized_findings(review):
 def validate_adversarial_review(subject:dict,package:dict,review:dict)->dict:
     bounded(review,run=subject);require_review_policy(subject)
     role=package.get('role');scope=logical_scope(role,package.get('item_id'))
+    need(review.get('item_id')==package.get('item_id'),'Review must bind the exact stage/package/item.',
+         {'field':'item_id','rule':"exactly the package's item_id for an item package; omit item_id for any other package",
+          'perspective':review.get('perspective'),'package_hash':package.get('package_hash')})
     need(role in {'item','branch','pr','session'} and package.get('package_hash')
-         and review.get('role')==role and review.get('item_id')==package.get('item_id')
-         and review.get('package_hash')==package['package_hash'],'Review must bind the exact stage/package/item.')
+         and review.get('role')==role and review.get('package_hash')==package['package_hash'],'Review must bind the exact stage/package/item.')
     current=adversarial_bindings(subject,scope,like=package.get('adversarial_bindings'))
     need(package.get('adversarial_bindings')==current==review.get('adversarial_bindings')
          and package.get('source_identity')==subject.get('source_identity'),'Policy/risk/contract/question/check/proof inputs changed.')
@@ -369,7 +371,7 @@ def report_contract(role=None):
     from .test_challenges import ORACLE_KINDS
     contract={'schema_version':1,'common_required':['package_hash','verdict','findings','review_input_ref','reviewed_inputs'],
         'package_hash':'Exactly this package\'s package_hash (the hash review record --package-hash names); any other value is refused.',
-        'item_id':'For an item package, exactly this package\'s item_id.',
+        'item_id':'For an item package, exactly this package\'s item_id; omit it for any other package.',
         'perspective':{'allowed':list(PERSPECTIVES),'value':'the perspective you were dispatched for'},
         'verdicts':list(REVIEW_VERDICTS),
         'finding_shape':dict(FINDING_SHAPE),
@@ -382,10 +384,10 @@ def report_contract(role=None):
         'pass_findings':'Only nonmandatory minor/info findings with disposition status deferred and an explicit reason.',
         'test_perspective':{'test_oracles':{'shape':RECORD_SHAPE,'record_fields':list(TEST_ORACLE_FIELDS),
                 'meaning':'Actual linked RED/GREEN IDs, locked input hashes, targets, independent authority and failure relevance.'},
-            'test_quality':{'contract_binding':'adversarial_bindings.inputs.contract_hash','limitations':'Explicit array.',
+            'test_quality':{'contract_binding':'Required: adversarial_bindings.inputs.contract_hash','limitations':'Explicit array.',
                 'oracle_kind':{'allowed':list(ORACLE_KINDS),'value':'where the expected value comes from; never the implementation output'},
                 'requested_tests':'A test you ask for in a finding may be added without its own RED when the code already meets it; it comes back to your perspective: resolve the finding only when the added test covers it.',
-                'behaviors':'Every contract behavior with id/item_id, authority_refs, independently justified oracle_kind/oracle_rationale, assertions (target_id/input_path/assertion_ref), and incorrect_behaviors (text/failure_relevance/red_proof_id/green_proof_id/target_ids).'}},
+                'behaviors':'Every contract behavior with id/item_id, authority_refs, independently justified oracle_kind/oracle_rationale, assertions (target_id/input_path/assertion_ref), and incorrect_behaviors (text/failure_relevance/red_proof_id/green_proof_id/target_ids). Each incorrect_behaviors[].target_ids may cite only targets that this behavior\'s assertions assert.'}},
         'finding_lineage':{'finding_equivalences':'id, member_ids, exact finding_hashes, source_identity, same_failure (trigger/observed/expected), same_correction, reason, evidence_refs.',
             'finding_partitions':'id, canonical_id, groups covering every original member exactly once, exact finding_hashes, source_identity, reason, evidence_refs.',
             'finding_dispositions':'id, finding_id, exact finding_hash, source_identity, disposition rejected/deferred, reason, evidence_refs and approved authority_refs for rejection; no model waiver or unproved resolution.'},

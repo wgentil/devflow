@@ -679,6 +679,13 @@ def _verification_command_undeclared(details, context):
                        'an assertion failure; or keep it and pass such a runner as --argv-json at RED.')
 
 
+def _test_quality_blocked(details, context):
+    """Task 27c F6: a report rule the test perspective broke names its field; other test-quality refusals keep the catalog."""
+    if isinstance(details.get('field'), str) and details['field']:
+        return recovery_catalog.report_field_redispatch(details, context)
+    return recovery_catalog.CATALOG['TEST_QUALITY_BLOCKED'](details, context)
+
+
 def _extension_blocked(details, context):
     ctx = _Ctx(context)
     if details.get('reason') == 'EXTENSION_STALE':
@@ -818,6 +825,7 @@ RECOVERY = {
     'REVIEW_MODEL_BLOCKED': _review_model_blocked,
     'REVIEWER_ROLE_IDENTITY_CONFLICT': _role_identity_conflict,
     'VERIFICATION_COMMAND_UNDECLARED': _verification_command_undeclared,
+    'TEST_QUALITY_BLOCKED': _test_quality_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status,
     'ACTIVE_ATTEMPT': _run_status, 'TASK_ATTEMPT_STALE': _run_status, 'FINAL_PROOF_REQUIRED': _run_status,
@@ -839,7 +847,7 @@ BLOCKER_FIELDS.update({
     'PROTECTED_CHANGE_BLOCKED': ('changed_paths', 'observation_hash', 'protected_content_hash'),
     'GATE_RUNNER_CHANGED': ('gate_ids',),
     'REVIEW_AUTHORIZATION_BLOCKED': ('run_id',),
-    'ADVERSARIAL_REVIEW_BLOCKED': ('package_hash',),
+    'ADVERSARIAL_REVIEW_BLOCKED': ('package_hash', 'field'), 'TEST_QUALITY_BLOCKED': ('field', 'item_id', 'run_id'),
     'REVIEW_PREPARATION_CHANGED': ('question_ids', 'changed', 'item_id'),
     'REVIEW_DISPATCH_BLOCKED': ('blocker_ids',),
     'HOOK_OUTPUT_OVERFLOW': ('limit',),
