@@ -64,5 +64,19 @@ class NestedSandbox(unittest.TestCase):
             assert_entry_parses(self, entry)
 
 
+    def test_at_the_hard_bound_the_only_action_is_an_unsandboxed_review_host(self):
+        """Review F10: the oversized input is DevFlow's own package, which the host cannot shrink."""
+        from test_refusal_recovery import assert_entry_parses
+        from workflow_lib.recovery import attach
+        details = {'host': 'codex', 'limit': 'review.reviewer_prompt_max_bytes', 'measured': 900000, 'effective': 262144}
+        argv = ['review', 'dispatch', '--root', '/control', '--run-id', 'run', '--input', 'd.json', '--operation-id', 'x']
+        recovery = attach('NESTED_SANDBOX_UNAVAILABLE', details, {'root': '/control', 'run_id': 'run', 'argv': argv})['recovery']
+        self.assertEqual([entry['kind'] for entry in recovery], ['command'])
+        self.assertEqual(recovery[0]['argv'], argv)
+        self.assertIn('Codex sandbox', recovery[0]['inputs']['environment']['do'])
+        for entry in recovery:
+            assert_entry_parses(self, entry)
+
+
 if __name__ == '__main__':
     unittest.main()

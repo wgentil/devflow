@@ -120,7 +120,17 @@ class RetainedRed(unittest.TestCase):
             assert_entry_parses(self, entry)
             self.assertNotEqual(entry['argv'][:2], ['review', 'dispatch'])
             self.assertNotEqual((entry.get('then') or [])[:2], ['review', 'dispatch'])
-        self.assertIn('extend-tests', [word for entry in recovery for word in entry['argv']])
+        # Review F2 (27f round 1): the fix is already in the source and the earlier RED's bound file changed, so no RED
+        # can show the behaviour. The recovery says so and goes to the person; it never prescribes a RED.
+        self.assertEqual((recovery[0]['kind'], recovery[0]['decision']), ('human-decision', 'red-evidence-decision'))
+        self.assertIn('no RED', recovery[0]['note'])
+        words = [entry['argv'][:2] for entry in recovery] + [(entry.get('then') or [])[:2] for entry in recovery]
+        self.assertNotIn(['build', 'verify'], words)
+        from workflow_lib.stop_taxonomy import classify_stop
+        stop = {'run_id': 'run', 'reason_code': error.code, 'result': 'error', 'recovery': recovery,
+                'argv': CTX['argv']}
+        self.assertEqual(classify_stop(stop, []), {'class': 'human-approval', 'decision': 'red-evidence-decision',
+                                                   'reason_code': 'TEST_QUALITY_BLOCKED', 'outside_spec_list': True})
 
     def test_current_pair_red_without_the_target_failing_is_also_evidence_unavailable(self):
         """multi-item2's literal report cited the current attempt's RED for basic, where t_basic passed."""

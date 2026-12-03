@@ -83,7 +83,9 @@ APPROVAL_KINDS = {'limit-override-approval': 'limit-override', 'amend-item-appro
 # Human decisions the registry has that the AUT-10 list does not. Governing-document content approval belongs to the
 # specification-approval family. The others cannot occur in a clean acceptance run, so they never pass silently.
 SPEC_FAMILY = {'document-approval': frozenset({'DOCUMENT_APPROVAL_REQUIRED'})}
-OUTSIDE_SPEC_LIST = frozenset({'restore-release-files', 'release-refresh-approval', 'repair-limit-reached'})
+# Task 27f round 1 (review F2): no RED route after an in-review fix is the person's call and never passes silently.
+OUTSIDE_SPEC_LIST = frozenset({'restore-release-files', 'release-refresh-approval', 'repair-limit-reached',
+                               'red-evidence-decision'})
 READ_ONLY = frozenset({'status', 'inspect', 'list', 'show', 'verify'})
 # Commands that record a human's decision. A stop's own human-decision entries are added to these.
 HUMAN_COMMANDS = frozenset({('spec', 'approve'), ('run', 'approve'), ('document', 'approve'),

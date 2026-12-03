@@ -23,7 +23,8 @@ DECISIONS = frozenset({'specification-approval', 'reviewer-authorization', 'exte
                        'limit-override-approval', 'amend-item-approval', 'delivery-approval',
                        'restore-release-files', 'release-refresh-approval', 'document-approval',
                        'protection-inventory-approval', 'effect-limits-approval', 'reviewer-question-answer',
-                       'repair-limit-reached', 'gate-change-approval', 'effect-limits-extension-approval'})
+                       'repair-limit-reached', 'gate-change-approval', 'effect-limits-extension-approval',
+                       'red-evidence-decision'})
 APPROVAL_DECISIONS = {'limit-override': 'limit-override-approval', 'amend-item': 'amend-item-approval',
                       'gate-change': 'gate-change-approval'}
 ACTOR_NEEDS = ('your own actor id (the id this agent records for itself), for example the id this session '
@@ -212,7 +213,8 @@ def _prompt_over_limit(details, context):
     the alternative. Without a run, the setting only."""
     ctx = _Ctx(context)
     setting_route = _limit_setting('native.invoke_prompt_max_bytes')(details, context)
-    if ctx.run_id.startswith('<') or setting_route and setting_route[0].get('kind') != 'settings-change':
+    if (ctx.run_id.startswith('<') or _needed(details) is None
+            or setting_route and setting_route[0].get('kind') != 'settings-change'):
         return setting_route
     override = _limit_override({'limit': 'native.invoke_prompt_max_bytes', **details}, context)
     for entry in setting_route:
@@ -223,13 +225,23 @@ def _prompt_over_limit(details, context):
 def _nested_sandbox(details, context):
     """Task 27f G4-a: the inline review input of a nested Codex reviewer is over its own budget. The person may approve
     a run-scoped review.reviewer_prompt_max_bytes (up to its hard bound), or the host runs the review unsandboxed."""
-    entries = _limit_override({'limit': 'review.reviewer_prompt_max_bytes', **details}, context)
-    entries[-1]['note'] = ('Or run the reviewer from a host that is not itself inside a Codex sandbox on macOS, where the '
-                           'reviewer reads the review input file itself.')
+    ctx = _Ctx(context)
+    name = 'review.reviewer_prompt_max_bytes'
+    needed = _needed(details)
+    unsandboxed = ('run the review from a host that is not itself inside a Codex sandbox on macOS, where the reviewer '
+                   'reads the review input file itself')
+    if needed is None or _hard_bound({**details, 'limit': name}, name, needed):
+        # Review F10 (27f round 1): the oversized input is DevFlow's own package, which the host cannot shrink, and no
+        # approval can pass the hard bound; the only action is a review host outside the nested sandbox.
+        return [command(ctx.rerun(), {'environment': {'do': unsandboxed}},
+                        note='The inline review input cannot fit within ' + name + ' even at its hard bound: ' + unsandboxed
+                             + ', then dispatch again.')]
+    entries = _limit_override({'limit': name, **details}, context)
+    entries[-1]['note'] = 'Or ' + unsandboxed + '.'
     return entries
 
 
-_nested_sandbox.scope, _nested_sandbox.ids, _nested_sandbox.invariant = 'review', ('limit',), False
+_nested_sandbox.scope, _nested_sandbox.ids, _nested_sandbox.invariant = 'review', ('limit', 'host'), False
 
 
 def _limit_hard_bound(details, context):
@@ -964,7 +976,7 @@ def _item_ineligible(details, context):
                          'and `run result`.')]
 
 
-_item_ineligible.scope, _item_ineligible.ids, _item_ineligible.invariant = 'run', (), False  # the catalog entry's
+_item_ineligible.scope, _item_ineligible.ids, _item_ineligible.invariant = 'run', ('run_id', 'item_id'), False
 
 
 def _item_review_superseded(details, context):
@@ -1070,7 +1082,7 @@ def _finding_closure_blocked(details, context):
 
 
 _finding_closure_blocked.scope, _finding_closure_blocked.ids, _finding_closure_blocked.invariant = (
-    'enforcement', (), False)
+    'enforcement', ('run_id', 'item_id', 'finding_id', 'proof_ids', 'eligible_proof_ids'), False)
 
 
 def _oracle_review_required(details, context):
@@ -1108,38 +1120,25 @@ _native_unavailable.scope, _native_unavailable.ids, _native_unavailable.invarian
 
 
 def _red_evidence_unavailable(details, context):
-    """Task 27f G2 side defect 1: no RED shows a behaviour's target failing (multi-item2: the regression test was edited
-    into a RED-bound file, so the earlier attempt's RED no longer qualifies). No reviewer output can supply evidence, so
-    the recovery is the evidence step, never a redispatch: the item's regression tests in a new test file through
-    `build extend-tests`, RED-bound files left byte-identical, then RED and GREEN under the extension."""
+    """Task 27f G2 side defect 1, round 1 (review F2): no RED shows a behaviour's target failing. The refusal comes at the
+    test review, after the attempt's GREEN, so the fix is already in the source: a new regression test passes there and
+    can never fail first. The earlier RED no longer qualifies because a file it bound changed (restoring it is itself a
+    modification, which retained-RED and reviewer-requested lineage both refuse). So there is no RED route in this state;
+    option B (a DevFlow-run challenge) is deferred. No reviewer report can cure it either. The recovery says so and goes
+    to the person; it never prescribes a RED that cannot fail, and never a redispatch."""
     ctx = _Ctx(context)
     item = details.get('item_id') if isinstance(details.get('item_id'), str) and details['item_id'] else ctx.item_id
     who = item or 'the item'
     targets = ', '.join(str(t) for t in details.get('target_ids') or [] if isinstance(t, str)) or 'the cited targets'
     refused = details.get('refused_reds') if isinstance(details.get('refused_reds'), dict) else {}
-    why = ('No RED shows ' + targets + ' failing by assertion'
+    why = ('There is no RED route in this state: no RED shows ' + targets + ' of ' + who + ' failing by assertion'
            + (' (refused: ' + '; '.join(str(k) + ': ' + str(v) for k, v in list(refused.items())[:4]) + ')' if refused else '')
-           + '. A retained RED of an earlier attempt counts only while every file it bound and its runner are '
-             'byte-identical: put the regression test for the fix in a new test file in the same directory, leave the '
-             'RED-bound test files as that RED ran them, and never remove implementation to manufacture a RED.')
-    extend = _extend_tests({**details, 'item_id': item} if item else details, context, why)
-    verify = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', '<attempt-id>',
-              '--argv-json', '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>']
-    red = verify + ['--phase', 'red', '--operation-id', ctx.op('red-regression', item)]
-    green = verify + ['--phase', 'green', '--operation-id', ctx.op('green-regression', item)]
-    inputs = {'--attempt-id': {'from': 'run status active_attempt: the current attempt of ' + who},
-              '--argv-json': {'schema': 'verify-argv',
-                              'needs': "the earlier RED's argv with only the new test file appended"},
-              '--test-path': {'from': "the item's verification inputs plus the new test file"},
-              '--target-id': {'from': "the item's targets plus the new regression targets"}}
-    extend['then'] = red
-    return [extend,
-            command(red, inputs, then=green,
-                    note='RED under the extension: a real assertion failure of the new regression test; never remove '
-                         'implementation files to make one.'),
-            command(green, inputs,
-                    note='GREEN on the fixed source; then `run result`, a new `review package`, and cite in each unchanged '
-                         "behaviour's incorrect_behaviors the earlier RED the package lists under red_evidence.")]
+           + ', the fix is already in the source (so a new test passes and cannot fail first), and an earlier RED counts '
+             'only while every file it bound is unchanged. No reviewer report can supply this evidence. The person decides '
+             'how to continue, for example redoing the item in a new run whose regression test is written in a new test '
+             'file and proved RED before the fix, or stopping. Never remove implementation to manufacture a RED. For the '
+             'next review-driven fix: put its regression test in a new test file (`build extend-tests`) before fixing.')
+    return [human('red-evidence-decision', ['run', 'status', '--root', ctx.root, '--run-id', ctx.run_id], note=why)]
 
 
 def _extension_blocked(details, context):
@@ -1371,7 +1370,7 @@ BLOCKER_FIELDS.update({
     'PROTECTED_CHANGE_BLOCKED': ('changed_paths', 'observation_hash', 'protected_content_hash'),
     'GATE_RUNNER_CHANGED': ('gate_ids',),
     'REVIEW_AUTHORIZATION_BLOCKED': ('run_id',),
-    'ADVERSARIAL_REVIEW_BLOCKED': ('package_hash', 'field', 'finding_id'), 'TEST_QUALITY_BLOCKED': ('field', 'item_id', 'run_id', 'target_ids'),
+    'ADVERSARIAL_REVIEW_BLOCKED': ('package_hash', 'field', 'finding_id'), 'TEST_QUALITY_BLOCKED': ('field', 'item_id', 'run_id', 'target_ids', 'behavior_id', 'red_proof_id'),
     'EFFECT_BLOCKED': ('policy_hash',), 'FINDING_INDEX_BLOCKED': ('finding_id',), 'STALE_STATE': ('run_id', 'expected_config_hash'), 'EFFECT_POLICY_BLOCKED': ('policy_hash',),
     'REVIEW_PREPARATION_CHANGED': ('question_ids', 'changed', 'item_id'),
     'REVIEW_DISPATCH_BLOCKED': ('blocker_ids',),
