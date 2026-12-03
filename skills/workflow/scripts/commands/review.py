@@ -102,6 +102,28 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
     impact.add_argument("--changed-inputs-json", required=True)
 
 
+def _refuse_unclaimed_named(parsed, record) -> None:
+    """Review M6 (task 27d): a new schema-1 named proposal carries no independence claim, so it cannot be admitted for
+    a run whose settings require a different reviewer model. An authorization already recorded is not checked again,
+    so its retry replays as before. The journal reducer is unchanged: recorded events still replay."""
+    from workflow_lib.review_authorizations import SHIPPED_FIELDS
+    from workflow_lib.reviewer_selection import SETTING
+    proposal = record.get('proposal') if isinstance(record, dict) else None
+    if not (isinstance(proposal, dict) and proposal.get('schema_version') == 1
+            and not any(key in proposal for key in SHIPPED_FIELDS)):
+        return
+    state = read_current(Path(parsed.root), run_id=parsed.run_id)
+    run = state['data'].get('runs', {}).get(parsed.run_id) or {}
+    if proposal.get('proposal_hash') in (run.get('review_model_authorizations') or {}):
+        return
+    from workflow_lib.review_proposals import _require_different
+    if _require_different(state['data']):
+        raise WorkflowError('REVIEW_AUTHORIZATION_BLOCKED',
+                            'This named proposal records no reviewer independence and ' + SETTING + ' requires a different '
+                            'model: prepare a new proposal with review model-proposal, which compares the model with the '
+                            'implementer.', {'setting': SETTING})
+
+
 def _shipped_input(parsed) -> bool:
     selection = cli_json_file(parsed.input)
     return isinstance(selection, dict) and selection.get('mapping') == 'shipped'
@@ -114,6 +136,8 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         if parsed.review_command in {'authorize-model', 'revoke-model'}:
             record = cli_json_file(parsed.input)
             action = 'review-model-authorize' if parsed.review_command == 'authorize-model' else 'review-model-revoke'
+            if parsed.review_command == 'authorize-model':
+                _refuse_unclaimed_named(parsed, record)
             return commit(parsed, 'domain.enforcement.' + action, {'run_id': parsed.run_id, 'record': record})
         proposing = parsed.review_command == 'model-proposal'
         shipped = proposing and _shipped_input(parsed)
