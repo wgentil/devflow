@@ -5,5 +5,6 @@
   "actor_id": "<implementer-actor>",
   "role": "implementer",
   "run_id": "<selected-run>",
-  "project_dir": "<discovered-project>"
+  "project_dir": "<discovered-project>",
+  "declared_model": "<this host's own model id, for example claude-opus-5-5>"
 }

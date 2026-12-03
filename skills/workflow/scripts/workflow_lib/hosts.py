@@ -156,9 +156,10 @@ def apply_host_event(state: dict, kind: str, request: dict) -> dict:
         prior = bindings.get(req['binding_id'])
         if prior and (req.get('resume') or req.get('refresh')):require_no_native_work(run,prior['binding_id'])
         if (req.get('resume') or req.get('refresh')) and prior:
-            # Review M5 (task 27d): the declared model is fixed at the first attach; omitted, it is kept.
-            require('declared_model' not in req or req['declared_model'] == prior.get('declared_model'),
-                    'declared_model cannot change on a refresh or resume; it is fixed at the first attach.')
+            # Review M5 (task 27d): the declared model never changes; omitted, it is kept. Task 27f G7 (ruling AX8): a
+            # binding attached without one may add it once, on a refresh or resume.
+            require('declared_model' not in req or 'declared_model' not in prior or req['declared_model'] == prior['declared_model'],
+                    'declared_model cannot change on a refresh or resume; once declared it is fixed.')
             if 'declared_model' in prior:
                 req['declared_model'] = prior['declared_model']
         if req.get('resume'):

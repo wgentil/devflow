@@ -507,7 +507,9 @@ Host initialization developer command: invoke the bundled helper with
 `host attach --root <control> --file <attachment.json> --loaded-release <captured-version.json> --operation-id <id>`
 records an explicit attachment. Request fields: binding_id, host (claude/codex),
 session_id, actor_id, role, run_id, project_dir; reviewers also package_hash and
-item reviewers item_id. When the skill instructions load, save the version output to a file (`run.py version > release.json`) and pass that path as `--loaded-release`; the release_id hash is not accepted.
+item reviewers item_id. An implementer should also give declared_model, its own host's
+model ID: reviewer proposals use it, labelled declared, when no receipt observed a
+model. It can be added once on a later refresh or resume and never changed. When the skill instructions load, save the version output to a file (`run.py version > release.json`) and pass that path as `--loaded-release`; the release_id hash is not accepted.
 `host status --root <control> --host <host> --session-id <session>` is read-only.
 For a new run in the same session after delivery or discard, use `host attach`
 with a new binding ID and the new active run ID. It retires the terminal binding

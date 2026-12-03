@@ -2,7 +2,7 @@
 
 I1: the attach-time `declared_model` is used only when no binding-scoped, non-repin receipt ever observed a model. A
 declared value that differs from any observed one is refused, naming both, on the named path and in shipped_reviewer.
-M5: `declared_model` is immutable across a host attach refresh or resume; a changed value is refused, an omitted one
+M5: `declared_model` is immutable across a host attach refresh or resume (27f AX8: a missing one may be added once); a changed value is refused, an omitted one
 keeps the original."""
 import sys
 import unittest
@@ -102,13 +102,16 @@ class DeclaredIsImmutable(unittest.TestCase):
         resumed = apply_host_event(state, 'attach', attachment(resume=True, revision=detached['revision']))
         self.assertEqual(resumed['declared_model'], 'claude-opus-5-5')
 
-    def test_a_refresh_cannot_add_a_declaration_after_the_fact(self):
+    def test_a_refresh_may_add_a_declaration_once(self):
+        # Task 27f G7 (ruling AX8): adding one to a binding that has none is allowed once; changing it is not.
         from test_hosts import attachment, host_state
         from workflow_lib.hosts import apply_host_event
         state = host_state()
         record = apply_host_event(state, 'attach', attachment())
+        added = apply_host_event(state, 'attach', attachment(declared_model='claude-opus-5-5', refresh=True, revision=record['revision']))
+        self.assertEqual(added['declared_model'], 'claude-opus-5-5')
         with self.assertRaises(WorkflowError):
-            apply_host_event(state, 'attach', attachment(declared_model='claude-opus-5-5', refresh=True, revision=record['revision']))
+            apply_host_event(state, 'attach', attachment(declared_model='claude-sonnet-5-5', refresh=True, revision=added['revision']))
 
 
 if __name__ == '__main__':
