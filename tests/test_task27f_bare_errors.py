@@ -114,5 +114,60 @@ class Inventory(unittest.TestCase):
         self.assertEqual(grown, {}, 'new bare raise sites (found, allowed): raise a named WorkflowError with a recovery')
 
 
+class ExcludeWrite(unittest.TestCase):
+    """Task 27f G1-c (ruling AX3): codex1's init hit a read-only .git, so appending to .git/info/exclude raised EPERM and
+    the CLI said INVALID_INPUT with no recovery. Exclude is hygiene: with an external control root it is a warning; with a
+    project-local root (whose state it keeps out of `git status`) the refusal names the path and the cause."""
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.temp = Path(temporary.name)
+        self.project = self.temp / 'project'
+        self.project.mkdir()
+        subprocess.run(['git', 'init', '-q', str(self.project)], check=True)
+
+    def read_only_exclude(self):
+        """A real write failure: the exclude file exists and is read-only (as under codex1's read-only .git)."""
+        import os
+        import stat
+        exclude = (self.project / '.git/info/exclude').resolve()
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        exclude.touch()
+        exclude.chmod(stat.S_IRUSR)
+        self.addCleanup(exclude.chmod, stat.S_IRUSR | stat.S_IWUSR)
+        if os.access(exclude, os.W_OK):
+            self.skipTest('this user can write a read-only file (root)')
+        return str(exclude)
+
+    def test_external_control_root_warns_and_initializes(self):
+        import errno
+        from workflow_lib.bootstrap import initialize_project
+        path = self.read_only_exclude()
+        result = initialize_project(self.project, self.temp / 'control', 'init-ext', None)
+        self.assertEqual(result['control_root'], str((self.temp / 'control').resolve()))
+        warning = result['warnings'][0]
+        self.assertEqual((warning['code'], warning['path'], warning['errno']), ('EXCLUDE_NOT_WRITTEN', path, errno.EACCES))
+
+    def test_project_local_root_refuses_naming_path_and_cause(self):
+        import errno
+        from workflow_lib.bootstrap import initialize_project
+        path = self.read_only_exclude()
+        with self.assertRaises(WorkflowError) as caught:
+            initialize_project(self.project, None, 'init-local', None)
+        error = caught.exception
+        self.assertEqual(error.code, 'PATH_ACCESS_DENIED')
+        self.assertEqual(error.details['path'], path)
+        self.assertEqual(error.details['errno'], errno.EACCES)
+        self.assertIn('Permission denied', error.message)
+        context = {'root': str(self.project / '.devflow/control'), 'state_version': 0,
+                   'argv': ['host', 'init', '--project-dir', str(self.project), '--operation-id', 'init-local']}
+        recovery = attach(error.code, error.details, context)['recovery']
+        self.assertEqual(recovery[0]['argv'], context['argv'])
+        self.assertIn('environment', recovery[0]['inputs'])
+        self.assertIn(path, recovery[0]['inputs']['environment']['do'])
+        for entry in recovery:
+            assert_entry_parses(self, entry)
+
+
 if __name__ == '__main__':
     unittest.main()

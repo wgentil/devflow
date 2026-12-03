@@ -47,6 +47,33 @@ def exclude_runtime(project: Path) -> None:
                 file.flush()
 
 
+def path_refusal(exc: OSError, operation: str) -> WorkflowError:
+    """Task 27f G1-c: an OS write failure on a named path, as a named refusal with the path and the cause."""
+    import errno
+    denied = exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS)
+    path = str(exc.filename) if exc.filename else None
+    cause = exc.strerror or type(exc).__name__
+    return WorkflowError('PATH_ACCESS_DENIED' if denied else 'PATH_UNAVAILABLE',
+                         f'Cannot write {path or "a required path"}: {cause} (errno {exc.errno}).',
+                         {'path': path, 'errno': exc.errno, 'cause': cause, 'operation': operation})
+
+
+def _exclude_at_init(project: Path, root: Path) -> list:
+    """Task 27f G1-c (ruling AX3): `.git/info/exclude` only keeps project-local control state out of `git status`. With
+    an external control root a failed write is a warning; with a project-local root it is a named refusal."""
+    try:
+        exclude_runtime(project)
+    except OSError as exc:
+        if root.resolve().is_relative_to(project.resolve()):
+            raise path_refusal(exc, 'host init: append /.devflow/ to .git/info/exclude') from exc
+        return [{'code': 'EXCLUDE_NOT_WRITTEN', 'path': str(exc.filename) if exc.filename else None, 'errno': exc.errno,
+                 'cause': exc.strerror or type(exc).__name__,
+                 'message': 'Could not add /.devflow/ to .git/info/exclude; the control root is outside the project, so '
+                            'nothing DevFlow writes is in the working tree. Add the line yourself if a later command '
+                            'writes under .devflow/.'}]
+    return []
+
+
 def initialize_project(project_dir: Path, control_root: Path | None, operation_id: str, expected_version: int | None) -> dict:
     if not isinstance(operation_id, str) or not operation_id.strip():
         raise WorkflowError('OPERATION_ID_REQUIRED', 'Initialization requires an explicit operation ID.')
@@ -57,7 +84,7 @@ def initialize_project(project_dir: Path, control_root: Path | None, operation_i
     from .releases import PACKAGE_ROOT
     if root.is_relative_to(PACKAGE_ROOT):
         raise WorkflowError('INSTALLED_ROOT_READ_ONLY', 'Control state must be outside the installed package.')
-    exclude_runtime(project)
+    warnings = _exclude_at_init(project, root)
     state = read_current(root,operations=(operation_id,))
     prior = [key for key, repo in state['data'].get('repositories', {}).items()
              if Path(repo['location']).resolve() == project]
@@ -75,4 +102,4 @@ def initialize_project(project_dir: Path, control_root: Path | None, operation_i
     from .project_setup import inspect_project_setup
     setup = inspect_project_setup(project)
     return {**receipt, 'document_setup':setup, 'project_dir':str(project), 'control_root':str(root), 'repo_id':identifier,
-            'resumable_runs':runs, 'selection_required':len(runs)>1}
+            'resumable_runs':runs, 'selection_required':len(runs)>1, **({'warnings':warnings} if warnings else {})}

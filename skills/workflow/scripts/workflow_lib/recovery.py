@@ -1009,6 +1009,20 @@ def _review_input_paths(details, context):
 _review_input_paths.scope, _review_input_paths.ids, _review_input_paths.invariant = 'review', ('run_id',), False
 
 
+def _path_access(details, context):
+    """Task 27f G1-c: the same command again once the named path is writable (as NATIVE_AUTH's host-authentication)."""
+    ctx = _Ctx(context)
+    path = details.get('path') if isinstance(details.get('path'), str) and details['path'] else 'the named path'
+    cause = details.get('cause') if isinstance(details.get('cause'), str) else 'the operating system refused it'
+    return [command(ctx.rerun(), {'environment': {'do': 'make ' + path + ' writable by this process (for example a '
+                                                        'sandbox writable root), then run again'}},
+                    note='DevFlow could not write ' + path + ' (' + cause + '). Nothing else is needed: fix access and run '
+                         'the same command again.')]
+
+
+_path_access.scope, _path_access.ids, _path_access.invariant = None, ('path',), False
+
+
 def _red_evidence_unavailable(details, context):
     """Task 27f G2 side defect 1: no RED shows a behaviour's target failing (multi-item2: the regression test was edited
     into a RED-bound file, so the earlier attempt's RED no longer qualifies). No reviewer output can supply evidence, so
@@ -1252,7 +1266,7 @@ RECOVERY = {
     'FINDING_INDEX_BLOCKED': _finding_index_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status, 'ATTEMPT_ACTIVE': _attempt_active, 'ITEM_INELIGIBLE': _item_ineligible,
-    'ITEM_REVIEW_SUPERSEDED': _item_review_superseded, 'REVIEW_INPUT_PATHS_INVALID': _review_input_paths,
+    'ITEM_REVIEW_SUPERSEDED': _item_review_superseded, 'REVIEW_INPUT_PATHS_INVALID': _review_input_paths, 'PATH_ACCESS_DENIED': _path_access, 'PATH_UNAVAILABLE': _path_access,
     'ACTIVE_ATTEMPT': _run_status, 'TASK_ATTEMPT_STALE': _run_status, 'FINAL_PROOF_REQUIRED': _run_status,
     'VERIFIED_RESULT_REQUIRED': _run_status,
 }
