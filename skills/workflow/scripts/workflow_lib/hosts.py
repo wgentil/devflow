@@ -418,6 +418,8 @@ def apply_native_event(state,kind,req):
     for field in ('agent_messages_ref','agent_messages_hash','report_selection'):
         if field in result:receipt[field]=deepcopy(result[field])
     if result.get('review_input_validation') is not None:receipt['review_input_validation']=deepcopy(result['review_input_validation'])
+    # Task 27f G4-a: a review input DevFlow delivered inline (nested Codex sandbox), hash-bound; journaled only when present.
+    if result.get('review_input_delivery') is not None:receipt['review_input_delivery']=deepcopy(result['review_input_delivery'])
     receipt['transport_completed']=result.get('transport_completed') is True or result.get('status')=='completed'
     if result.get('dispatch') is False:receipt['dispatch']=False
     if result.get('worker_outcome') is not None:

@@ -286,7 +286,13 @@ class RefusalRecoveryTests(RecoveryBase):
         record = recovery_for('REVIEW_RECORD_LIMIT', SAMPLES['REVIEW_RECORD_LIMIT'], CTX)
         self.assertEqual(record[-1]['argv'][:2], ['run', 'set-limit'])
         self.assertEqual(record[-1]['argv'][record[-1]['argv'].index('--limit') + 1], 'review.record_max_bytes')
-        for code in ('NATIVE_PROMPT_OVER_LIMIT', 'SPEC_PAIR_OVER_LIMIT', 'CONTEXT_SOURCE_OVER_LIMIT',
+        # Task 27f G4 (ruling AX5): with a run, the prompt limit offers the run-scoped approval first, the setting after.
+        prompt = recovery_for('NATIVE_PROMPT_OVER_LIMIT', SAMPLES['NATIVE_PROMPT_OVER_LIMIT'], CTX)
+        self.assertEqual([e['kind'] for e in prompt], ['human-decision', 'command', 'settings-change'])
+        self.assertEqual(prompt[-1]['key'], 'limits.' + SAMPLES['NATIVE_PROMPT_OVER_LIMIT']['limit'])
+        self.assertEqual(recovery_for('NATIVE_PROMPT_OVER_LIMIT', SAMPLES['NATIVE_PROMPT_OVER_LIMIT'],
+                                      {**CTX, 'run_id': None})[0]['kind'], 'settings-change')
+        for code in ('SPEC_PAIR_OVER_LIMIT', 'CONTEXT_SOURCE_OVER_LIMIT',
                      'INVALID_GOVERNING_DOCS', 'NATIVE_CONTEXT_OVERFLOW', 'HOOK_INPUT_OVER_LIMIT'):
             entry = recovery_for(code, SAMPLES[code], CTX)[0]
             self.assertEqual(entry['kind'], 'settings-change', code)

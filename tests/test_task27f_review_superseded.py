@@ -34,7 +34,7 @@ def reopened_run():
 
 CTX = {'root': '/control', 'run_id': 'run', 'state_version': 9,
        'argv': ['review', 'record', '--root', '/control', '--run-id', 'run', '--package-hash', 'pkg',
-                '--reviewer-id', 'rev-test', '--model-invocation-id', 'inv', '--report-from-receipt']}
+                '--actor-id', 'rev-test', '--invocation-ref', 'ref', '--model-invocation-id', 'inv', '--report-from-receipt']}
 
 
 class RecordTime(unittest.TestCase):

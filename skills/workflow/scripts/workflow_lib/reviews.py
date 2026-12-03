@@ -100,15 +100,27 @@ def closure_pending(run: dict, role: str, item_id=None) -> list:
     return out
 
 
-def report_invalid(message, *, field, expected, package_hash=None):
+def report_invalid(message, *, field, expected, package_hash=None, reviewer_blockers=None):
     """The named refusal for one failed report check: the field or fields, what each expects, and blocker ids naming the
-    report (its package) and the field. ``field`` may be a list when one check covers several fields."""
+    report (its package) and the field. ``field`` may be a list when one check covers several fields. Task 27f G4:
+    ``reviewer_blockers`` are the reasons the reviewer itself gave for not reviewing (bounded), surfaced as its cause."""
     fields = [field] if isinstance(field, str) else list(field)
     bound = package_hash if isinstance(package_hash, str) and package_hash else 'unbound'
     details = {'field': fields[0], 'fields': fields, 'expected': expected, 'package_hash': package_hash,
                'blocker_ids': [f'review-report:{bound[:12]}:{name}' for name in fields]}
+    if reviewer_blockers:
+        details['reviewer_blockers'] = [str(reason)[:500] for reason in reviewer_blockers][:4]
+        message += '. The reviewer reported it could not review: ' + '; '.join(details['reviewer_blockers'])
     named = WorkflowError('REVIEW_REPORT_INVALID', message, details)
     return ReviewReportInvalid(named.code, named.message, named.details)
+
+
+def _stated_blockers(report) -> list:
+    """Task 27f G4 (codex1 W1-code-1): the reasons a reviewer output gives in ``blockers[].reason`` when it has no verdict."""
+    if not isinstance(report, dict) or report.get('verdict') in set(REVIEW_VERDICTS):
+        return []
+    rows = report.get('blockers') if isinstance(report.get('blockers'), list) else []
+    return [row['reason'] for row in rows if isinstance(row, dict) and isinstance(row.get('reason'), str) and row['reason'].strip()]
 
 
 class ReviewPreparationChanged(WorkflowError, ValueError):
@@ -357,7 +369,7 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict, *,
                                         ('verdict', report.get("verdict") in set(REVIEW_VERDICTS))) if not ok]
         raise report_invalid("review report must bind the package and use a supported verdict", field=failed,
                              expected={name: package_hash if name == 'package_hash' else list(REVIEW_VERDICTS) for name in failed},
-                             package_hash=package_hash)
+                             package_hash=package_hash, reviewer_blockers=_stated_blockers(report))
     if package.get('schema_version') == 2:
         validate_item_review_scope(run,package,report)
     reviews = run.get("reviews", {}).get(role, [])

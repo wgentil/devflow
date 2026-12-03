@@ -206,6 +206,32 @@ def _limit_override(details, context):
     return [approval, command(set_limit, {}, then=ctx.rerun())]
 
 
+def _prompt_over_limit(details, context):
+    """Task 27f G4 (ruling AX5): `native.invoke_prompt_max_bytes` is checked with the run's overrides, so with a run the
+    documented route comes first: the person's run-scoped approval and `run set-limit`; the committed project setting is
+    the alternative. Without a run, the setting only."""
+    ctx = _Ctx(context)
+    setting_route = _limit_setting('native.invoke_prompt_max_bytes')(details, context)
+    if ctx.run_id.startswith('<') or setting_route and setting_route[0].get('kind') != 'settings-change':
+        return setting_route
+    override = _limit_override({'limit': 'native.invoke_prompt_max_bytes', **details}, context)
+    for entry in setting_route:
+        entry.setdefault('note', 'Or raise the project setting for every run (a committed settings change).')
+    return override + setting_route
+
+
+def _nested_sandbox(details, context):
+    """Task 27f G4-a: the inline review input of a nested Codex reviewer is over its own budget. The person may approve
+    a run-scoped review.reviewer_prompt_max_bytes (up to its hard bound), or the host runs the review unsandboxed."""
+    entries = _limit_override({'limit': 'review.reviewer_prompt_max_bytes', **details}, context)
+    entries[-1]['note'] = ('Or run the reviewer from a host that is not itself inside a Codex sandbox on macOS, where the '
+                           'reviewer reads the review input file itself.')
+    return entries
+
+
+_nested_sandbox.scope, _nested_sandbox.ids, _nested_sandbox.invariant = 'review', ('limit',), False
+
+
 def _limit_hard_bound(details, context):
     ctx = _Ctx(context)
     name = _limit_name(details) or 'unknown'
@@ -1062,6 +1088,25 @@ def _oracle_review_required(details, context):
 _oracle_review_required.scope, _oracle_review_required.ids, _oracle_review_required.invariant = 'review', (), False
 
 
+def _native_unavailable(details, context):
+    """Task 27f G4 (CX-F3): when the executable resolved and its app-server refused at the protocol, the cause is the
+    host's environment (its network, a writable Codex home), named from the server's own text, never "install the CLI".
+    Every other NATIVE_UNAVAILABLE keeps the catalog."""
+    if details.get('phase') != 'protocol':
+        return recovery_catalog.CATALOG['NATIVE_UNAVAILABLE'](details, context)
+    ctx = _Ctx(context)
+    server = str(details.get('server_error') or 'no message')[:500]
+    do = ('give the host its network (DevFlow runs with CODEX_SANDBOX_NETWORK_DISABLED set)'
+          if details.get('sandbox_network_disabled') else
+          "fix the environment the server names (for example a writable, signed-in Codex home; never a fresh directory "
+          "under the control root)")
+    return [command(ctx.rerun(), {'environment': {'do': do, 'server_error': server}},
+                    note='The host CLI resolved and answered, then refused: ' + server + '. Fix that, then run again.')]
+
+
+_native_unavailable.scope, _native_unavailable.ids, _native_unavailable.invariant = 'native', (), False  # the catalog entry's
+
+
 def _red_evidence_unavailable(details, context):
     """Task 27f G2 side defect 1: no RED shows a behaviour's target failing (multi-item2: the regression test was edited
     into a RED-bound file, so the earlier attempt's RED no longer qualifies). No reviewer output can supply evidence, so
@@ -1283,7 +1328,7 @@ RECOVERY = {
     'LIMIT_ABOVE_HARD_BOUND': _limit_hard_bound,
     'LIMIT_ABOVE_EFFECTIVE': _limit_override,
     'REVIEW_RECORD_LIMIT': _limit_override,
-    'NATIVE_PROMPT_OVER_LIMIT': _limit_setting('native.invoke_prompt_max_bytes'),
+    'NATIVE_PROMPT_OVER_LIMIT': _prompt_over_limit,
     'SPEC_PAIR_OVER_LIMIT': _limit_setting('repository.read_max_bytes'),
     'CONTEXT_SOURCE_OVER_LIMIT': _limit_setting('repository.read_max_bytes'),
     'INVALID_GOVERNING_DOCS': _governing_docs,
@@ -1305,6 +1350,7 @@ RECOVERY = {
     'FINDING_INDEX_BLOCKED': _finding_index_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status, 'ATTEMPT_ACTIVE': _attempt_active, 'ITEM_INELIGIBLE': _item_ineligible,
+    'NATIVE_UNAVAILABLE': _native_unavailable, 'NESTED_SANDBOX_UNAVAILABLE': _nested_sandbox,
     'ITEM_REVIEW_SUPERSEDED': _item_review_superseded, 'REVIEW_INPUT_PATHS_INVALID': _review_input_paths, 'FINDING_CLOSURE_BLOCKED': _finding_closure_blocked, 'ORACLE_REVIEW_REQUIRED': _oracle_review_required, 'PATH_ACCESS_DENIED': _path_access, 'PATH_UNAVAILABLE': _path_access,
     'ACTIVE_ATTEMPT': _run_status, 'TASK_ATTEMPT_STALE': _run_status, 'FINAL_PROOF_REQUIRED': _run_status,
     'VERIFIED_RESULT_REQUIRED': _run_status,

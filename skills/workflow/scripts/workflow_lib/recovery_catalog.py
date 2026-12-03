@@ -457,6 +457,22 @@ def report_invalid(details, context):
     JSON corrected as the failing field expects. The refused JSON is never echoed back: the report is named by placeholder."""
     ctx = _Ctx(context)
     argv = [a for a in (ctx.argv or []) if isinstance(a, str)]
+    blockers = [str(b) for b in details.get('reviewer_blockers') or [] if isinstance(b, str)]
+    if '--report-from-receipt' in argv or blockers:
+        # Task 27f G4 (codex1 W1-code-1): a report DevFlow read from the receipt is the reviewer's own bytes, so the host
+        # never writes it; the cure is a new dispatch, with the reviewer's stated blocker as the cause to fix first.
+        entry = _build(_REDISPATCH, {'perspective': details.get('perspective') or 'the same', **details,
+                                     'package_hash': details.get('package_hash') or '<package-hash>'}, ctx)
+        entry['note'] = (('The reviewer did not review: ' + '; '.join(blockers)[:600] + '. Fix that cause (for example '
+                          'give the reviewer read access to the review input), then dispatch again under a new '
+                          'invocation_id and record exactly the report it returns.') if blockers else
+                         'The receipt holds the reviewer\'s own report, which does not meet the report contract; dispatch '
+                         'the perspective again under a new invocation_id and record exactly the report it returns.')
+        entry['then'] = ['review', 'record', '--root', ctx.root, '--run-id', ctx.run_id, '--package-hash',
+                         str(details.get('package_hash') or '<package-hash>'), '--actor-id', '<reviewer-actor-id>',
+                         '--invocation-ref', '<invocation-ref>', '--report-from-receipt', '--model-invocation-id',
+                         '<new-invocation-id>', '--operation-id', ctx.op('review-record-receipt')]
+        return [entry]
     if '--report-json' in argv[:-1]:
         at = argv.index('--report-json')
         argv = argv[:at] + argv[at + 2:]

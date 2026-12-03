@@ -305,9 +305,23 @@ def codex_environment(environment=None):
 
 
 class NativeError(WorkflowError):
-    def __init__(self, kind, message='Native invocation failed; inspect host authentication or permissions.'):
-        super().__init__('NATIVE_'+kind.upper().replace('-','_'),message)
+    def __init__(self, kind, message='Native invocation failed; inspect host authentication or permissions.', details=None):
+        super().__init__('NATIVE_'+kind.upper().replace('-','_'),message,details)
         self.error_kind=kind
+
+
+def protocol_error(error):
+    """Task 27f G4 (CX-F3, ruling AX5): a JSON-RPC error the host's app-server returned, as a NativeError that keeps the
+    server's own text (bounded, the home directory shown as ~) and says the executable resolved and spoke the protocol."""
+    text = error.get('message') if isinstance(error, dict) else error
+    text = ' '.join(str(text if text is not None else error).split())[:500]
+    home = os.path.expanduser('~')
+    if home and home != '~':
+        text = text.replace(home, '~')
+    details = {'phase': 'protocol', 'server_error': text}
+    if os.environ.get('CODEX_SANDBOX_NETWORK_DISABLED'):
+        details['sandbox_network_disabled'] = True
+    return NativeError(error_kind(error), 'The host app-server refused the request: ' + text, details)
 
 
 def error_kind(message):
@@ -454,7 +468,7 @@ class RPC:
         while True:
             value=self.next(deadline)
             if value.get('id')==identifier and not value.get('method'):
-                if value.get('error'):raise NativeError(error_kind(value['error']))
+                if value.get('error'):raise protocol_error(value['error'])
                 result=value.get('result')
                 if not isinstance(result,dict):raise NativeError('unavailable','Codex response requires an object result.')
                 return result

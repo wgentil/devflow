@@ -21,7 +21,7 @@ from workflow_lib.store import WorkflowError  # noqa: E402
 
 CTX = {'root': '/control', 'run_id': 'run', 'item_id': 'W3', 'state_version': 5,
        'argv': ['review', 'record', '--root', '/control', '--run-id', 'run', '--package-hash', 'pkg',
-                '--reviewer-id', 'rev', '--model-invocation-id', 'inv', '--report-from-receipt']}
+                '--actor-id', 'rev', '--invocation-ref', 'ref', '--model-invocation-id', 'inv', '--report-from-receipt']}
 
 
 def review_with(expectation, **changes):

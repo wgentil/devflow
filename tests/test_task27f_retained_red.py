@@ -94,7 +94,7 @@ def fixture(*, in_place=False):
 
 CTX = {'root': '/control', 'run_id': 'run', 'item_id': 'W3', 'state_version': 7,
        'argv': ['review', 'record', '--root', '/control', '--run-id', 'run', '--package-hash', 'pkg',
-                '--reviewer-id', 'rev', '--model-invocation-id', 'inv', '--report-from-receipt']}
+                '--actor-id', 'rev', '--invocation-ref', 'ref', '--model-invocation-id', 'inv', '--report-from-receipt']}
 
 
 class RetainedRed(unittest.TestCase):

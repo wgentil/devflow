@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import time
 from .platform_lock import exclusive_file
 from .process_liveness import process_alive
@@ -283,7 +284,7 @@ def _probe(root,binding,stage,refresh,data,before_invoke=None):
         return {'status':'allow','reason_code':'NATIVE_SELECTION_VALIDATED','requested':selected,'observed':observed,'observation_source':result['observation_source'],'invocation_ref':result['invocation_ref'],'capability_validated':False,'mode':decision['mode'],**usage}
     except NativeError as exc:
         if 'context' in locals():invalidate(root,binding,context)
-        return {'status':'block','reason_code':exc.code,'error_kind':exc.error_kind,'message':str(exc)}
+        return {'status':'block','reason_code':exc.code,'error_kind':exc.error_kind,'message':str(exc),**(exc.details or {})}
     finally:backend.close()
 
 
@@ -307,6 +308,35 @@ def _commit(root,identifier,kind,request,binding,*,prepared=None):
 
 
 @reservation('native-dispatch')
+def nested_codex_sandbox(host):
+    """Task 27f G4-a (ruling AX4): this helper runs inside a Codex sandbox on macOS, where Seatbelt cannot be nested, so
+    a Codex reviewer it launches cannot apply its own sandbox to read files."""
+    return host == 'codex' and sys.platform == 'darwin' and bool(os.environ.get('CODEX_SANDBOX'))
+
+
+def inline_budget(data, run):
+    """The inline review input's own budget: the effective review.reviewer_prompt_max_bytes (not the 64 KB brief or
+    host prompt limits, which stay as they are)."""
+    return effective_value('review.reviewer_prompt_max_bytes', data=data, run=run)['value']
+
+
+def inline_review_input(package):
+    """The exact canonical bytes of the published review input value, with their sha256 and artifact id."""
+    from .adversarial_reviews import review_input_id
+    text = json.dumps({'package': package}, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+    data = text.encode('utf-8')
+    return {'text': text, 'record': {'mode': 'inline', 'reason': 'nested-codex-sandbox', 'artifact_id': review_input_id(package),
+                                     'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}}
+
+
+def _inline_refusal(measured, budget, host):
+    return WorkflowError('NESTED_SANDBOX_UNAVAILABLE', f'A nested Codex reviewer cannot read files here (CODEX_SANDBOX on '
+                         f'macOS), and the inline review input with its prompt is {measured} bytes, over '
+                         f'review.reviewer_prompt_max_bytes ({budget}).',
+                         {'host': host, 'platform': sys.platform, 'sandbox': os.environ.get('CODEX_SANDBOX'),
+                          'limit': 'review.reviewer_prompt_max_bytes', 'measured': measured, 'effective': budget})
+
+
 def invoke(root,request,operation_id):
     root=Path(root);state=read_host(root,request=request,operation_id=operation_id);data=state['data'];binding=data.get('host_bindings',{}).get(request.get('binding_id'))
     if not binding:raise WorkflowError('BINDING_REQUIRED','Known native binding required.')
@@ -328,6 +358,10 @@ def invoke(root,request,operation_id):
         return {**run['model_receipts'][identifier],'replayed':True}
     # Checked after the replay lookups, so an exact retry of a recorded invocation survives a lowered limit.
     native_prompt_check(len(prompt.encode()),settings=settings_for(data),run=data['runs'].get(binding['run_id']))
+    # Task 27f G4 (ruling AX5): the brief budget is a pure input check, so it runs before any effect is reserved; a refusal
+    # then leaves nothing to replay and the printed rerun works after `run set-limit`.
+    from .limits import request_brief_budget
+    request_brief_budget(request.get('context_max_bytes'), data=data, run=data['runs'].get(binding['run_id']))
     binding=validate_binding(data,request['binding_id'],request['revision'])
     parity=check_release(binding['release'],release_descriptor(),1,binding=binding)
     if parity['status']!='allow':raise WorkflowError('RELEASE_MISMATCH',parity['message'],parity)
@@ -374,6 +408,17 @@ def invoke(root,request,operation_id):
             inspect_agent_messages(root, run['model_receipts'][identifier])
             return {**run['model_receipts'][identifier],'replayed':True}
         binding=validate_binding(data,request['binding_id'],request['revision'])
+        nested=None
+        if nested_codex_sandbox(binding.get('host')) and binding.get('package_hash'):
+            # Task 27f G4-a (ruling AX4): DevFlow delivers the review input inline, under its own budget, checked here on
+            # the authoritative state and before any effect is reserved.
+            from .stored_records import require_package
+            package=require_package(run.get('review_packages',{}).get(binding['package_hash']))
+            if isinstance(package,dict):
+                nested=inline_review_input(package)
+                measured=nested['record']['bytes']+len(prompt.encode())
+                budget=inline_budget(data,run)
+                if measured>budget:raise _inline_refusal(measured,budget,binding['host'])
         enforcement_effect = None
         if enforcement_version(run) is not None:
             from .effect_dispatch import reserve_dispatch
@@ -515,6 +560,13 @@ def invoke(root,request,operation_id):
                     raise WorkflowError('CONTEXT_BUDGET_EXCEEDED','Known native payload exceeds budget; rescope task.',{'known_payload':measured})
                 decision['routing']['known_payload']=measured
             prompt = native_input['prompt']
+            if nested is not None:
+                prompt += ('\nReview input, delivered inline by DevFlow because this reviewer cannot read files in a nested '
+                           'macOS sandbox (artifact ' + nested['record']['artifact_id'] + ', sha256 ' + nested['record']['sha256']
+                           + ', ' + str(nested['record']['bytes']) + ' bytes). It is the complete review_input value; use it '
+                           'in place of reading the artifact file:\n' + nested['text'])
+                if len(prompt.encode())>inline_budget(data,run):
+                    raise _inline_refusal(len(prompt.encode()),inline_budget(data,run),binding['host'])
             start={'binding_id':binding['binding_id'],'revision':binding['revision'],'invocation_id':identifier,'stage':stage,'decision':decision,'request_hash':request_hash,'operation_id':operation_id,'policy_revision':len(run.get('model_overrides',[])),'expected_scope':invocation_scope(binding,run,stage,{}),'launcher_pid':os.getpid(),'account_key':context['account_key'],'replacement_of':request.get('replacement_of'),'replacement_authorization':request.get('replacement_authorization')}
             if controlled_review:start['diagnostic']=request.get('diagnostic') is True
             if request.get('review_request_hash'):start['review_request_hash']=request['review_request_hash']
@@ -595,6 +647,7 @@ def invoke(root,request,operation_id):
                 if review_package:
                     input_after=verify_review_input(root,review_package)
                     result['review_input_validation']={'before':input_before,'after':input_after}
+                if nested is not None:result['review_input_delivery']=dict(nested['record'])
             else:result['dispatch']=False
             # Backend completion is independent of the worker's semantic report.
             result['transport_completed'] = result.get('status') == 'completed' and bool(result.get('invocation_ref'))
@@ -621,7 +674,7 @@ def invoke(root,request,operation_id):
         except NativeError as exc:
             if context:invalidate(root,binding,context)
             if not started:
-                failure={'status':'block','reason_code':exc.code,'error_kind':exc.error_kind,'message':str(exc)}
+                failure={'status':'block','reason_code':exc.code,'error_kind':exc.error_kind,'message':str(exc),**(exc.details or {})}
                 return abort_specialist(failure) if controlled_review else failure
             result={'status':'interrupted','error_kind':exc.error_kind,'reason_code':exc.code}
             _retain_agent_messages(root,binding,identifier,start['expected_scope'],backend,result)
