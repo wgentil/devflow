@@ -205,7 +205,12 @@ def _require_gate_change_approval(parsed, request, *, reuse=False):
         return
     run = state['data'].get('runs', {}).get(run_id) or {}
     old = run.get('hardening_config_hash')
-    if enforcement_version(run) is None or not old or not isinstance(request.get('gates'), dict):
+    if enforcement_version(run) is None or not isinstance(request.get('gates'), dict):
+        return
+    if not old:
+        # Round 3 S2: the run's first configuration was checked against none; a first configure that commits after
+        # another one is stale, and run again it needs the gate-change approval if it differs.
+        request['expected_config_hash'] = None
         return
     # Round 2 R4: every configure after the first names the configuration it was checked against; the reducer refuses
     # it as stale if another configure (an approved change, say) landed in between.

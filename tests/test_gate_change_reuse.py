@@ -135,5 +135,22 @@ class GateChangeReuse(unittest.TestCase):
                                                                   'argv': ['harden', 'configure', '--root', str(self.root)]})['recovery']
         self.assertEqual(steps[-1]['argv'][:2], ['harden', 'configure'])
 
+    def test_two_first_configures_race(self):
+        # Round 3 S2: both were checked against "no configuration yet"; the one that commits second is stale and, run
+        # again, needs the gate-change approval because its configuration differs.
+        self.seed()
+        self.assertEqual(self.configure(self.gates(), 'config-a')[0], 0)
+        stored = store.read_state(self.root)['operations']['config-a']['payload']['request']
+        self.assertIn('expected_config_hash', stored)
+        self.assertIsNone(stored['expected_config_hash'])
+        other = {**stored, 'gates': {'unit': {**stored['gates']['unit'], 'timeout_seconds': 30}}}
+        state = store.read_state(self.root)
+        with self.assertRaises(store.WorkflowError) as raised:
+            store._apply_event(state, {'operation_id': 'config-b', 'kind': 'domain.harden.configure',
+                                       'payload': {'request': other}})
+        self.assertEqual(raised.exception.code, 'STALE_STATE')
+        code, error = self.configure({'unit': {**self.gates()['unit'], 'timeout_seconds': 30}}, 'config-b-again')
+        self.assertEqual(error.get('error'), 'HUMAN_APPROVAL_REQUIRED', error)
+
 if __name__ == '__main__':
     unittest.main()
