@@ -64,6 +64,35 @@ def propose_correction(subject: dict, request: dict) -> dict:
     return updated
 
 
+def require_fix_proofs(subject: dict, request: dict) -> None:
+    """Task 27f G6 (ruling AX7), at `enforcement propose-fix` only (the reducer replays recorded proposals unchanged): a RED
+    proof is never a fix proof. Closure reads every cited id as a verifier proof, and a RED is none, so the proposal is
+    refused now with the item's current GREEN verifier proofs as the eligible ones."""
+    proof_ids = request.get('proof_ids') if isinstance(request, dict) else None
+    if not isinstance(proof_ids, list):
+        return
+    evidence = subject.get('verification_proofs', {})
+    verifiers = subject.get('verifier_proofs', {})
+    red = [pid for pid in proof_ids if isinstance(pid, str) and pid not in verifiers
+           and (evidence.get(pid) or {}).get('phase') == 'RED']
+    if not red:
+        return
+    finding = next((f for f in subject.get('unresolved_findings', []) if f.get('id') == request.get('finding_id')), {})
+    items = {finding['item_id']} if finding.get('item_id') else {(evidence.get(pid) or {}).get('item_id') for pid in red}
+    eligible = []
+    for item_id in sorted(i for i in items if i):
+        attempts = subject.get('items', {}).get(item_id, {}).get('attempts', [])
+        token = attempts[-1].get('token') if attempts else None
+        eligible += [pid for pid, proof in verifiers.items() if proof.get('item_id') == item_id and proof.get('token') == token
+                     and proof.get('passed') is True and proof.get('fresh') is not False
+                     and (evidence.get(proof.get('evidence_id')) or {}).get('phase') == 'GREEN']
+    raise WorkflowError('FINDING_CLOSURE_BLOCKED', 'A fix proposal cites RED proof ' + ', '.join(red) + '; a fix is proved by '
+                        "the GREEN of the item's current attempt" + (' (' + ', '.join(eligible) + ')' if eligible else '')
+                        + ', and closure reads only verifier proofs.',
+                        {'reason': 'proof-not-eligible', 'proof_ids': red, 'eligible_proof_ids': eligible,
+                         'finding_id': request.get('finding_id'), **({'item_id': finding['item_id']} if finding.get('item_id') else {})})
+
+
 def _validate_one(subject: dict, request: dict, *, check_perspective=True) -> dict:
     finding = next((f for f in subject.get('unresolved_findings', []) if f['id'] == request.get('finding_id')), None)
     _require(finding, 'Unknown finding.')

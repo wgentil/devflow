@@ -1023,6 +1023,30 @@ def _path_access(details, context):
 _path_access.scope, _path_access.ids, _path_access.invariant = None, ('path',), False
 
 
+def _finding_closure_blocked(details, context):
+    """Task 27f G6: a fix proposal that cites a RED proof is proposed again with the item's current GREEN; every other
+    closure refusal keeps the catalog."""
+    if details.get('reason') != 'proof-not-eligible':
+        return recovery_catalog.CATALOG['FINDING_CLOSURE_BLOCKED'](details, context)
+    ctx = _Ctx(context)
+    run_id = details.get('run_id') if isinstance(details.get('run_id'), str) and details['run_id'] else ctx.run_id
+    eligible = [str(p) for p in details.get('eligible_proof_ids') or []]
+    refused = [str(p) for p in details.get('proof_ids') or []]
+    argv = [str(a) for a in ctx.argv] if ctx.argv and _words_of(ctx.argv)[:2] == ['enforcement', 'propose-fix'] else [
+        'enforcement', 'propose-fix', '--root', ctx.root, '--input', '<propose-fix.json>',
+        '--operation-id', ctx.op('propose-fix', details.get('finding_id'))]
+    return [command(argv, {'--input': {'schema': 'propose-fix', 'run_id': run_id, 'proof_ids': eligible or ['<green-proof-id>'],
+                                       'remove': refused,
+                                       'needs': "the GREEN verifier proof of the item's current attempt as proof_ids"}},
+                    note='Cite the GREEN that proves the fix' + (' (' + ', '.join(eligible) + ')' if eligible else
+                                                                  " (record the item's GREEN first)")
+                         + ', not the RED ' + ', '.join(refused) + ', then propose the fix again.')]
+
+
+_finding_closure_blocked.scope, _finding_closure_blocked.ids, _finding_closure_blocked.invariant = (
+    'enforcement', (), False)
+
+
 def _red_evidence_unavailable(details, context):
     """Task 27f G2 side defect 1: no RED shows a behaviour's target failing (multi-item2: the regression test was edited
     into a RED-bound file, so the earlier attempt's RED no longer qualifies). No reviewer output can supply evidence, so
@@ -1266,7 +1290,7 @@ RECOVERY = {
     'FINDING_INDEX_BLOCKED': _finding_index_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status, 'ATTEMPT_ACTIVE': _attempt_active, 'ITEM_INELIGIBLE': _item_ineligible,
-    'ITEM_REVIEW_SUPERSEDED': _item_review_superseded, 'REVIEW_INPUT_PATHS_INVALID': _review_input_paths, 'PATH_ACCESS_DENIED': _path_access, 'PATH_UNAVAILABLE': _path_access,
+    'ITEM_REVIEW_SUPERSEDED': _item_review_superseded, 'REVIEW_INPUT_PATHS_INVALID': _review_input_paths, 'FINDING_CLOSURE_BLOCKED': _finding_closure_blocked, 'PATH_ACCESS_DENIED': _path_access, 'PATH_UNAVAILABLE': _path_access,
     'ACTIVE_ATTEMPT': _run_status, 'TASK_ATTEMPT_STALE': _run_status, 'FINAL_PROOF_REQUIRED': _run_status,
     'VERIFIED_RESULT_REQUIRED': _run_status,
 }

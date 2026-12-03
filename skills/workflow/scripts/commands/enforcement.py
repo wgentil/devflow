@@ -52,6 +52,20 @@ def import_root_preflight(parsed):
 
 
 def dispatch(parsed):
+    """Task 27f G6: a refusal of a run-scoped enforcement command names the run its input names, so the stop is
+    attributed (the command has no --run-id; the run is inside --input)."""
+    holder = {}
+    try:
+        return _dispatch(parsed, holder)
+    except WorkflowError as exc:
+        request = holder.get('request')
+        run_id = request.get('run_id') if isinstance(request, dict) else None
+        if isinstance(run_id, str) and run_id and not (exc.details or {}).get('run_id'):
+            exc.details = {**(exc.details or {}), 'run_id': run_id}
+        raise
+
+
+def _dispatch(parsed, holder):
     if parsed.enforcement_command.startswith('session-'):
         from workflow_lib.review_sessions import initialize_session, read_session, transact_session
         path = Path(parsed.session)
@@ -87,6 +101,14 @@ def dispatch(parsed):
         request = getattr(parsed, 'checked_import_request', None) or import_root_preflight(parsed)
     else:
         request = cli_json_file(parsed.input)
+    holder['request'] = request
+    if parsed.enforcement_command == 'propose-fix' and parsed.root and isinstance(request, dict):
+        from workflow_lib.storage_access import operation_lookup
+        if not operation_lookup(Path(parsed.root), parsed.operation_id):  # an exact retry replays what was recorded
+            from workflow_lib.finding_closure import require_fix_proofs
+            subject = read_current(Path(parsed.root), run_id=request.get('run_id'))['data'].get('runs', {}).get(request.get('run_id'))
+            if isinstance(subject, dict):
+                require_fix_proofs(subject, request.get('record'))
     if parsed.enforcement_command=='reconcile-tool':
         from workflow_lib.enforcement_recovery import reconcile_tool
         return reconcile_tool(Path(parsed.root),request['run_id'],request['record']['execution_id'],request['record']['worker_stop_confirmation'],parsed.operation_id)
