@@ -34,8 +34,13 @@ class AcceptanceFindings(unittest.TestCase):
         self.assertTrue(store.indexes_findings({'role': 'item'}))
 
     def test_record_review_marks_acceptance_reviews(self):
-        source = (Path(store.__file__).parent / 'reviews.py').read_text(encoding='utf-8')
-        self.assertIn("review['index_findings'] = True", source)
+        # Round 1 M2: behaviour, not source text. record_review marks the acceptance review, and the reducer indexes it.
+        import test_acceptance_finding_closure as closure
+        case = closure.AcceptanceFindingClosure('test_an_acceptance_re_review_closes_its_finding')
+        case.setUp()
+        review, _ = case.record('request-changes', [closure.ACC], 'acc-1')
+        self.assertIs(review['index_findings'], True)
+        self.assertEqual([f['id'] for f in case.current['unresolved_findings']], ['ACC-1'])
 
     def test_an_acceptance_finding_becomes_an_open_mandatory_finding(self):
         updated = ingest_report_findings(self.subject(), acceptance_review(index_findings=True))

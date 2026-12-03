@@ -65,7 +65,7 @@ CLOSURE_DISPOSITIONS = ('resolved', 'unresolved')
 def closure_contract() -> dict:
     """#19: the closure_dispositions entry finding_closure.validate_closure accepts, for the reviewer instructions."""
     return {'required_for': "every finding in package.closure_required that your perspective covers (its "
-                            "required_perspectives empty or naming yours); when closure_required is absent or empty, no "
+                            "required_perspectives empty or naming yours; an acceptance review disposes of all of them); when closure_required is absent or empty, no "
                             "finding awaits closure and closure_dispositions may be omitted or []",
             'dispositions': list(CLOSURE_DISPOSITIONS),
             'entry': {'finding_id': 'the closure_required finding_id', 'disposition': "'resolved' closes it after "
@@ -79,12 +79,14 @@ def closure_contract() -> dict:
 
 def closure_pending(run: dict, role: str, item_id=None) -> list:
     """#19: the open findings in this review's scope with a recorded correction candidate, awaiting closure."""
-    if role not in {'item', 'branch'}:
+    if role not in {'item', 'branch', 'acceptance'}:
         return []
-    from .finding_closure import finding_hash
+    from .finding_closure import finding_hash, acceptance_finding
     out = []
     for finding in run.get('unresolved_findings', []) or []:
         if not isinstance(finding, dict) or finding.get('status') == 'resolved' or finding.get('id') not in (run.get('corrections') or {}):
+            continue
+        if acceptance_finding(finding) != (role == 'acceptance'):  # ruling AT1: only acceptance closes acceptance findings
             continue
         if role == 'item' and finding.get('item_id') != item_id:
             continue
@@ -430,6 +432,9 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict, *,
             if controlled_acceptance(run):
                 review['requirements'] = deepcopy(storage_report.get('requirements'))
             validate_acceptance_review(run,package,review)
+            # Round 1 M2: the findings an acceptance review adds pass the item-finding shape rules, each named, before record.
+            from .adversarial_reviews import normalized_findings
+            normalized_findings(review)
             review['index_findings'] = True  # task 27c: its findings become open findings, the same as item findings
     if enforcement_version(run) == 1:
         from .oracle_acceptance import validate_oracle_acceptance

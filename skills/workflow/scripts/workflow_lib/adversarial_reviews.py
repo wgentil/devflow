@@ -62,18 +62,28 @@ def adversarial_bindings(subject,scope,*,like=None):
         **({'test_extensions_hash':digest(subject['test_extensions'])} if subject.get('test_extensions') else {})}
 
 
+def _named(review,field,rule):
+    """Task 27c round 1 M2: what a report-shape refusal names, so its recovery re-dispatches with the rule."""
+    return {'field':field,'rule':rule,'perspective':review.get('perspective') or review.get('role'),'package_hash':review.get('package_hash')}
+
+
 def normalized_findings(review):
-    findings=review.get('findings');need(isinstance(findings,list),'Explicit structured findings required.')
+    findings=review.get('findings');need(isinstance(findings,list),'Explicit structured findings required.',_named(review,'findings','a JSON array'))
     seen=set();result=[]
-    for finding in findings:
+    for number,finding in enumerate(findings):
+        at='findings['+str(number)+']'
         need(isinstance(finding,dict) and isinstance(finding.get('id'),str) and finding['id']
-             and finding['id'] not in seen,'Finding IDs must be unique.')
-        need(finding.get('severity') in {'critical','important','minor','info'} and finding.get('path')
-             and (finding.get('path')=='PR' or type(finding.get('line')) is int and finding['line']>0), 'Cite severity and an actual evidence location.')
-        need(isinstance(finding.get('evidence_refs'),list) and finding['evidence_refs']
-             and all(isinstance(v,str) and v for v in finding['evidence_refs'])
-             and finding.get('failure_scenario') and finding.get('impact')
-             and (finding.get('requested_correction') or finding.get('question')),'Findings need evidence, failure scenario, impact and correction or actual question.')
+             and finding['id'] not in seen,'Finding IDs must be unique.',_named(review,at+'.id','a nonempty id, unique in the report'))
+        need(finding.get('severity') in {'critical','important','minor','info'},'Cite severity and an actual evidence location.',
+             _named(review,at+'.severity','critical, important, minor or info'))
+        need(finding.get('path') and (finding.get('path')=='PR' or type(finding.get('line')) is int and finding['line']>0),
+             'Cite severity and an actual evidence location.',_named(review,at+'.line','a cited path and a positive integer line'))
+        for key,ok,rule in (('evidence_refs',isinstance(finding.get('evidence_refs'),list) and finding['evidence_refs']
+                                and all(isinstance(v,str) and v for v in finding['evidence_refs']),'a nonempty array of nonempty strings'),
+                            ('failure_scenario',bool(finding.get('failure_scenario')),'required'),('impact',bool(finding.get('impact')),'required'),
+                            ('requested_correction',bool(finding.get('requested_correction') or finding.get('question')),
+                             'required, or a question instead')):
+            need(ok,'Findings need evidence, failure scenario, impact and correction or actual question.',_named(review,at+'.'+key,rule))
         seen.add(finding['id']);result.append(deepcopy(finding))
     return result
 
@@ -293,7 +303,9 @@ def ingest_report_findings(subject,review):
             and raw.get('disposition',{}).get('status')=='deferred' and bool(raw.get('disposition',{}).get('reason')))
         existing=next((f for f in updated.get('unresolved_findings',[]) if f['id']==raw['id']),None)
         if existing:
-            need(existing.get('definition_hash')==definition,'Finding IDs cannot replace another obligation; use a distinct ID and explicit equivalence evidence.')
+            need(existing.get('definition_hash')==definition,'Finding IDs cannot replace another obligation; use a distinct ID and explicit equivalence evidence.',
+                 {**_named(review,'findings[].id','use a new finding id: '+raw['id']+' already names another finding of this run'),
+                  'finding_id':raw['id']})
             if existing.get('status')=='resolved':
                 existing.setdefault('resolution_history',[]).append(deepcopy(existing.get('resolution')))
                 existing.pop('resolution',None);existing.update(status='open',reopened_by=review['review_id'])

@@ -103,7 +103,10 @@ def _recorded_review(subject,review_id,*,diagnostic_allowed=True):
     if review_version(subject) is not None:
         from .review_dispatch import validate_review_model
         from .adversarial_reviews import semantic_report_hash
-        validate_review_model(subject,package,review)
+        if review.get('role')=='acceptance':  # ruling AT1: an acceptance review disposes of acceptance findings
+            from .adversarial_reviews import validate_acceptance_review
+            validate_acceptance_review(subject,package,review)
+        else:validate_review_model(subject,package,review)
         receipt=subject.get('model_receipts',{}).get(review.get('model_invocation_id'),{})
         need(receipt.get('review_report_hash')==semantic_report_hash(review,run=subject),'Grouping/disposition must come from sealed actual reviewer output.')
         need(diagnostic_allowed or (receipt.get('diagnostic') is False and review.get('diagnostic') is not True),'Diagnostic invocations cannot resolve or reject original obligations.')

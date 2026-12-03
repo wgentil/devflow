@@ -43,6 +43,11 @@ def validate_waiver_authority(subject: dict, finding: dict, authorization: dict)
                             'record a rejected finding-disposition with authority instead.')
 
 
+def acceptance_finding(finding: dict) -> bool:
+    """A finding an acceptance review raised. Ruling AT1: only a later acceptance review (or a person) closes it."""
+    return (finding.get('provenance') or {}).get('role') == 'acceptance'
+
+
 def finding_hash(finding: dict) -> str:
     from .document_units import digest
     return digest({k:v for k,v in finding.items() if k not in {'status','resolution'}})
@@ -91,6 +96,8 @@ def _validate_one(subject: dict, request: dict, *, check_perspective=True) -> di
         _recorded_review(subject,review['review_id'],diagnostic_allowed=False)
         _require(review.get('role')!='item' or finding.get('item_id')==review.get('item_id'),
                  'An item reviewer cannot resolve another item outside its actual package scope.')
+    _require(not acceptance_finding(finding) or review.get('role') == 'acceptance',
+             'An acceptance finding closes only through a later acceptance review on the current source, or a person\'s decision.')
     required_perspectives = set(finding.get('required_perspectives', []))
     if finding.get('required_perspective'): required_perspectives.add(finding['required_perspective'])
     _require(not check_perspective or not required_perspectives or (isinstance(review.get('perspective'),str) and required_perspectives.issubset({review['perspective']})),

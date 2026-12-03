@@ -191,6 +191,13 @@ behavior's assertions assert. A test-perspective report that breaks one is refus
 `test_quality.behaviors[B8].incorrect_behaviors[0].target_ids`) and the `rule`; the recovery dispatches the perspective
 again with that rule, since the recorded report must be the reviewer's actual output.
 
+An acceptance review's findings become open findings (ruling AT1). One closes only through a later acceptance review on
+the current source that returns `resolved` for it in `closure_dispositions` (an acceptance package lists it in
+`closure_required` once a correction is proposed), followed by `close-finding`, or through a person's recorded decision;
+a branch or item review never closes it. A later review that reuses a finding ID for a different finding is refused
+naming that `finding_id`, and its recovery dispatches again asking for a new ID. Acceptance findings pass the same named
+shape checks as item findings before they are recorded.
+
 A passing report identifies its `review_input_ref` artifact ID and every exact
 `reviewed_inputs` row (`repo_id`, `path`). Whole and scoped packages include dirty
 tracked and untracked changes with repository identity. The controller binds stage,
