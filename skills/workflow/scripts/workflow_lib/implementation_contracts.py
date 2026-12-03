@@ -141,18 +141,24 @@ def verifier_targets(subject, scope):
     extensions = subject.get('test_extensions') if isinstance(subject.get('test_extensions'), dict) else {}
 
     def own(item):
-        row = extensions.get(item['id']) if isinstance(extensions.get(item['id']), dict) else {}
-        return set(item.get('verification_target_ids') or []) | set(row.get('target_ids') or [])
+        """The item's targets, or None when it declares no list and has no extension (round 3, R2-2: judged per item).
+        A missing list with an extension is empty: a GREEN's targets are the list plus the extension (test_integrity)."""
+        row = extensions.get(item['id']) if isinstance(extensions.get(item['id']), dict) else None
+        declared = item.get('verification_target_ids')
+        if not isinstance(declared, list) and row is None:
+            return None
+        return set(declared if isinstance(declared, list) else []) | set((row or {}).get('target_ids') or [])
     if subject.get('review_contract_hash') and not scope.get('item_id'):
         from .test_extensions import session_item
         return own(session_item(subject))
     items = [i for i in subject.get('plan', {}).get('work_items', []) if isinstance(i, dict) and i.get('kind') == 'code'
              and (not scope.get('item_id') or i.get('id') == scope['item_id'])]
-    # An item that declares no verification targets cannot be judged here (its GREEN's targets are not derivable): the
-    # coverage and GREEN-membership rules still apply to it, unchanged.
-    if not items or any(not isinstance(i.get('verification_target_ids'), list) for i in items):
+    known = [found for found in (own(i) for i in items) if found is not None]
+    # An item that declares no targets and has no extension cannot be judged alone; in a branch scope it contributes
+    # nothing (its GREEN can only hold its extension targets), and the other items are still judged.
+    if not known:
         return None
-    return set().union(*(own(i) for i in items))
+    return set().union(*known)
 
 
 def unverified_neighbors(subject, contract):

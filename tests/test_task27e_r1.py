@@ -85,8 +85,10 @@ class RecordTimeClassification(unittest.TestCase):
             path.write_text(json.dumps(fixed), encoding='utf-8')
             renew = ['review', 'contract', '--root', '/control', '--run-id', 'run', '--input', str(path),
                      '--operation-id', 'contract-W2-review-2']
+            # Round 3 (R2-1): the stored contract is stamped on the row when the renewal succeeds (recorded_scope).
             rows = _with_attach_scope([self.stop(), {'operation_id': 'contract-W2-review-2', 'run_id': 'run',
-                                                     'result': 'ok', 'argv': renew}], {})
+                                                     'result': 'ok', 'argv': renew,
+                                                     'contract_scope': {'item_id': 'W2', 'target_ids': nt.W2_TARGETS}}], {})
             result = classify_stop(rows[0], rows[1:])
         self.assertEqual(result['class'], 'agent-recovered', result)
         self.assertEqual(result['resolved_by'], {'operation_id': 'contract-W2-review-2', 'command': 'review contract'})

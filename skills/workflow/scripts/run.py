@@ -136,6 +136,13 @@ def _measure_cli(parsed, result: dict, result_code: str, started: float, stdout_
     from workflow_lib.store import JOURNAL_COMMITS
     if JOURNAL_COMMITS.get():  # the ids the journal events got, which a decision's record is timed by (AUT-10)
         measurement["journal_operation_ids"] = list(dict.fromkeys(JOURNAL_COMMITS.get()))
+    if not stop and result_code == "ok" and measurement["run_id"]:
+        try:  # task 27e R2-1: what a renewed contract or extension recorded, from the journal, for the stop taxonomy
+            from workflow_lib.stop_taxonomy import recorded_scope
+            measurement.update(recorded_scope(Path(root_value), measurement["argv"], measurement["operation_id"],
+                                              measurement["run_id"]))
+        except Exception:
+            pass
     if stop:
         measurement.update(reason_code=stop["reason_code"], recovery=stop["recovery"])
         blockers = result.get("blocker_ids")

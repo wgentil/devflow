@@ -112,9 +112,13 @@ class I1SameItemRenewal(unittest.TestCase):
     def contract_row(self, name, record):
         path = self.dir / (name + '.json')
         path.write_text(json.dumps(record), encoding='utf-8')
+        # Round 3 (R2-1): the row carries what DevFlow stored for the renewal (stamped from the journal when it succeeded,
+        # stop_taxonomy.recorded_scope); the file itself is never read.
         return {'operation_id': name, 'run_id': 'run', 'result': 'ok',
                 'argv': ['review', 'contract', '--root', '/control', '--run-id', 'run', '--input', str(path),
-                         '--operation-id', name]}
+                         '--operation-id', name],
+                'contract_scope': {'item_id': record['scope'].get('item_id'),
+                                   'target_ids': stop_taxonomy._contract_target_ids(record)}}
 
     def classify(self, later):
         rows = stop_taxonomy._with_attach_scope([self.stop] + later, {})
@@ -147,10 +151,12 @@ class I1SameItemRenewal(unittest.TestCase):
                                          'reason': 'W2 can break whitespace.'}), encoding='utf-8')
         extend = {'operation_id': 'extend-W2', 'run_id': 'run', 'result': 'ok',
                   'argv': ['build', 'extend-tests', '--root', '/control', '--run-id', 'run', '--item', 'W2', '--input',
-                           str(extension), '--operation-id', 'extend-W2', '--actor-id', 'a']}
+                           str(extension), '--operation-id', 'extend-W2', '--actor-id', 'a'],
+                  'extension_scope': {'item_id': 'W2', 'target_ids': sorted(nt.W1_TARGETS)}}
         later = [extend, self.contract_row('contract-W2-review-2', nt.contract('x'))]
         self.assertEqual(self.classify(later)['class'], 'agent-recovered')
-        other = dict(extend, argv=[a if a != 'W2' else 'W1' for a in extend['argv']])
+        other = dict(extend, argv=[a if a != 'W2' else 'W1' for a in extend['argv']],
+                     extension_scope={'item_id': 'W1', 'target_ids': sorted(nt.W1_TARGETS)})
         self.assertEqual(self.classify([other, self.contract_row('contract-W2-review-2', nt.contract('x'))])['class'], 'defect')
 
 

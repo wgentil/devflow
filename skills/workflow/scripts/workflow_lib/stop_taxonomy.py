@@ -439,10 +439,46 @@ def _contract_side(stop: dict):
     return (items[0] if items else None), targets
 
 
+def recorded_scope(root: Path, argv, operation_id, run_id) -> dict:
+    """Task 27e R2-1: what a successful `review contract` or `build extend-tests` recorded, from DevFlow's own journal
+    (the event its operation committed) and stored state, never from its --input file. Stamped on the command's telemetry
+    row when it succeeds: ``contract_scope`` ({item_id, target_ids} of the contract actually stored) or
+    ``extension_scope`` ({item_id, target_ids} of the extension recorded). Empty when nothing was recorded (a contract
+    that became a clarification question, an unknown operation). Never raises."""
+    try:
+        path = _path(argv)[:2]
+        kinds = {('review', 'contract'): 'domain.enforcement.implementation-contract',
+                 ('build', 'extend-tests'): 'domain.enforcement.test-extension'}
+        if path not in kinds or not isinstance(operation_id, str) or not isinstance(run_id, str):
+            return {}
+        from .storage_access import operation_lookup, read_current
+        event = operation_lookup(Path(root), operation_id)
+        request = (event or {}).get('payload', {}).get('request', {}) if isinstance(event, dict) else {}
+        record = request.get('record') if isinstance(request, dict) else None
+        if not event or event.get('kind') != kinds[path] or request.get('run_id') != run_id or not isinstance(record, dict):
+            return {}
+        if path == ('build', 'extend-tests'):
+            targets = record.get('target_ids') if isinstance(record.get('target_ids'), list) else []
+            return {'extension_scope': {'item_id': _scalar_id(record.get('item_id')),
+                                        'target_ids': sorted(t for t in targets if isinstance(t, str))}}
+        scope = record.get('scope') if isinstance(record.get('scope'), dict) else {}
+        item = _scalar_id(scope.get('item_id'))
+        run = read_current(Path(root), run_id=run_id)['data'].get('runs', {}).get(run_id) or {}
+        stored = [run.get('implementation_contracts', {}).get('item:' + item if item else scope.get('role', 'branch'))]
+        stored += list(run.get('implementation_contract_history') or [])
+        if not any(isinstance(c, dict) and c.get('scope') == scope and c.get('behaviors') == record.get('behaviors')
+                   and c.get('neighboring') == record.get('neighboring') for c in stored):
+            return {}  # not stored as a contract (a question was recorded instead)
+        return {'contract_scope': {'item_id': item, 'target_ids': _contract_target_ids(record)}}
+    except Exception:
+        return {}
+
+
 def _same_contract_subject(stop: dict, entry: dict, between: list) -> bool:
-    """Task 27e I1: a contract-side stop is cleared only by a renewed contract of the same item (read from its --input)
-    that no longer names the unverified targets, or that names them after a successful `build extend-tests` of that item
-    added them all. An input that cannot be read clears nothing."""
+    """Task 27e I1/R2-1: a contract-side stop is cleared only by a renewed contract of the same item, as DevFlow stored it
+    (``contract_scope``, stamped from the journal), that no longer names the unverified targets, or that names them after
+    a recorded `build extend-tests` of that item (``extension_scope``) added them all. A row without the stamp clears
+    nothing."""
     item, targets = _contract_side(stop)
     scope = entry.get('contract_scope') if isinstance(entry.get('contract_scope'), dict) else None
     if not scope or not item or scope.get('item_id') != item:
@@ -714,8 +750,7 @@ def _all_rows(root: Path) -> list:
 ATTACH_FILE_MAX_BYTES = 65536
 
 
-INPUT_FLAGS = {('host', 'attach'): '--file', ('review', 'dispatch'): '--input', ('review', 'contract'): '--input',
-               ('build', 'extend-tests'): '--input'}
+INPUT_FLAGS = {('host', 'attach'): '--file', ('review', 'dispatch'): '--input'}
 
 
 def _attach_input(argv, cwd=None):
@@ -762,15 +797,6 @@ def _with_attach_scope(rows: list, bindings: dict) -> list:
         given = _attach_input(row.get('argv'), row.get('cwd'))
         if given is None:
             out.append(row)
-            continue
-        if _path(row.get('argv'))[:2] == ('review', 'contract'):  # task 27e I1: the item and targets the contract names
-            scope = given.get('scope') if isinstance(given.get('scope'), dict) else {}
-            out.append({**row, 'contract_scope': {'item_id': _scalar_id(scope.get('item_id')), 'target_ids': _contract_target_ids(given)}})
-            continue
-        if _path(row.get('argv'))[:2] == ('build', 'extend-tests'):  # task 27e I1: the targets an extension adds
-            targets = given.get('target_ids') if isinstance(given.get('target_ids'), list) else []
-            out.append({**row, 'extension_scope': {'item_id': _flag(row.get('argv'), '--item'),
-                                                   'target_ids': sorted(t for t in targets if isinstance(t, str))}})
             continue
         if _path(row.get('argv'))[:2] == ('review', 'dispatch'):  # AP3: the perspective lives in --input
             perspective = given.get('perspective')
