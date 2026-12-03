@@ -248,7 +248,7 @@ def _gate_status(run: dict, live: bool = True, control_root=None, fingerprints: 
                           if finding.get("mandatory") is True and finding.get("status") not in finding_disposed]
     if mandatory_blockers:
         return {"stage": stage, "can_advance": False, "blocking_findings": mandatory_blockers,
-                "unverified_items": unverified, **recovery}
+                "unverified_items": unverified, **recovery, "next_action": _finding_next_action(run, mandatory_blockers)}
     can_advance = stage in {"delivery"}
     from .action_policy import subject_decision
     final_decision = subject_decision(run, 'delivery', {})
@@ -266,6 +266,20 @@ def _gate_status(run: dict, live: bool = True, control_root=None, fingerprints: 
             "unverified_items": unverified, **recovery,
             **({'action_decision': final_decision} if policy_block else {}),
             **({'protection_blocker': protection_block} if protection_block else {})}
+
+
+def _finding_next_action(run: dict, blockers: list) -> dict:
+    """Task 27c: what gate-status names when open mandatory findings block the run (an acceptance finding included)."""
+    rows = [f for f in run.get("unresolved_findings", []) if f.get("id") in blockers]
+    items = sorted({f["item_id"] for f in rows if f.get("item_id")})
+    sources = sorted({(f.get("provenance") or {}).get("role") for f in rows if (f.get("provenance") or {}).get("role")})
+    return {"reason": "Open mandatory findings block the run: " + ", ".join(blockers) + ".",
+            "steps": ["Read each finding's requested_correction with `run inspect`.",
+                      "Make that correction through the usual command (a new attempt of the affected item"
+                      + (" " + ", ".join(items) if items else "") + ", `build extend-tests`, or a gate change the person approves).",
+                      "Review again" + (" (" + ", ".join(sources) + ")" if sources else "")
+                      + ": the finding closes only when a later review disposes of it as resolved, or the person decides it."],
+            "finding_sources": sources}
 
 
 def amend_approval_subject(run: dict, item_id: str, replacement: dict) -> dict:

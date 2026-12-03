@@ -430,6 +430,7 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict, *,
             if controlled_acceptance(run):
                 review['requirements'] = deepcopy(storage_report.get('requirements'))
             validate_acceptance_review(run,package,review)
+            review['index_findings'] = True  # task 27c: its findings become open findings, the same as item findings
     if enforcement_version(run) == 1:
         from .oracle_acceptance import validate_oracle_acceptance
         if 'test_quality' in report:review['test_quality']=deepcopy(report['test_quality'])

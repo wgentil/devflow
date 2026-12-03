@@ -301,11 +301,12 @@ def ingest_report_findings(subject,review):
             continue
         obligations=raw.get('obligations') or [raw['id']]
         need(isinstance(obligations,list) and all(isinstance(v,str) and v for v in obligations),'Every finding needs explicit constituent obligations.')
-        required=set(raw.get('required_perspectives',[]));required.add(review['perspective'])
+        required=set(raw.get('required_perspectives',[]))
+        if review.get('perspective'):required.add(review['perspective'])  # an acceptance review has none
         need(required.issubset(PERSPECTIVES),'Required perspectives must be supported.')
         finding={**raw,'status':'open','definition_hash':definition,'obligations':list(obligations),
             'required_perspectives':sorted(required),'mandatory':raw.get('severity') in {'critical','important'} or raw.get('mandatory') is True,
-            'provenance':{k:review[k] for k in ('review_id','package_hash','actor_id','invocation_ref','role','perspective')}}
+            'provenance':{k:review[k] for k in ('review_id','package_hash','actor_id','invocation_ref','role','perspective') if k in review}}
         if deferred:finding.update(status='deferred',disposition_record={**deepcopy(raw['disposition']),'review_id':review['review_id'],'source_identity':subject['source_identity']})
         if item_id:finding['item_id']=item_id
         updated.setdefault('unresolved_findings',[]).append(finding)

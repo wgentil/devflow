@@ -65,6 +65,13 @@ def proof_binding_difference(proof, contract, expected, observation, integrity):
     return None
 
 
+def indexes_findings(review: dict) -> bool:
+    """Whether a recorded review's findings enter the run's open findings. An acceptance review does when `review record`
+    marked it (task 27c: its request-changes findings become open findings, the same as item findings); one recorded
+    before that replays as it was, with no findings indexed."""
+    return review.get('role') != 'acceptance' or review.get('index_findings') is True
+
+
 def reviewer_actor_key(run: dict, role: str, perspective=None) -> str:
     """The run's `actors` key of a reviewer: one per role, and per perspective under enforcement v1."""
     from .action_policy import enforcement_version
@@ -568,7 +575,7 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
                 verifier.update(semantic_status='reviewed', semantic_review_id=review['review_id'], semantic_approval=approval)
         run.setdefault("reviews", {}).setdefault(review["role"], []).append(review)
         run["review_ids"].append(review["review_id"])
-        if review_version(run) is not None and review['role']!='acceptance':
+        if review_version(run) is not None and indexes_findings(review):
             from .adversarial_reviews import ingest_report_findings
             run.update(ingest_report_findings(run,review))
     elif kind == "review.adjudicated":
