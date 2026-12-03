@@ -699,19 +699,46 @@ def _finding_index_blocked(details, context):
     the current source) or the person decides it; other finding-index refusals keep the catalog recovery."""
     if details.get('review_role') and details.get('finding_id'):
         ctx = _Ctx(context)
+        finding = str(details['finding_id'])
         # Ruling AT2 (round 3 S1): `run resolve-finding` is refused on every enforced run, so there the only recovery is a
         # later acceptance review on the current source; an unenforced run may also let the person resolve it.
         person = '' if details.get('enforced') is not False else ', or ask the person to decide it (`run resolve-finding`)'
-        return [command(['review', 'package', '--root', ctx.root, '--run-id', ctx.run_id, '--role', 'acceptance',
-                         '--repositories-json', '<repositories.json>', '--operation-id', '<new-operation-id>'],
-                        {'--repositories-json': {'from': 'the current repository heads'}},
-                        note='Finding ' + str(details['finding_id']) + ' came from acceptance: ' + str(details.get('rule')) +
-                             '. Prepare a new acceptance package on the current source' + person + '.'),
-                command(['review', 'dispatch', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<dispatch.json>',
-                         '--operation-id', '<new-operation-id>'],
-                        {'--input': {'schema': 'review-dispatch', 'role': 'acceptance', 'package_hash': 'the new acceptance package'}},
-                        note='Dispatch the acceptance reviewer; its closure_dispositions or finding_dispositions dispose of '
-                             + str(details['finding_id']) + '.')]
+        # Round 4 T1: the complete chain the acceptance report credits. The acceptance package lists the finding in
+        # closure_required only once a fix is recorded on the current source, so propose-fix comes first unless one is.
+        chain = []
+        if details.get('correction_current') is not True:
+            chain.append(command(['enforcement', 'propose-fix', '--root', ctx.root, '--input', '<propose-fix.json>',
+                                  '--operation-id', ctx.op('acceptance-fix', finding)],
+                                 {'--input': {'schema': 'correction-candidate', 'run_id': ctx.run_id,
+                                              'record': {'finding_id': finding, 'source_identity': 'the run\'s current source_identity',
+                                                         'proof_ids': 'the proofs of the fix', 'rationale': 'what the fix changed'}}},
+                                 note='Finding ' + finding + ' came from acceptance: ' + str(details.get('rule')) + '. Record the '
+                                      'fix on the current source, so the next acceptance package asks the reviewer to close it.'))
+        chain += [
+            command(['review', 'package', '--root', ctx.root, '--run-id', ctx.run_id, '--role', 'acceptance',
+                     '--repositories-json', '<repositories.json>', '--operation-id', ctx.op('acceptance-package', finding)],
+                    {'--repositories-json': {'from': 'the current repository heads'}},
+                    note='Finding ' + finding + ' came from acceptance: ' + str(details.get('rule')) +
+                         '. Prepare a new acceptance package on the current source' + person + '.'),
+            command(['review', 'dispatch', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<dispatch.json>',
+                     '--operation-id', ctx.op('acceptance-dispatch', finding)],
+                    {'--input': {'schema': 'review-dispatch', 'role': 'acceptance', 'package_hash': 'the new acceptance package'}},
+                    note='Dispatch the acceptance reviewer; its closure_dispositions or finding_dispositions dispose of ' + finding + '.'),
+            command(['review', 'record', '--root', ctx.root, '--run-id', ctx.run_id, '--package-hash', '<package-hash>',
+                     '--actor-id', '<reviewer-actor-id>', '--invocation-ref', '<invocation-ref>',
+                     '--report-json', '<report.json>', '--operation-id', ctx.op('acceptance-record', finding)],
+                    {'--report-json': {'schema': 'review-report', 'from': 'the acceptance reviewer\'s actual output, unchanged'},
+                     '--package-hash': {'from': 'the new acceptance package'},
+                     '--actor-id': {'from': 'the dispatch receipt'}, '--invocation-ref': {'from': 'the dispatch receipt'}},
+                    note='Record the acceptance review exactly as the reviewer returned it.'),
+            command(['enforcement', 'close-finding', '--root', ctx.root, '--input', '<close-finding.json>',
+                     '--operation-id', ctx.op('acceptance-close', finding)],
+                    {'--input': {'schema': 'finding-closure', 'run_id': ctx.run_id,
+                                 'record': {'finding_id': finding, 'review_id': 'the recorded acceptance review'}}},
+                    note='Close ' + finding + ' with the recorded acceptance review that resolved it. If that review rejected '
+                         'or deferred it instead, its closing step is `enforcement finding-disposition` (record: review_id, '
+                         'disposition_id, finding_id).')]
+        return chain
     return recovery_catalog.CATALOG['FINDING_INDEX_BLOCKED'](details, context)
 
 

@@ -17,6 +17,9 @@ ACC = {'id': 'ACC-1', 'severity': 'important', 'path': 'test.py', 'line': 1, 'ev
        'failure_scenario': 'Root discovery was never run.', 'impact': 'R1 is unproven.',
        'requested_correction': 'Prove discovery from the root.'}
 
+CHAIN = [['enforcement', 'propose-fix'], ['review', 'package'], ['review', 'dispatch'], ['review', 'record'],
+         ['enforcement', 'close-finding']]
+
 
 class AcceptanceFindingClosure(unittest.TestCase):
     def setUp(self):
@@ -161,8 +164,11 @@ class AcceptanceFindingClosure(unittest.TestCase):
         # `run resolve-finding` is refused on every enforced run, so it is never offered there.
         self.assertTrue(raised.exception.details.get('enforced'))
         self.assertNotIn('resolve-finding', str(steps))
-        self.assertEqual([s['argv'][:2] for s in steps], [['review', 'package'], ['review', 'dispatch']])
-        self.assertEqual(steps[0]['argv'][steps[0]['argv'].index('--role') + 1], 'acceptance')
+        # Round 4 T1: the complete chain the acceptance report credits, in order. The finding has no correction on the
+        # current source yet, so it starts with propose-fix.
+        self.assertEqual([s['argv'][:2] for s in steps], CHAIN)
+        package = steps[1]['argv']
+        self.assertEqual(package[package.index('--role') + 1], 'acceptance')
 
     def test_the_recovery_runs_on_an_enforced_run(self):
         # Round 3 S1: following the recovery (a later acceptance review on the current source that disposes of the
@@ -178,6 +184,86 @@ class AcceptanceFindingClosure(unittest.TestCase):
             self.disposition('branch', 'rejected')
         updated = self.disposition('acceptance', 'rejected')
         self.assertEqual(next(f for f in updated['unresolved_findings'] if f['id'] == 'ACC-1')['status'], 'rejected')
+
+    def refused_recovery(self):
+        """The recovery the enforced run prints when a branch review tries to reject ACC-1."""
+        from workflow_lib.recovery import attach
+        with self.assertRaises(WorkflowError) as raised:
+            self.disposition('branch', 'rejected')
+        self.assertEqual(raised.exception.code, 'FINDING_INDEX_BLOCKED')
+        context = {'root': '/c', 'run_id': self.current['id'], 'argv': ['enforcement', 'finding-disposition', '--root', '/c',
+                                                                         '--input', 'd.json', '--operation-id', 'op-1']}
+        return attach(raised.exception.code, raised.exception.details, context)['recovery'], context
+
+    def test_the_chain_omits_propose_fix_once_a_correction_is_current(self):
+        # Round 4 T1: propose-fix is named only while the finding has no recorded fix on the current source.
+        self.record('request-changes', [ACC], 'acc-1')
+        self.correct()
+        steps, _ = self.refused_recovery()
+        self.assertEqual([s['argv'][:2] for s in steps], CHAIN[1:])
+
+    def test_every_printed_step_parses(self):
+        # Round 4 T1: every argv in the chain (and any `then`) goes through the real parser, with real operation ids.
+        import run as devflow_run
+        self.record('request-changes', [ACC], 'acc-1')
+        steps, _ = self.refused_recovery()
+        parser = devflow_run.build_parser()
+        ops = []
+        for step in steps:
+            self.assertEqual(step['kind'], 'command', step)
+            for argv in [step['argv']] + ([step['then']] if step.get('then') else []):
+                parser.parse_args(argv)
+                ops.append(argv[argv.index('--operation-id') + 1])
+        self.assertNotIn('<new-operation-id>', str(steps))
+        self.assertEqual(len(set(ops)), len(ops), 'each step has its own operation id')
+        self.assertFalse([op for op in ops if op.startswith('<')], 'the run is known: no placeholder operation id')
+        self.assertTrue(all(self.current['id'] in op for op in ops), ops)
+
+    def test_following_the_chain_closes_the_finding(self):
+        # Round 4 T1: follow the printed chain in order on the enforced fixture. Each step goes through its library path
+        # (the real-CLI review fixtures are unenforced and carry no acceptance finding): propose-fix through
+        # apply_enforcement, package and record as prepare_review and record_review build them with the dispatch receipt
+        # in between, and close-finding through apply_enforcement.
+        from workflow_lib.enforcement_events import apply_enforcement
+        from workflow_lib.finding_closure import finding_hash
+        from workflow_lib.gates import gate_status
+        self.record('request-changes', [ACC], 'acc-1')
+        steps, _ = self.refused_recovery()
+        self.assertEqual([s['argv'][:2] for s in steps], CHAIN)
+        run = self.current
+        self.state['data']['runs'][run['id']] = apply_enforcement(run, 'propose-fix', {
+            'finding_id': 'ACC-1', 'source_identity': run['source_identity'], 'proof_ids': [],
+            'rationale': 'Discovery now runs from the root.'})
+        finding = next(f for f in self.current['unresolved_findings'] if f['id'] == 'ACC-1')
+        review, package = self.record('pass', [], 'acc-2', lambda package: {'closure_dispositions': [{
+            'finding_id': 'ACC-1', 'disposition': 'resolved', 'source_identity': self.current['source_identity'],
+            'finding_hash': finding_hash(finding), 'obligations': ['ACC-1'], 'proof_ids': [],
+            'execution_inapplicable': {'reason': 'The correction is a discovery setting, checked in the package.',
+                                       'evidence_refs': ['package:' + package['package_hash']]}}]})
+        self.assertEqual([row['finding_id'] for row in package['closure_required']], ['ACC-1'])
+        self.close(review['review_id'])
+        self.assertEqual(self.acc_status(), 'resolved')
+        after = gate_status(self.current, live=False)
+        self.assertEqual(after['blocking_findings'], [])
+        clean = copy.deepcopy(self.current)
+        clean['unresolved_findings'] = [f for f in clean['unresolved_findings'] if f['id'] != 'ACC-1']
+        baseline = gate_status(clean, live=False)
+        self.assertEqual((after['stage'], after['can_advance']), (baseline['stage'], baseline['can_advance']))
+
+    def test_the_stop_is_agent_recovered_when_its_final_step_succeeds(self):
+        # Round 4 T1: the acceptance report credits the stop once the chain's final command (close-finding) succeeds,
+        # and not when the agent stops after dispatch or record.
+        from workflow_lib.stop_taxonomy import classify_stop
+        self.record('request-changes', [ACC], 'acc-1')
+        steps, context = self.refused_recovery()
+        stop = {'source': 'cli', 'operation_id': 'op-1', 'run_id': self.current['id'], 'reason_code': 'FINDING_INDEX_BLOCKED',
+                'argv': context['argv'], 'recovery': steps, 'result': 'error'}
+        later = [{'operation_id': 'later-%d' % n, 'run_id': self.current['id'], 'argv': step['argv'], 'result': 'ok'}
+                 for n, step in enumerate(steps)]
+        verdict = classify_stop(stop, later)
+        self.assertEqual(verdict['class'], 'agent-recovered', verdict)
+        self.assertEqual(verdict['resolved_by']['command'], 'enforcement close-finding')
+        self.assertEqual(classify_stop(stop, later[:-1])['class'], 'defect')
 
     def test_an_unenforced_run_keeps_the_person_alternative(self):
         from workflow_lib.recovery import attach

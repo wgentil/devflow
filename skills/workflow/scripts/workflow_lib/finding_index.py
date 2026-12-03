@@ -204,6 +204,12 @@ def split_findings(subject,record):
     return updated
 
 
+def _correction_current(subject,finding):
+    candidate=(subject.get('corrections') or {}).get(finding['id']) or {}
+    return bool(subject.get('source_identity')) and candidate.get('source_identity')==subject.get('source_identity') \
+        and candidate.get('finding_hash')==finding_hash(finding)
+
+
 def record_disposition(subject,record):
     bounded(record,run=subject)
     need(set(record).issubset({'review_id','disposition_id','finding_id'}),'Disposition cannot import approval, source edits or counters.')
@@ -222,6 +228,8 @@ def record_disposition(subject,record):
     need(not acceptance_finding(finding) or review.get('role')=='acceptance',
          'An acceptance finding is disposed only by a later acceptance review on the current source, or a person\'s decision.',
          {'finding_id':finding['id'],'review_role':review.get('role'),'enforced':enforcement_version(subject) is not None,
+          # round 4 T1: whether a fix is recorded on the current source, so the recovery names propose-fix only when not
+          'correction_current':_correction_current(subject,finding),
           'rule':'only an acceptance review on the current source, or a person, disposes of an acceptance finding'})
     need(kind in {'rejected','deferred'},'Resolved needs proof-backed closure; waived needs actual user authorization; duplicates retain member obligations.')
     need(disposition.get('finding_hash')==finding_hash(finding) and disposition.get('source_identity')==subject.get('source_identity')
