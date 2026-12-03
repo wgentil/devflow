@@ -1047,6 +1047,21 @@ _finding_closure_blocked.scope, _finding_closure_blocked.ids, _finding_closure_b
     'enforcement', (), False)
 
 
+def _oracle_review_required(details, context):
+    """Task 27f G3: an oracle a reviewer can correct (it names its field) is cured by a redispatch naming the field and
+    its expected value; every other oracle refusal keeps the catalog."""
+    if isinstance(details.get('field'), str) and details['field']:
+        entries = recovery_catalog.report_field_redispatch(details, context)
+        if 'expected' in details:
+            for entry in entries:
+                entry['inputs']['--input'] = {**entry['inputs']['--input'], 'expected': details['expected']}
+        return entries
+    return recovery_catalog.CATALOG['ORACLE_REVIEW_REQUIRED'](details, context)
+
+
+_oracle_review_required.scope, _oracle_review_required.ids, _oracle_review_required.invariant = 'review', (), False
+
+
 def _red_evidence_unavailable(details, context):
     """Task 27f G2 side defect 1: no RED shows a behaviour's target failing (multi-item2: the regression test was edited
     into a RED-bound file, so the earlier attempt's RED no longer qualifies). No reviewer output can supply evidence, so
@@ -1290,7 +1305,7 @@ RECOVERY = {
     'FINDING_INDEX_BLOCKED': _finding_index_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status, 'ATTEMPT_ACTIVE': _attempt_active, 'ITEM_INELIGIBLE': _item_ineligible,
-    'ITEM_REVIEW_SUPERSEDED': _item_review_superseded, 'REVIEW_INPUT_PATHS_INVALID': _review_input_paths, 'FINDING_CLOSURE_BLOCKED': _finding_closure_blocked, 'PATH_ACCESS_DENIED': _path_access, 'PATH_UNAVAILABLE': _path_access,
+    'ITEM_REVIEW_SUPERSEDED': _item_review_superseded, 'REVIEW_INPUT_PATHS_INVALID': _review_input_paths, 'FINDING_CLOSURE_BLOCKED': _finding_closure_blocked, 'ORACLE_REVIEW_REQUIRED': _oracle_review_required, 'PATH_ACCESS_DENIED': _path_access, 'PATH_UNAVAILABLE': _path_access,
     'ACTIVE_ATTEMPT': _run_status, 'TASK_ATTEMPT_STALE': _run_status, 'FINAL_PROOF_REQUIRED': _run_status,
     'VERIFIED_RESULT_REQUIRED': _run_status,
 }

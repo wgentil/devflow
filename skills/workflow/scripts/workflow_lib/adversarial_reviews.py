@@ -397,7 +397,10 @@ def report_contract(role=None):
         'findings_required':['id','severity','path','line','evidence_refs','failure_scenario','impact','requested_correction OR question'],
         'pass_findings':'Only nonmandatory minor/info findings with disposition status deferred and an explicit reason.',
         'test_perspective':{'test_oracles':{'shape':RECORD_SHAPE,'record_fields':list(TEST_ORACLE_FIELDS),
-                'meaning':'Actual linked RED/GREEN IDs, locked input hashes, targets, independent authority and failure relevance.'},
+                'meaning':'Actual linked RED/GREEN IDs, locked input hashes, targets, independent authority and failure relevance. '
+                    'Copy item_id, green_proof_id, red_proof_id, input_hashes, target_ids, clarification_binding and authority_refs '
+                    'exactly from the package oracle_expectations row of the item: target_ids is the full contract target set, '
+                    'not the failing subset. Add failure_relevance and rationale. On a verdict other than pass, omit test_oracles.'},
             'test_quality':{'contract_binding':'Required: adversarial_bindings.inputs.contract_hash','limitations':'Explicit array.',
                 'oracle_kind':{'allowed':list(ORACLE_KINDS),'value':'where the expected value comes from; never the implementation output'},
                 'requested_tests':'A test you ask for in a finding may be added without its own RED when the code already meets it; it comes back to your perspective: resolve the finding only when the added test covers it.',
@@ -407,6 +410,10 @@ def report_contract(role=None):
             'finding_dispositions':'id, finding_id, exact finding_hash, source_identity, disposition rejected/deferred, reason, evidence_refs and approved authority_refs for rejection; no model waiver or unproved resolution.'},
         'whole_scope_code':'risk_confirmation needs exact review_requirements.assessment_hash, disposition confirmed/conservative/raise, reason and package evidence; raising lists required_perspectives.',
         'limitations':'Unavailable or surviving required discrimination blocks pass. Missing business intent creates an actual question. Do not invent proof, decisions or execution.'}
+    if role=='acceptance':
+        # Task 27f G3 (ruling AX9): oracle approval belongs to item and branch review; an acceptance report carries none.
+        contract.pop('test_perspective')
+        contract['test_oracles']='Must be absent or []: oracle approval belongs to independent item or branch review.'
     if role=='pr':
         contract['verdicts']=list(PR_VERDICTS)
         # M3: the PR-only rules pr_reviews.record_pr_review enforces.

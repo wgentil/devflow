@@ -285,9 +285,13 @@ def prepare_review(run: dict, role: str, repo_heads: dict,
         body['adversarial_bindings']=adversarial_bindings(run,scope)
         body['review_inputs']=review_inputs
         from .adversarial_reviews import report_contract
-        body['report_contract']=report_contract()
+        body['report_contract']=report_contract(role)
         from .adversarial_reviews import review_material
         body.update(review_material(run,scope))
+        if role in ('item','branch'):
+            from .oracle_acceptance import oracle_expectations  # task 27f G3: the exact values admission compares
+            expectations=oracle_expectations(run,scope)
+            if expectations:body['oracle_expectations']=expectations
         body['review_policy']=deepcopy(run['review_policy'])
         body['review_requirements']=assessment(run,scope)
         body['risk_record']=deepcopy(run.get('risk_assessments',{}).get(digest(scope)))
