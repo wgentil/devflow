@@ -50,14 +50,15 @@ class ImportingRunners(unittest.TestCase):
         self.base = Path(temp.name)
 
     def test_unittest_module_binds_the_package_init_of_a_path(self):
+        repo = project(self.base)
         for argv in (['python3', '-m', 'unittest', 'tests/test_slug.py'],
                      ['python3', '-B', '-m', 'unittest', 'tests/test_slug.py'],
                      [sys.executable, '-B', '-m', 'unittest', '-v', 'tests/test_slug.py']):
             with self.subTest(argv=argv):
-                self.assertEqual(unbound(argv, PATHS), [])
+                self.assertEqual(unbound(argv, PATHS, repo=repo), [])
 
     def test_a_bare_script_does_not(self):
-        self.assertEqual(unbound(['python3', 'tests/test_slug.py'], PATHS), ['tests/__init__.py'])
+        self.assertEqual(unbound(['python3', 'tests/test_slug.py'], PATHS, repo=project(self.base)), ['tests/__init__.py'])
         self.assertEqual(unbound(['python3', '-B', 'tests/test_slug.py'], PATHS, repo=project(self.base)), ['tests/__init__.py'])
 
     def test_the_shipped_runner_by_content_binds_it(self):
@@ -73,7 +74,8 @@ class ImportingRunners(unittest.TestCase):
         self.assertEqual(unbound(WALKTHROUGH4, PATHS), ['tests/__init__.py'])  # no source to compare: dotted-only
 
     def test_only_ancestor_inits_bind(self):
-        self.assertEqual(unbound(['python3', '-m', 'unittest', 'tests/test_slug.py'], PATHS + ['other/__init__.py', 'tests/conftest.py']),
+        self.assertEqual(unbound(['python3', '-m', 'unittest', 'tests/test_slug.py'], PATHS + ['other/__init__.py', 'tests/conftest.py'],
+                                 repo=project(self.base)),
                          ['other/__init__.py', 'tests/conftest.py'])
 
 

@@ -184,47 +184,104 @@ def _report(stdout: str, stderr: str = "", report_format: str = "json", red_proo
 _PYTHON = re.compile(r'python(\d+(\.\d+)*)?(\.exe)?', re.IGNORECASE)
 
 
+def _lf_sha(data: bytes) -> str:
+    """M2 (task 27d): the sha256 of ``data`` with CRLF line endings normalised to LF."""
+    return hashlib.sha256(data.replace(b'\r\n', b'\n')).hexdigest()
+
+
 def _shipped_runner_sha() -> str | None:
     from .releases import PACKAGE_ROOT
     try:
-        return hashlib.sha256((PACKAGE_ROOT / 'docs/examples/test_runner_v2.py').read_bytes()).hexdigest()
+        return _lf_sha((PACKAGE_ROOT / 'docs/examples/test_runner_v2.py').read_bytes())
     except OSError:
         return None
 
 
-def imports_path_modules(command: list[str], repo=None) -> bool:
-    """Ruling AW2 (task 27d): whether the runner imports each ``.py`` path argument as its dotted module.
+# Interpreter flags that take a separate argument, and those under which `-m unittest` no longer imports the
+# repository's packages the usual way (isolated mode, no safe-path insertion, ignored environment).
+_ARG_FLAGS = frozenset({'-W', '-X', '-Q'})
+_ISOLATING = frozenset('IPE')
+# unittest options that take an argument; their arguments are never modules.
+_UNITTEST_ARG_OPTIONS = frozenset({'-k', '-s', '-p', '-t', '--start-directory', '--pattern', '--top-level-directory'})
 
-    Only two runners do: ``python* [flags] -m unittest ...``, and a script whose bytes in ``repo`` equal the shipped
-    docs/examples/test_runner_v2.py (compared by sha256, never by file name). Anything else returns False."""
-    if not command or not _PYTHON.fullmatch(posixpath.basename(str(command[0]).replace('\\', '/'))):
+
+def _trusted_interpreter(first: str, repo) -> bool:
+    """M1 (task 27d): argv[0] resolves, by ``resolve_command``'s own decision, to an interpreter outside the repository,
+    or to a venv interpreter (``<venv>/bin`` with ``pyvenv.cfg``) inside it. A repository script named python does not."""
+    if repo is None:
         return False
+    base = Path(repo).resolve()
+    try:
+        resolved = resolve_command([first], base, minimal_env())
+    except (OSError, WorkflowError, ValueError):
+        return False
+    if not resolved:
+        return False
+    path = resolved[0]
+    if not Path(os.path.realpath(path)).is_relative_to(base):
+        return True
+    directory = os.path.dirname(path)
+    scripts = os.path.basename(directory).lower() == 'scripts' if os.name == 'nt' else os.path.basename(directory) == 'bin'
+    return scripts and os.path.isfile(os.path.join(os.path.dirname(directory), 'pyvenv.cfg'))
+
+
+def importing_runner_arguments(command: list[str], repo=None) -> list[str] | None:
+    """Rulings AW2 and AW3 (task 27d): the positional module, target or path arguments of a runner that imports them,
+    or None for any other runner.
+
+    Only two runners import their arguments: ``python* [flags] -m unittest ...``, and a script whose bytes in ``repo``
+    equal the shipped docs/examples/test_runner_v2.py (sha256 with line endings normalised, never by file name). Either
+    way argv[0] must be a trusted interpreter (M1) and no isolating flag (-I, -P, -E) may be given. Option values and
+    option arguments are never returned."""
+    if not command or not _PYTHON.fullmatch(posixpath.basename(str(command[0]).replace('\\', '/'))):
+        return None
     rest = [str(a) for a in command[1:]]
     while rest and rest[0].startswith('-') and rest[0] not in ('-m', '-c'):
-        rest = rest[1:]
+        flag = rest.pop(0)
+        if not flag.startswith('--') and _ISOLATING & set(flag[1:]):
+            return None
+        if flag in _ARG_FLAGS and rest:
+            rest.pop(0)
+    if not _trusted_interpreter(str(command[0]), repo):
+        return None
     if rest[:2] == ['-m', 'unittest']:
-        return True
-    if not rest or rest[0].startswith('-') or repo is None:
-        return False
+        arguments, skip = [], False
+        for token in rest[2:]:
+            if skip:
+                skip = False
+            elif token.startswith('-'):
+                skip = token in _UNITTEST_ARG_OPTIONS
+            else:
+                arguments.append(token)
+        return [] if arguments[:1] == ['discover'] else arguments
+    if not rest or rest[0].startswith('-'):
+        return None
     script = Path(repo) / rest[0]
     try:
         if not script.resolve().is_relative_to(Path(repo).resolve()) or not script.is_file():
-            return False
-        current = hashlib.sha256(script.read_bytes()).hexdigest()
+            return None
+        current = _lf_sha(script.read_bytes())
     except (OSError, ValueError):
-        return False
+        return None
     shipped = _shipped_runner_sha()
-    return shipped is not None and current == shipped
+    if shipped is None or current != shipped:
+        return None
+    return [token for token in rest[1:] if not token.startswith('-')]
+
+
+def imports_path_modules(command: list[str], repo=None) -> bool:
+    """Whether ``command`` is one of the importing runners of ``importing_runner_arguments``."""
+    return importing_runner_arguments(command, repo) is not None
 
 
 def bind_argv_inputs(command: list[str], test_paths: list[str], contents: dict[str, bytes], *, repo=None) -> None:
     """Every declared input is an argv token, or is named inside a declared (hashed) input that is itself an argv token.
 
-    Ruling AW1 (task 27d): a package ``__init__.py`` is also bound when its package is an ancestor of a dotted module or
-    target named in argv (``tests.test_slug`` or ``tests.test_slug.Case.test_x`` binds tests/__init__.py; ``a.b.c``
-    binds a/__init__.py and a/b/__init__.py), because importing that module runs it. Nothing else binds this way.
-    Ruling AW2: under an importing runner (``imports_path_modules``, which reads the runner script from ``repo``), a
-    relative ``.py`` path argument counts as its dotted module for that rule."""
+    Rulings AW1, AW2 and AW3 (task 27d): under an importing runner (``importing_runner_arguments``, which reads the
+    runner script from ``repo``), a package ``__init__.py`` is also bound when its package is an ancestor of a positional
+    dotted module or target (``tests.test_slug`` or ``tests.test_slug.Case.test_x`` binds tests/__init__.py; ``a.b.c``
+    binds a/__init__.py and a/b/__init__.py) or of a relative ``.py`` path argument taken as its module, because
+    importing that module runs it. Nothing else binds this way."""
     # Backslash separates path parts only where the platform path module says so (Windows); on POSIX it is a name character.
     folds = '\\' in (os.path.sep, os.path.altsep)
 
@@ -240,13 +297,17 @@ def bind_argv_inputs(command: list[str], test_paths: list[str], contents: dict[s
             if '::' in value:  # A pytest node ID binds its path.
                 tokens.add(normal(value.split('::', 1)[0]))
     named = [name for name in test_paths if normal(name) in tokens]
-    # Dotted modules or targets: every segment an identifier, no path separator and no .py file name.
-    dotted = [value.split('.') for value in tokens if value and '/' not in value and not value.endswith('.py')
-              and all(part.isidentifier() for part in value.split('.'))]
-    if imports_path_modules(command, repo):
-        dotted += [parts for parts in (value[:-3].split('/') for value in tokens
-                                       if value.endswith('.py') and not value.startswith('/'))
-                   if all(part.isidentifier() for part in parts)]
+    # Modules an importing runner imports: positional dotted names (every segment an identifier) and relative .py paths.
+    dotted = []
+    for value in (normal(token) for token in importing_runner_arguments(command, repo) or []):
+        if value.endswith('.py') and not value.startswith('/'):
+            parts = value[:-3].split('/')
+        elif value and '/' not in value:
+            parts = value.split('.')
+        else:
+            continue
+        if all(part.isidentifier() for part in parts):
+            dotted.append(parts)
 
     def imported_init(name: str) -> bool:
         parts = normal(name).split('/')
