@@ -249,7 +249,8 @@ def _require_package_current(subject,scope):
     """Task 27f G1-a (ruling AX1, #16): never spend a reviewer invocation on an item package whose report could no
     longer be recorded (another perspective's request-changes reopened the item, a new attempt, changed governing inputs)."""
     if scope.get('role')!='item':return
-    package=subject.get('review_packages',{}).get(scope.get('package_hash'))
+    from .stored_records import require_package  # a stored package is a stub until resolved
+    package=require_package(subject.get('review_packages',{}).get(scope.get('package_hash')))
     if isinstance(package,dict) and package.get('schema_version')==2 and package.get('role')=='item':
         from .reviews import require_item_review_current
         require_item_review_current(subject,package)
@@ -271,7 +272,6 @@ def ensure_reviewer_binding(root,request,operation_id):
         state=read_host(root,request=view,run_id=run_id,operation_id=operation_id);data=state['data']
         subject=data.get('runs',{}).get(run_id)
         need(isinstance(subject,dict),'Review request names an unknown run.')
-        _require_package_current(subject,scope)  # task 27f G1-a: before a reviewer binding is created
         ids=reviewer_identity(run_id,scope,request['invocation_id'],established_reviewer(subject,scope['role'],scope.get('perspective')))
         existing=data.get('host_bindings',{}).get(ids['binding_id'])
         if existing:
@@ -283,6 +283,7 @@ def ensure_reviewer_binding(root,request,operation_id):
                     {'binding_id':ids['binding_id'],'derived':True})
             binding={**ids,'revision':existing['revision'],'host':existing['host'],'created':False}
             return {'request':{**view,'revision':existing['revision']},'binding':binding}
+        _require_package_current(subject,scope)  # task 27f G1-a: before a new reviewer binding is created (replays return above)
         authorization_hash=_live_authorization(subject,request)
         if not authorization_hash:
             from .recovery import attach

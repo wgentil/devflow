@@ -69,9 +69,8 @@ class RecordTime(unittest.TestCase):
         run['governing_digest'] = 'gov-2'
         error = self.refusal(run)
         self.assertEqual(error.details['reason'], 'governing-changed')
-        for reason_run in (run,):
-            for entry in attach(error.code, error.details, CTX)['recovery']:
-                assert_entry_parses(self, entry)
+        for entry in attach(error.code, error.details, CTX)['recovery']:
+            assert_entry_parses(self, entry)
 
     def test_a_current_complete_item_is_still_accepted(self):
         run = reopened_run()
@@ -99,6 +98,57 @@ class DispatchTime(unittest.TestCase):
             after = read_state(control)
             self.assertEqual(after['version'], before['version'])
             self.assertFalse(after['data'].get('host_bindings'))
+
+
+    def control(self, temporary, run):
+        project = Path(temporary) / 'project'
+        project.mkdir()
+        subprocess.run(['git', 'init', '-q', str(project)], check=True)
+        control = Path(temporary) / 'control'
+        state = host_state(str(project))
+        state['runs']['run'] = {**run, 'repositories': {'repo': {'location': str(project)}}}
+        transact(control, 0, 'fixture', {'kind': 'fixture', 'payload': state})
+        return control
+
+    def test_a_stored_package_stub_is_resolved_before_the_check(self):
+        """A real store hands dispatch a StoredPackage stub, not a dict; the check resolves it."""
+        from workflow_lib.document_units import digest
+        from workflow_lib.review_dispatch import _require_package_current
+        from workflow_lib.stored_records import StoredPackage, store_package
+        with tempfile.TemporaryDirectory() as temporary:
+            body = {k: v for k, v in PACKAGE.items() if k != 'package_hash'}
+            package = {**body, 'package_hash': digest(body)}
+            root = Path(temporary) / 'objects'
+            root.mkdir()
+            stub = StoredPackage(str(root), store_package(root, package))
+            self.assertNotIsInstance(stub, dict)
+            run = reopened_run()
+            run['review_packages'] = {package['package_hash']: stub}
+            with self.assertRaises(WorkflowError) as caught:
+                _require_package_current(run, {'role': 'item', 'package_hash': package['package_hash']})
+            self.assertEqual(caught.exception.details['reason'], 'item-reopened')
+
+    def test_an_exact_replay_of_a_recorded_dispatch_still_replays(self):
+        from workflow_lib.document_units import digest
+        from workflow_lib.review_dispatch import CREATED_BY, SCOPE_FIELDS, requested_scope, reviewer_identity
+        request = {'run_id': 'run', 'role': 'item', 'item_id': 'W1', 'package_hash': 'pkg', 'perspective': 'test',
+                   'invocation_id': 'dispatch-W1-test-0', 'host': 'codex'}
+        ids = reviewer_identity('run', requested_scope(request), request['invocation_id'])
+        derived = {**{k: v for k, v in request.items() if k not in SCOPE_FIELDS}, 'binding_id': ids['binding_id'], 'revision': 1}
+        run = reopened_run()
+        run['native_invocations'] = {'dispatch-W1-test-0': {'review_request_hash': digest(derived), 'status': 'finished',
+                                                            'operation_id': 'dispatch-W1-test-0'}}
+        run['model_receipts'] = {'dispatch-W1-test-0': {'status': 'allow', 'invocation_id': 'dispatch-W1-test-0'}}
+        with tempfile.TemporaryDirectory() as temporary:
+            control = self.control(temporary, run)
+            from workflow_lib.store import read_state
+            state = read_state(control)
+            state['data']['host_bindings'] = {ids['binding_id']: {
+                **ids, 'revision': 1, 'status': 'active', 'host': 'codex', 'created_by': CREATED_BY, 'run_id': 'run',
+                'role': 'item-reviewer', 'package_hash': 'pkg', 'perspective': 'test', 'item_id': 'W1'}}
+            transact(control, state['version'], 'fixture-binding', {'kind': 'fixture', 'payload': state['data']})
+            result = dispatch_workflow_review(control, request, 'dispatch-W1-test-0')
+            self.assertTrue(result['replayed'], result)
 
 
 if __name__ == '__main__':
