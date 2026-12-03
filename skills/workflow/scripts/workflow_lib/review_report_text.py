@@ -38,6 +38,8 @@ def receipt_report(root, run: dict, invocation_id) -> dict:
         report = json.loads(report_text(text))
     except ValueError:
         report = None
+    if isinstance(report, dict) and isinstance(report.get('review'), dict):
+        report = report['review']  # review M3 (task 27d): the same envelope unwrap the seal functions apply
     if not isinstance(report, dict):
         refuse(f'The output of receipt {invocation_id} is not one JSON report (raw, or inside exactly one code fence).',
                'OUTPUT_NOT_REPORT')

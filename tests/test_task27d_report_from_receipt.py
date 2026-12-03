@@ -92,7 +92,7 @@ class ReportFromReceipt(unittest.TestCase):
                         receipt['invocation_ref'], '--model-invocation-id', receipt['invocation_id'], '--tool-available',
                         '--operation-id', operation, *report_args)
 
-    def test_the_walkthrough4_shape_records_from_the_receipt_and_run_accept_succeeds(self):
+    def test_the_walkthrough4_shape_records_from_the_receipt(self):
         report, receipt = self.acceptance(fence)
         code, saved = self.record(receipt, '--report-from-receipt')
         self.assertEqual(code, 0, saved)
@@ -100,16 +100,7 @@ class ReportFromReceipt(unittest.TestCase):
         self.assertEqual(saved['requirements'], report['requirements'])
         stored = store.read_state(self.root)['data']['runs']['run']['reviews']['acceptance'][-1]
         self.assertEqual(stored['requirements'], report['requirements'])
-        # run accept's checks with the payload built from the reviewer's own report. The fixture run has no completed
-        # items or gates and its proof is synthetic, so the stage computation is stubbed and the acceptance event is not
-        # committed; the acceptance payload, review evidence, package currency and snapshot checks all run.
-        from workflow_lib.gates import accept_requirements
-        payload = {'package_hash': self.package['package_hash'], 'requirements': report['requirements']}
-        run = store.read_state(self.root)['data']['runs']['run']
-        with patch('workflow_lib.gates.gate_status', return_value={'stage': 'acceptance'}):
-            acceptance = accept_requirements(run, payload, {'repo': {'location': str(self.repo), 'base': self.head,
-                                                                     'head': self.head}}, control_root=self.root)
-        self.assertEqual(acceptance['package_hash'], self.package['package_hash'])
+        # `run accept` through this route, with no stub, is test_task27d_r3_receipt (a complete workflow fixture).
 
     def test_a_fenced_report_json_is_refused_with_a_recovery_naming_the_receipt_route(self):
         report, receipt = self.acceptance(fence)
