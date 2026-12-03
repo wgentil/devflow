@@ -787,8 +787,69 @@ def _finding_index_blocked(details, context):
     return recovery_catalog.CATALOG['FINDING_INDEX_BLOCKED'](details, context)
 
 
+def _contract_targets(details, context, contract_argv, why):
+    """Task 27e M1-F1 (ruling AV1): neighbouring targets the item's own verification does not run. The two honest paths:
+    record the neighbouring case as not applicable (a dependency's own tests stay its evidence), or add the targets to the
+    item's own tests with `build extend-tests`; each ends with the contract recorded again."""
+    ctx = _Ctx(context)
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) and details['item_id'] else ctx.item_id
+    targets = [str(t) for t in details.get('target_ids') or [] if isinstance(t, str)]
+    named = ', '.join(targets) or 'the targets the refusal names'
+    extend = _extend_tests({**details, 'item_id': item} if item else details, context,
+                           'Add ' + named + ' (and the test file that defines them) to ' + (item or 'the item') + "'s own "
+                           'tests, only if this item\'s change can break that behaviour; then record the contract again.')
+    extend['inputs']['--input'] = {**extend['inputs']['--input'], 'target_ids': targets}
+    extend['then'] = contract_argv
+    disposition = command(contract_argv, {'--input': {
+        'schema': 'implementation-contract', **({'item_id': item} if item else {}),
+        'remove': 'the neighbouring rows naming ' + named,
+        'neighboring_disposition': {'applicability': 'not-applicable', 'reason': 'why this item cannot break that behaviour',
+                                    'evidence_refs': ['what shows it (the dependency\'s own verification, the files changed)']}}},
+        note=why + ' If this item does not change that behaviour, remove the rows (keep any that name this item\'s own '
+             'targets) or record neighboring_disposition not-applicable with a reason: a dependency\'s own tests stay that '
+             "dependency's evidence. Never weaken a coverage rule to make a report pass.")
+    return [extend, disposition]
+
+
+def _contract_blocked(details, context):
+    """Task 27e: the {run_id, record} envelope is cured by the same command with the bare record; other refusals keep
+    the catalog."""
+    ctx = _Ctx(context)
+    if details.get('reason') == 'ENVELOPE_NOT_EXPECTED':
+        if ctx.argv and _words_of(ctx.argv)[:2] == ['review', 'contract']:
+            again = [str(a) for a in ctx.argv]
+        else:
+            again = ['review', 'contract', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<contract.json>',
+                     '--operation-id', ctx.op('contract')]
+        return [command(again, {'--input': {'schema': 'implementation-contract', 'remove': ['run_id', 'record'],
+                                             'fix': 'the bare contract record: the value of record, unwrapped'}},
+                        note='`review contract --input` takes the bare contract record (scope, source_identity, behaviors, '
+                             '...); the CLI adds run_id.')]
+    return recovery_catalog.CATALOG['IMPLEMENTATION_CONTRACT_BLOCKED'](details, context)
+
+
+_contract_blocked.scope, _contract_blocked.ids, _contract_blocked.invariant = 'review', (), False  # the catalog entry's
+
+
+def _words_of(argv):
+    """The command words of ``argv`` after the parser's leading global options."""
+    tokens = [str(a) for a in argv]
+    while tokens[:1] and tokens[0] in ('--binding-id', '--binding-revision'):
+        tokens = tokens[2:]
+    return [t for t in tokens if not t.startswith('-')]
+
+
 def _test_quality_blocked(details, context):
-    """Task 27c F6: a report rule the test perspective broke names its field; other test-quality refusals keep the catalog."""
+    """Task 27c F6: a report rule the test perspective broke names its field; other test-quality refusals keep the catalog.
+    Task 27e M1-F1: a refusal the contract causes (its neighbouring targets) is cured by the contract, never a redispatch."""
+    if details.get('reason') == 'CONTRACT_TARGET_UNVERIFIED':
+        ctx = _Ctx(context)
+        item = details.get('item_id') if isinstance(details.get('item_id'), str) and details['item_id'] else None
+        renew = ['review', 'contract', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<contract.json>',
+                 '--operation-id', ctx.op('contract-renew', item)]
+        return _contract_targets(details, context, renew,
+                                 'No reviewer report can pass: the contract names neighbouring targets this item\'s own '
+                                 'verification does not run. Renew the contract (then prepare and review a new package).')
     if isinstance(details.get('field'), str) and details['field']:
         return recovery_catalog.report_field_redispatch(details, context)
     return recovery_catalog.CATALOG['TEST_QUALITY_BLOCKED'](details, context)
@@ -998,7 +1059,7 @@ RECOVERY = {
     'REVIEW_MODEL_BLOCKED': _review_model_blocked,
     'REVIEWER_ROLE_IDENTITY_CONFLICT': _role_identity_conflict,
     'VERIFICATION_COMMAND_UNDECLARED': _verification_command_undeclared,
-    'TEST_QUALITY_BLOCKED': _test_quality_blocked,
+    'TEST_QUALITY_BLOCKED': _test_quality_blocked, 'IMPLEMENTATION_CONTRACT_BLOCKED': _contract_blocked,
     'FINDING_INDEX_BLOCKED': _finding_index_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status, 'ATTEMPT_ACTIVE': _attempt_active,
@@ -1021,7 +1082,7 @@ BLOCKER_FIELDS.update({
     'PROTECTED_CHANGE_BLOCKED': ('changed_paths', 'observation_hash', 'protected_content_hash'),
     'GATE_RUNNER_CHANGED': ('gate_ids',),
     'REVIEW_AUTHORIZATION_BLOCKED': ('run_id',),
-    'ADVERSARIAL_REVIEW_BLOCKED': ('package_hash', 'field', 'finding_id'), 'TEST_QUALITY_BLOCKED': ('field', 'item_id', 'run_id'),
+    'ADVERSARIAL_REVIEW_BLOCKED': ('package_hash', 'field', 'finding_id'), 'TEST_QUALITY_BLOCKED': ('field', 'item_id', 'run_id', 'target_ids'),
     'EFFECT_BLOCKED': ('policy_hash',), 'FINDING_INDEX_BLOCKED': ('finding_id',), 'STALE_STATE': ('run_id', 'expected_config_hash'), 'EFFECT_POLICY_BLOCKED': ('policy_hash',),
     'REVIEW_PREPARATION_CHANGED': ('question_ids', 'changed', 'item_id'),
     'REVIEW_DISPATCH_BLOCKED': ('blocker_ids',),
@@ -1042,7 +1103,7 @@ BLOCKER_FIELD_PREFIX = {'gate_ids': 'gate-runner', 'gate_id': 'gate', 'changed_p
                         'names': 'env', 'heading': 'heading', 'artifact_id': 'artifact', 'repo_id': 'repository',
                         'operation_id': 'operation', 'sequence': 'sequence', 'subject_hash': 'subject', 'binding_id': 'binding',
                         'question_ids': 'question', 'changed': 'binding-changed',
-                        'role': 'role', 'perspective': 'perspective', 'repo_ids': 'repository'}
+                        'role': 'role', 'perspective': 'perspective', 'repo_ids': 'repository', 'target_ids': 'target'}
 
 SCOPES = {'SPEC_NOT_APPROVED': 'spec', 'SPEC_APPROVAL_STALE': 'spec', 'PLAN_STALE': 'plan', 'BINDING_DETACHED': 'binding',
           'TEST_INTEGRITY_BLOCKED': 'test-integrity', 'PROTECTED_CHANGE_BLOCKED': 'protected-change',

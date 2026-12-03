@@ -128,6 +128,54 @@ def record_implementation_contract(subject, record):
     return updated
 
 
+ENVELOPE_FIELDS = frozenset({'run_id', 'record'})
+
+
+def verifier_targets(subject, scope):
+    """Task 27e M1-F1 (ruling AV1): the targets the scope's own verification runs, i.e. what its GREEN can contain: each
+    code item's plan ``verification_target_ids`` plus its `build extend-tests` targets (a branch scope: every code item's).
+    None when the scope has no code verifier. The extension row is read as stored: whether it is current for the attempt
+    is checked where RED and GREEN bind it."""
+    if not isinstance(scope, dict):
+        return None
+    extensions = subject.get('test_extensions') if isinstance(subject.get('test_extensions'), dict) else {}
+
+    def own(item):
+        row = extensions.get(item['id']) if isinstance(extensions.get(item['id']), dict) else {}
+        return set(item.get('verification_target_ids') or []) | set(row.get('target_ids') or [])
+    if subject.get('review_contract_hash') and not scope.get('item_id'):
+        from .test_extensions import session_item
+        return own(session_item(subject))
+    items = [i for i in subject.get('plan', {}).get('work_items', []) if isinstance(i, dict) and i.get('kind') == 'code'
+             and (not scope.get('item_id') or i.get('id') == scope['item_id'])]
+    if not items:
+        return None
+    return set().union(*(own(i) for i in items))
+
+
+def unverified_neighbors(subject, contract):
+    """The neighbouring target_ids of ``contract`` that its scope's own verification does not run (sorted)."""
+    allowed = verifier_targets(subject, contract.get('scope') if isinstance(contract, dict) else None)
+    if allowed is None:
+        return []
+    rows = contract.get('neighboring') if isinstance(contract.get('neighboring'), list) else []
+    named = {t for r in rows if isinstance(r, dict) and isinstance(r.get('target_ids'), list) for t in r['target_ids'] if isinstance(t, str)}
+    return sorted(named - allowed)
+
+
+def contract_admission(subject, record):
+    """The checks `review contract` makes before it records (fresh calls only; the reducer and replay are unchanged):
+    an enveloped input (``{run_id, record}``) is named as such, because the command takes the bare record (task 27e).
+
+    Ruling AV1's contract-time refusal of neighbouring targets outside the item's own verifier (``unverified_neighbors``)
+    is not made here: the protected ``test_review_contracts`` fixture records such a contract through this command. The
+    test-quality gate refuses it at review time as a contract-side refusal (``test_challenges``)."""
+    if isinstance(record, dict) and set(record) == ENVELOPE_FIELDS:
+        raise WorkflowError('IMPLEMENTATION_CONTRACT_BLOCKED',
+                            '`review contract --input` takes the bare contract record; the CLI adds run_id. Remove the '
+                            'run_id/record wrapping.', {'reason': 'ENVELOPE_NOT_EXPECTED', 'unexpected_fields': sorted(record)})
+
+
 def contract_current(subject, contract):
     return (isinstance(contract, dict) and contract.get('bindings') == bindings(subject, contract.get('scope', {}))
             and contract.get('contract_hash') == digest({k:v for k,v in contract.items() if k != 'contract_hash'}))

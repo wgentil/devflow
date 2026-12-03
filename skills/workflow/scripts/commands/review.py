@@ -245,6 +245,12 @@ def dispatch(parsed: argparse.Namespace) -> dict:
             state=read_current(root,run_id=parsed.run_id)
             from workflow_lib.prerequisite_recovery import decorate
             return decorate(review_prerequisites(state['data']['runs'][parsed.run_id],record),root,parsed.run_id)
+        if parsed.review_command=='contract' and operation_lookup(root,parsed.operation_id) is None:
+            # Task 27e: a fresh-call check only (an enveloped input). A committed operation replays unchanged, and the
+            # reducer that replays the journal is untouched.
+            from workflow_lib.implementation_contracts import contract_admission
+            current=read_current(root,run_id=parsed.run_id)['data'].get('runs',{}).get(parsed.run_id)
+            contract_admission(current if isinstance(current,dict) else {},record)
         request={'run_id':parsed.run_id}
         request['authorization' if parsed.review_command=='adopt' else 'record']=record
         action={'adopt':'review-adopt','assess-risk':'review-risk','contract':'implementation-contract','rationale':'fix-rationale'}[parsed.review_command]

@@ -54,7 +54,13 @@ input includes `scope` (`role: item`, `item_id`), `source_identity`, `behaviors`
 with `id`, `text`, `authority_refs`, and explicit `invariants`, `non_goals`,
 `interfaces` lists. Cite requirements as `spec:<approved-hash>#<requirement-id>`.
 Record `neighboring` cases with reason, evidence and targets, or an explicit
-`neighboring_disposition` with reason and evidence. `checks` can reference existing
+`neighboring_disposition` with reason and evidence. Neighbouring targets must be
+run by this item's own verifier (plan targets or `build extend-tests`); a
+dependency's own behaviour is not a neighbour unless this item changes it, and
+its tests stay that dependency's evidence. A test review of a contract naming
+other targets is refused as contract-side (`CONTRACT_TARGET_UNVERIFIED`): renew
+the contract. `review contract --input` takes the bare record, not
+`{run_id, record}`. `checks` can reference existing
 configured gate IDs; contracts cannot introduce commands. Rationale records name
 the finding, current scope/source/contract, observed failure, evidence, cause
 (`confirmed` or `hypothesis`), correction and causal explanation.
