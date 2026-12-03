@@ -328,6 +328,15 @@ def inline_review_input(package):
                                      'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}}
 
 
+def inline_block(nested):
+    """The exact text appended to the reviewer prompt for an inline review input."""
+    record = nested['record']
+    return ('\nReview input, delivered inline by DevFlow because this reviewer cannot read files in a nested '
+            'macOS sandbox (artifact ' + record['artifact_id'] + ', sha256 ' + record['sha256'] + ', '
+            + str(record['bytes']) + ' bytes). It is the complete review_input value; use it in place of reading the '
+            'artifact file:\n' + nested['text'])
+
+
 def _inline_refusal(measured, budget, host):
     return WorkflowError('NESTED_SANDBOX_UNAVAILABLE', f'A nested Codex reviewer cannot read files here (CODEX_SANDBOX on '
                          f'macOS), and the inline review input with its prompt is {measured} bytes, over '
@@ -416,7 +425,11 @@ def invoke(root,request,operation_id):
             package=require_package(run.get('review_packages',{}).get(binding['package_hash']))
             if isinstance(package,dict):
                 nested=inline_review_input(package)
-                measured=nested['record']['bytes']+len(prompt.encode())
+                # Review F3 (27f round 1): bound the whole final prompt before any effect: the inline block plus the
+                # invocation context (actor line, scoped brief and task), which invocation_context keeps within the
+                # brief budget. A prompt that passes here cannot fail the check after the reserve.
+                from .limits import request_brief_budget
+                measured=len(inline_block(nested).encode())+request_brief_budget(request.get('context_max_bytes'),data=data,run=run)
                 budget=inline_budget(data,run)
                 if measured>budget:raise _inline_refusal(measured,budget,binding['host'])
         enforcement_effect = None
@@ -561,11 +574,8 @@ def invoke(root,request,operation_id):
                 decision['routing']['known_payload']=measured
             prompt = native_input['prompt']
             if nested is not None:
-                prompt += ('\nReview input, delivered inline by DevFlow because this reviewer cannot read files in a nested '
-                           'macOS sandbox (artifact ' + nested['record']['artifact_id'] + ', sha256 ' + nested['record']['sha256']
-                           + ', ' + str(nested['record']['bytes']) + ' bytes). It is the complete review_input value; use it '
-                           'in place of reading the artifact file:\n' + nested['text'])
-                if len(prompt.encode())>inline_budget(data,run):
+                prompt += inline_block(nested)
+                if len(prompt.encode())>inline_budget(data,run):  # unreachable while the bound above holds
                     raise _inline_refusal(len(prompt.encode()),inline_budget(data,run),binding['host'])
             start={'binding_id':binding['binding_id'],'revision':binding['revision'],'invocation_id':identifier,'stage':stage,'decision':decision,'request_hash':request_hash,'operation_id':operation_id,'policy_revision':len(run.get('model_overrides',[])),'expected_scope':invocation_scope(binding,run,stage,{}),'launcher_pid':os.getpid(),'account_key':context['account_key'],'replacement_of':request.get('replacement_of'),'replacement_authorization':request.get('replacement_authorization')}
             if controlled_review:start['diagnostic']=request.get('diagnostic') is True
