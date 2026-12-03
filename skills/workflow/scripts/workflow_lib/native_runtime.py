@@ -307,7 +307,6 @@ def _commit(root,identifier,kind,request,binding,*,prepared=None):
     finally:HOST_CONTEXT.reset(token)
 
 
-@reservation('native-dispatch')
 def nested_codex_sandbox(host):
     """Task 27f G4-a (ruling AX4): this helper runs inside a Codex sandbox on macOS, where Seatbelt cannot be nested, so
     a Codex reviewer it launches cannot apply its own sandbox to read files."""
@@ -337,6 +336,7 @@ def _inline_refusal(measured, budget, host):
                           'limit': 'review.reviewer_prompt_max_bytes', 'measured': measured, 'effective': budget})
 
 
+@reservation('native-dispatch')
 def invoke(root,request,operation_id):
     root=Path(root);state=read_host(root,request=request,operation_id=operation_id);data=state['data'];binding=data.get('host_bindings',{}).get(request.get('binding_id'))
     if not binding:raise WorkflowError('BINDING_REQUIRED','Known native binding required.')
