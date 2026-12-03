@@ -99,6 +99,111 @@ def execute_challenge(repository:Path,request:dict,artifact_dir:Path)->dict:
     return receipt
 
 
+def _fails(red,targets):
+    """A cited target failed by assertion in ``red``."""
+    integrity=red.get('integrity') or {}
+    return any((integrity.get('outcomes') or {}).get(t)=='failed' and (integrity.get('classification') or {}).get(t)=='assertion'
+               for t in targets)
+
+
+def retained(red,green):
+    """Task 27f G2: ``red`` is not the current GREEN's own RED (its attempt, or its recorded reuse/lineage source)."""
+    return red.get('token')!=green.get('token') and (green.get('red_source') or {}).get('proof_id')!=red.get('id')
+
+
+def own_red(subject,green):
+    """The RED the current GREEN pairs with, by evidence.py's selection: its recorded source, else the latest RED of its
+    attempt under the same integrity contract."""
+    proofs=subject.get('verification_proofs',{})
+    source=green.get('red_source') or {}
+    if source.get('proof_id'):
+        return proofs.get(source['proof_id']) or green.get('red_baseline') or {}
+    contract=(green.get('integrity') or {}).get('contract')
+    reds=[p for p in proofs.values() if p.get('phase')=='RED' and p.get('passed') is True and p.get('token')==green.get('token')
+          and (p.get('integrity') or {}).get('contract')==contract]
+    return reds[-1] if reds else {}
+
+
+def retained_red_refusal(subject,red,green):
+    """Task 27f G2, option A (user decision): why ``red``, a RED of an earlier attempt, cannot stand for a behaviour's
+    discrimination under the current GREEN, or None when it can:
+    (i) a passed, fresh, versioned RED of this item's earlier attempt; (ii) ``contract_additions`` holds: every
+    non-additive contract field equal, every RED-bound file and locked input byte-identical in the GREEN, targets only
+    added, the runner argv extended only by added files, and the runner binary unchanged; (v) its source differs from the
+    GREEN's. (iii), a cited target failing by assertion, and (iv), the current pair, are checked by the caller."""
+    from .requested_lineage import contract_additions
+    item_id=green.get('item_id')
+    tokens=[a.get('token') for a in subject.get('items',{}).get(item_id,{}).get('attempts',[])]
+    integrity=red.get('integrity') if isinstance(red.get('integrity'),dict) else {}
+    green_integrity=green.get('integrity') or {}
+    if red.get('phase')!='RED' or red.get('passed') is not True or red.get('fresh') is False:
+        return 'not a passed, fresh RED'
+    if red.get('item_id')!=item_id:
+        return 'a RED of another item'
+    if red.get('token') not in tokens[:-1]:
+        return "not a RED of an earlier attempt of this item"
+    if (integrity.get('phase')!='RED' or integrity.get('passed') is not True or type(integrity.get('exit_code')) is not int
+            or integrity.get('exit_code')==0 or not (integrity.get('stdout_ref') and integrity.get('stderr_ref'))
+            or not isinstance(integrity.get('contract'),dict)):
+        return 'no versioned RED evidence'
+    try:
+        contract_additions(integrity['contract'],green_integrity.get('contract') or {})
+    except WorkflowError as exc:
+        return 'its bound test files, runner or contract changed: '+exc.message
+    runner=red.get('runner')
+    if isinstance(runner,dict) and (green.get('runner') or {}).get('sha256')!=runner.get('sha256'):
+        return 'the runner binary changed'
+    if integrity.get('source_identity')==green_integrity.get('source_identity'):
+        return 'it ran on the same source as the GREEN'
+    return None
+
+
+def red_evidence(subject,green,targets):
+    """Task 27f G2: the REDs that can stand for a behaviour citing ``targets`` under ``green``: its own pair's RED (when
+    that pair validates and its source differs) and every qualifying retained RED, each with a cited target failing by
+    assertion. Returns (qualifying ids, {refused id: reason})."""
+    from .requested_lineage import validate_green_pair
+    verification=(green.get('integrity') or {}).get('contract') or {}
+    qualifying,refused=[],{}
+    own=own_red(subject,green)
+    try:
+        validate_green_pair(own.get('integrity') or {},green,verification)
+        pair=(own.get('integrity') or {}).get('source_identity')!=(green.get('integrity') or {}).get('source_identity')
+    except WorkflowError:
+        pair=False
+    if own.get('id') and pair and _fails(own,targets):
+        qualifying.append(own['id'])
+    if not pair:
+        return qualifying,{**({own['id']:'the current RED/GREEN pair does not validate'} if own.get('id') else {})}
+    for pid,red in subject.get('verification_proofs',{}).items():
+        if red is own or red.get('phase')!='RED' or red.get('item_id')!=green.get('item_id') or not retained(red,green):
+            continue
+        problem=retained_red_refusal(subject,red,green)
+        if problem:refused[pid]=problem
+        elif _fails(red,targets):qualifying.append(pid)
+        else:refused[pid]='no cited target failed by assertion in it'
+    return qualifying,refused
+
+
+def _no_red_evidence(subject,green,row,targets,wrong,alternative,cited):
+    """Task 27f side defect 1: the cited RED does not show a cited target failing. If another admissible RED does, the
+    reviewer can cite it (a field refusal). If none does, no report can cure it: RED_EVIDENCE_UNAVAILABLE, whose recovery is
+    the evidence step (a regression test in a new test file under unchanged RED-bound files), never a redispatch."""
+    qualifying,refused=red_evidence(subject,green,targets)
+    refused={**refused,**cited}
+    if qualifying:
+        need(False,'Actual relevant assertion RED required, not setup/import failure or unrelated RED.',
+             field=wrong+'.red_proof_id',rule='cite a RED in which a cited target failed by assertion: '+', '.join(qualifying))
+    raise WorkflowError('TEST_QUALITY_BLOCKED','No RED shows a cited target of behaviour '+str(row.get('id'))+' failing by '
+        'assertion: not the current attempt\'s RED, and no retained RED of an earlier attempt whose bound test files and '
+        'runner are unchanged. No reviewer report can supply it; regression tests for a review-driven fix go in a new test '
+        'file (`build extend-tests`) so the earlier RED-bound files stay byte-identical.',
+        {'field':wrong+'.red_proof_id','rule':'a RED in which a cited target failed by assertion','perspective':'test',
+         'reason':'RED_EVIDENCE_UNAVAILABLE','item_id':green.get('item_id'),'behavior_id':row.get('id'),
+         'target_ids':list(targets),'red_proof_id':alternative.get('red_proof_id'),
+         'refused_reds':{str(k):v for k,v in sorted(refused.items(),key=lambda kv:str(kv[0]))}})
+
+
 # The oracle labels a test review may give a behavior; report_contract lists them for the reviewer (task 27b F6).
 ORACLE_KINDS=('approved-rule','actual-user-decision','independent-example','published-contract')
 
@@ -168,18 +273,22 @@ def validate_test_quality(subject:dict,package:dict,report:dict)->dict:
                      field=wrong+'.green_proof_id',rule="the GREEN of the item's current attempt")
             integrity=green.get('integrity',{});verification=integrity.get('contract',{})
             from .requested_lineage import validate_green_pair
-            validate_green_pair(red.get('integrity',{}),green,verification)
-            need(red['integrity']['source_identity']!=integrity['source_identity'],'Unchanged source does not demonstrate a corrected implementation defect.',
-                 field=wrong+'.red_proof_id',rule='the RED must be on source before the correction')
+            relevant=alternative.get('target_ids',[])
+            if retained(red,green):  # task 27f G2 (option A): a retained RED of an earlier attempt, a separate path
+                validate_green_pair(own_red(subject,green).get('integrity',{}),green,verification)  # (iv) the current pair
+                problem=retained_red_refusal(subject,red,green)
+                if problem:_no_red_evidence(subject,green,row,relevant,wrong,alternative,{red.get('id'):problem})
+            else:
+                validate_green_pair(red.get('integrity',{}),green,verification)
+                need(red['integrity']['source_identity']!=integrity['source_identity'],'Unchanged source does not demonstrate a corrected implementation defect.',
+                     field=wrong+'.red_proof_id',rule='the RED must be on source before the correction')
             need(all(a['target_id'] in verification['targets'] and a['input_path'] in verification['input_hashes'] for a in assertions),'Assertions must exist in the executed locked verifier inputs.',
                  field=at+'.assertions',rule="each target_id and input_path must be in the GREEN's verification contract")
-            relevant=alternative.get('target_ids',[])
             need(relevant and set(relevant).issubset({a['target_id'] for a in assertions}),
                  'Cite only targets this behavior asserts.',
                  field=wrong+'.target_ids',rule="nonempty, and each target_id one of this behavior's assertions[].target_id")
-            need(any(red['integrity']['outcomes'].get(t)=='failed' and red['integrity']['classification'].get(t)=='assertion' for t in relevant),
-                 'Actual relevant assertion RED required, not setup/import failure or unrelated RED.',
-                 field=wrong+'.target_ids',rule='at least one cited target failed by assertion in the RED')
+            if not _fails(red,relevant):
+                _no_red_evidence(subject,green,row,relevant,wrong,alternative,{})
             for challenge_id in alternative.get('challenge_ids',[]):
                 challenge=subject.get('test_challenges',{}).get(challenge_id,{})
                 need(challenge.get('detected') is True and challenge.get('user_source_unchanged') is True,'Surviving relevant wrong behavior prevents a pass.',

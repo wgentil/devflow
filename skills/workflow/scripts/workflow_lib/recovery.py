@@ -908,9 +908,72 @@ def _test_quality_blocked(details, context):
                                       'No reviewer report can pass: the contract names targets this item\'s own '
                                       'verification does not run. Renew the contract (then prepare and review a new '
                                       'package).')
+    if details.get('reason') == 'RED_EVIDENCE_UNAVAILABLE':
+        return _red_evidence_unavailable(details, context)
     if isinstance(details.get('field'), str) and details['field']:
         return recovery_catalog.report_field_redispatch(details, context)
     return recovery_catalog.CATALOG['TEST_QUALITY_BLOCKED'](details, context)
+
+
+def _item_ineligible(details, context):
+    """Task 27f side defect 2 (multi-item2 retry-W3-v2): a complete item takes no new attempt from `run next` or
+    `run retry`; when later evidence must be renewed, it is reverified: observe the source, renew its review contract (any
+    commit stales it), then `run reverify`. A blocked item keeps the catalog recovery."""
+    ctx = _Ctx(context)
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) and details['item_id'] else None
+    if details.get('status') != 'complete' or item is None:
+        return recovery_catalog.CATALOG['ITEM_INELIGIBLE'](details, context)
+    return [command(['enforcement', 'observe-source', '--root', ctx.root, '--input', '<observe-source.json>',
+                     '--operation-id', ctx.op('observe-source', item)],
+                    {'--input': {'schema': 'observe-source', 'run_id': ctx.run_id}},
+                    note='Item ' + item + ' is already complete, so it takes no new attempt. To renew its evidence, '
+                         'observe the current source first.'),
+            command(['review', 'contract', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<contract.json>',
+                     '--operation-id', ctx.op('contract-renew', item)],
+                    {'--input': {'schema': 'implementation-contract', 'item_id': item}},
+                    note="Renew the item's review contract on that source (any commit stales it)."),
+            command(['run', 'reverify', '--root', ctx.root, '--run-id', ctx.run_id, '--item', item,
+                     '--operation-id', ctx.op('reverify', item)], {},
+                    note='Open a fresh attempt for the complete item (it becomes pending); then RED reuse or RED, GREEN '
+                         'and `run result`.')]
+
+
+_item_ineligible.scope, _item_ineligible.ids, _item_ineligible.invariant = 'run', (), False  # the catalog entry's
+
+
+def _red_evidence_unavailable(details, context):
+    """Task 27f G2 side defect 1: no RED shows a behaviour's target failing (multi-item2: the regression test was edited
+    into a RED-bound file, so the earlier attempt's RED no longer qualifies). No reviewer output can supply evidence, so
+    the recovery is the evidence step, never a redispatch: the item's regression tests in a new test file through
+    `build extend-tests`, RED-bound files left byte-identical, then RED and GREEN under the extension."""
+    ctx = _Ctx(context)
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) and details['item_id'] else ctx.item_id
+    who = item or 'the item'
+    targets = ', '.join(str(t) for t in details.get('target_ids') or [] if isinstance(t, str)) or 'the cited targets'
+    refused = details.get('refused_reds') if isinstance(details.get('refused_reds'), dict) else {}
+    why = ('No RED shows ' + targets + ' failing by assertion'
+           + (' (refused: ' + '; '.join(str(k) + ': ' + str(v) for k, v in list(refused.items())[:4]) + ')' if refused else '')
+           + '. A retained RED of an earlier attempt counts only while every file it bound and its runner are '
+             'byte-identical: put the regression test for the fix in a new test file in the same directory, leave the '
+             'RED-bound test files as that RED ran them, and never remove implementation to manufacture a RED.')
+    extend = _extend_tests({**details, 'item_id': item} if item else details, context, why)
+    verify = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', '<attempt-id>',
+              '--argv-json', '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>']
+    red = verify + ['--phase', 'red', '--operation-id', ctx.op('red-regression', item)]
+    green = verify + ['--phase', 'green', '--operation-id', ctx.op('green-regression', item)]
+    inputs = {'--attempt-id': {'from': 'run status active_attempt: the current attempt of ' + who},
+              '--argv-json': {'schema': 'verify-argv',
+                              'needs': "the earlier RED's argv with only the new test file appended"},
+              '--test-path': {'from': "the item's verification inputs plus the new test file"},
+              '--target-id': {'from': "the item's targets plus the new regression targets"}}
+    extend['then'] = red
+    return [extend,
+            command(red, inputs, then=green,
+                    note='RED under the extension: a real assertion failure of the new regression test; never remove '
+                         'implementation files to make one.'),
+            command(green, inputs,
+                    note='GREEN on the fixed source; then `run result`, a new `review package`, and cite in each unchanged '
+                         "behaviour's incorrect_behaviors the earlier RED the package lists under red_evidence.")]
 
 
 def _extension_blocked(details, context):
@@ -1120,7 +1183,7 @@ RECOVERY = {
     'TEST_QUALITY_BLOCKED': _test_quality_blocked, 'IMPLEMENTATION_CONTRACT_BLOCKED': _contract_blocked,
     'FINDING_INDEX_BLOCKED': _finding_index_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
-    'REPAIR_LEASE_ACTIVE': _repair_status, 'ATTEMPT_ACTIVE': _attempt_active,
+    'REPAIR_LEASE_ACTIVE': _repair_status, 'ATTEMPT_ACTIVE': _attempt_active, 'ITEM_INELIGIBLE': _item_ineligible,
     'ACTIVE_ATTEMPT': _run_status, 'TASK_ATTEMPT_STALE': _run_status, 'FINAL_PROOF_REQUIRED': _run_status,
     'VERIFIED_RESULT_REQUIRED': _run_status,
 }

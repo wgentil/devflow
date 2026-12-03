@@ -84,7 +84,9 @@ def validate_attempt_eligibility(run: dict, item_id: str) -> None:
     completed = {key for key, value in run["items"].items() if value["status"] == "complete"}
     eligible = {item["id"] for item in ready_items(run["plan"], completed)}
     if item_id not in eligible:
-        raise WorkflowError("ITEM_INELIGIBLE", f"work item {item_id} is blocked or already complete")
+        status = run["items"][item_id].get("status")
+        raise WorkflowError("ITEM_INELIGIBLE", f"work item {item_id} is blocked or already complete",
+                            {"item_id": item_id, "status": status})  # task 27f: the recovery routes on the status
 
 
 def issue_attempt(run: dict, item_id: str) -> dict:

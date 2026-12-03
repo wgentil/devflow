@@ -77,6 +77,18 @@ GREEN still executes freshly under the current token. Legacy proofs missing this
 contract cannot be reused. No manual implementation removal is required when a
 qualifying recorded RED exists. A changed test or verifier requires new RED.
 
+Regression tests for a review-driven fix go in a new test file through
+`build extend-tests` (same directory as the item's RED-bound tests), so the
+existing RED-bound files stay byte-identical. A test review may then cite, for a
+behaviour the fix did not touch, a retained RED of an earlier attempt of the same
+item: passed and fresh, every file and locked input it bound unchanged in the
+current GREEN, the runner argv extended only by the new files and the runner
+binary unchanged, a cited target failed by assertion, and its source differs from
+the GREEN's. The current attempt's own RED/GREEN pair is still checked. The review
+package lists the qualifying REDs per behaviour under `red_evidence`; when none
+qualifies the review refuses `TEST_QUALITY_BLOCKED` with reason
+`RED_EVIDENCE_UNAVAILABLE`, whose recovery is this evidence step, not a new review.
+
 ## Reverify completed work
 
 When later commits stale a completed code item's exact-head proof, run

@@ -401,7 +401,7 @@ def report_contract(role=None):
             'test_quality':{'contract_binding':'Required: adversarial_bindings.inputs.contract_hash','limitations':'Explicit array.',
                 'oracle_kind':{'allowed':list(ORACLE_KINDS),'value':'where the expected value comes from; never the implementation output'},
                 'requested_tests':'A test you ask for in a finding may be added without its own RED when the code already meets it; it comes back to your perspective: resolve the finding only when the added test covers it.',
-                'behaviors':'Every contract behavior with id/item_id, authority_refs, independently justified oracle_kind/oracle_rationale, assertions (target_id/input_path/assertion_ref), and incorrect_behaviors (text/failure_relevance/red_proof_id/green_proof_id/target_ids). Each incorrect_behaviors[].target_ids may cite only targets that this behavior\'s assertions assert.'}},
+                'behaviors':'Every contract behavior with id/item_id, authority_refs, independently justified oracle_kind/oracle_rationale, assertions (target_id/input_path/assertion_ref), and incorrect_behaviors (text/failure_relevance/red_proof_id/green_proof_id/target_ids). Each incorrect_behaviors[].target_ids may cite only targets that this behavior\'s assertions assert. When the package has red_evidence, each incorrect_behaviors[].red_proof_id is one of that behavior\'s qualifying_red_ids (a retained RED of an earlier attempt counts while its bound test files and runner are unchanged).'}},
         'finding_lineage':{'finding_equivalences':'id, member_ids, exact finding_hashes, source_identity, same_failure (trigger/observed/expected), same_correction, reason, evidence_refs.',
             'finding_partitions':'id, canonical_id, groups covering every original member exactly once, exact finding_hashes, source_identity, reason, evidence_refs.',
             'finding_dispositions':'id, finding_id, exact finding_hash, source_identity, disposition rejected/deferred, reason, evidence_refs and approved authority_refs for rejection; no model waiver or unproved resolution.'},
@@ -426,6 +426,29 @@ def specialist_prompt(prompt,*,interactive=False):
         'Put the JSON review in the review field of the required worker report.' if interactive else 'Return only the raw JSON review: no code fence, no text before or after it.')
 
 
+def red_evidence_by_behavior(subject,ids):
+    """Task 27f G2 (#18): for each item in ``ids`` with an earlier attempt, per contract behaviour, the REDs that may stand
+    for its discrimination under the item's current GREEN (its own pair's RED and qualifying retained REDs), by the same
+    function the test review uses, with why the others do not qualify. Items with one attempt are left out."""
+    from .test_challenges import red_evidence
+    out={}
+    for item_id in sorted(ids):
+        attempts=subject.get('items',{}).get(item_id,{}).get('attempts',[])
+        if len(attempts)<2:continue
+        token=attempts[-1].get('token')
+        greens=[p for p in subject.get('verification_proofs',{}).values() if p.get('item_id')==item_id and p.get('token')==token
+                and p.get('phase')=='GREEN' and p.get('passed') is True and p.get('fresh') is not False]
+        contract=subject.get('implementation_contracts',{}).get('item:'+item_id)
+        if not greens or not isinstance(contract,dict):continue
+        rows={}
+        for behavior in contract.get('behaviors',[]):
+            qualifying,refused=red_evidence(subject,greens[-1],behavior.get('target_ids',[]))
+            rows[behavior['id']]={'green_proof_id':greens[-1].get('id'),'target_ids':list(behavior.get('target_ids',[])),
+                'qualifying_red_ids':qualifying,'refused':refused}
+        out[item_id]=rows
+    return out
+
+
 def review_material(subject,scope):
     """Selected current proof/intent facts, not unbounded historical packages."""
     ids={scope['item_id']} if scope.get('item_id') else {i['id'] for i in subject.get('plan',{}).get('work_items',[])}
@@ -443,7 +466,11 @@ def review_material(subject,scope):
         if red in subject.get('verification_proofs',{}):proofs[red]=deepcopy(subject['verification_proofs'][red])
     contracts={key:deepcopy(value) for key,value in subject.get('implementation_contracts',{}).items()
         if not ids or value.get('scope',{}).get('item_id') in ids or value.get('scope',{}).get('role') in {'branch','session'}}
-    return {'finding_index':deepcopy(subject.get('finding_index',{})),
+    evidence=red_evidence_by_behavior(subject,ids)
+    for rows in evidence.values():
+        for row in rows.values():
+            for red in row['qualifying_red_ids']:proofs.setdefault(red,deepcopy(subject['verification_proofs'][red]))
+    return {**({'red_evidence':evidence} if evidence else {}),'finding_index':deepcopy(subject.get('finding_index',{})),
         'verification_proofs':proofs,'implementation_contracts':contracts,
         'test_extensions':{key:deepcopy(value) for key,value in subject.get('test_extensions',{}).items() if not ids or key in ids},
         'fix_rationales':{key:deepcopy(value) for key,value in subject.get('fix_rationales',{}).items()

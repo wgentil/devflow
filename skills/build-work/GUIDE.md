@@ -122,7 +122,10 @@ A matching source does not skip GREEN execution or repository-freshness checks.
 
 `run reverify` opens a fresh attempt for completed code work after later commits
 invalidate its proof. Use [the final-head recovery sequence](REFERENCE.md#reverify-completed-work);
-do not remove implementation files to manufacture RED. Reported recovery actions
+do not remove implementation files to manufacture RED. Regression tests for a
+review-driven fix go in a new test file through `build extend-tests`, so the
+existing RED-bound test files stay byte-identical and their earlier RED still counts.
+Reported recovery actions
 name affected items. A qualifying recorded RED is explicit, not assumed.
 
 ## Proof-bound result contract
