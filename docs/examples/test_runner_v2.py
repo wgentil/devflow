@@ -1,7 +1,7 @@
 """Run unittest cases and emit a devflow-test-report-v2 report on stdout, so RED can prove an assertion failure.
 
 Usage from the application root: `python3 -B test_runner_v2.py tests/test_feature.py [...]` (each named test file is
-loaded; with none, `tests/` is discovered). A failed row carries `failure_phase`:
+loaded as its module path from the root, so ids match `python -m unittest -v`; with none, `tests/` is discovered). A failed row carries `failure_phase`:
 
 - `test-assertion` only when the assertion failed in the test method itself (the innermost frame outside unittest is the
   test method). An assertion in `setUp`, `tearDown` or a helper the method calls is `setup-or-runtime`, so it can never
@@ -49,13 +49,18 @@ class RecordedResult(unittest.TextTestResult):
 
 
 def load(paths):
+    """Each named test file is loaded as a module path relative to the application root (tests/test_x.py is
+    tests.test_x), so the test ids are the ones `python -m unittest -v tests.test_x` prints on Python 3.11+."""
     loader = unittest.defaultTestLoader
     if not paths:
-        return loader.discover('tests')
+        try:
+            return loader.discover('tests', top_level_dir='.')
+        except ImportError:  # tests/ is not importable from the root
+            return loader.discover('tests')
     suite = unittest.TestSuite()
     for name in paths:
-        path = Path(name)
-        suite.addTests(loader.discover(str(path.parent), pattern=path.name))
+        module = '.'.join(Path(name).with_suffix('').parts)
+        suite.addTests(loader.loadTestsFromName(module))
     return suite
 
 

@@ -79,21 +79,34 @@ class RunnerV2(unittest.TestCase):
         self.assertEqual(classify_report(done.stdout), 'v2')
         report = json.loads(done.stdout)
         rows = {row['id']: row for row in report['tests']}
-        self.assertEqual(rows['test_phases.InBody.test_passes']['outcome'], 'passed')
-        body = rows['test_phases.InBody.test_fails_in_body']
+        self.assertEqual(rows['tests.test_phases.InBody.test_passes']['outcome'], 'passed')
+        body = rows['tests.test_phases.InBody.test_fails_in_body']
         self.assertEqual((body['outcome'], body['failure_phase']), ('failed', 'test-assertion'))
-        setup = rows['test_phases.InSetUp.test_never_runs']
+        setup = rows['tests.test_phases.InSetUp.test_never_runs']
         self.assertEqual(setup['outcome'], 'failed')
         self.assertNotEqual(setup['failure_phase'], 'test-assertion')
-        error = rows['test_phases.InBody.test_errors']
+        error = rows['tests.test_phases.InBody.test_errors']
         self.assertEqual((error['outcome'], error['failure_phase']), ('error', 'setup-or-runtime'))
 
     def test_the_failing_phase_classifies_as_assertion_only_in_the_test_body(self):
         from workflow_lib.test_integrity import parse_test_evidence
         done = self.run_runner('tests/test_phases.py')
         parsed = parse_test_evidence(done.stdout, done.stderr, 'json')
-        self.assertEqual(parsed['classification']['test_phases.InBody.test_fails_in_body'], 'assertion')
-        self.assertNotEqual(parsed['classification']['test_phases.InSetUp.test_never_runs'], 'assertion')
+        self.assertEqual(parsed['classification']['tests.test_phases.InBody.test_fails_in_body'], 'assertion')
+        self.assertNotEqual(parsed['classification']['tests.test_phases.InSetUp.test_never_runs'], 'assertion')
+
+    def test_runner_ids_equal_the_verbose_adapter_ids(self):
+        # Round 1 M6: a plan's verification_target_ids hold under either runner.
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            (base / 'tests').mkdir()
+            (base / 'tests' / 'test_phases.py').write_text(TESTS)
+            v2 = subprocess.run([sys.executable, '-B', str(RUNNER), 'tests/test_phases.py'], cwd=base, capture_output=True, text=True)
+            verbose = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-v', 'tests.test_phases'], cwd=base,
+                                     capture_output=True, text=True)
+        ids = {row['id'] for row in json.loads(v2.stdout)['tests']}
+        self.assertEqual(ids, set(_report(verbose.stdout, verbose.stderr, 'unittest')))
+        self.assertIn('tests.test_phases.InBody.test_passes', ids)
 
     def test_the_build_guide_documents_the_v2_runner(self):
         guide = (ROOT / 'skills/build-work/GUIDE.md').read_text(encoding='utf-8')
