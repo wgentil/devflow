@@ -63,6 +63,16 @@ def validate_test_pair(red: dict, green: dict, contract: dict, *, require_review
     return {'passed': True, 'baseline_source': red['source_identity'], 'source_identity': green['source_identity']}
 
 
+def _extension_field(extension: dict, recorded) -> dict:
+    """Task 27c F3: a new contract binds the extension's content, so a renewed extension with the same content (after
+    reverification, say) still matches an earlier RED. A proof recorded before carries the per-attempt
+    ``test_extension_hash`` and replays in that form."""
+    if isinstance(recorded, dict) and 'test_extension_hash' in recorded:
+        return {'test_extension_hash': extension['extension_hash']}
+    from .test_extensions import extension_content_hash
+    return {'test_extension_content_hash': extension_content_hash(extension)}
+
+
 def verification_integrity_contract(subject: dict, item: dict, input_hashes: dict, targets: list[str], argv: list[str], report_format: str, input_bindings: dict | None = None, protection_receipts: dict | None = None, *, recorded: dict | None = None) -> dict:
     """``recorded``: the contract of a proof being replayed. One recorded before AL3 (no ``clarification_binding_kind``) is
     checked against the full question binding it was made with; every new contract binds the verification projection."""
@@ -88,7 +98,7 @@ def verification_integrity_contract(subject: dict, item: dict, input_hashes: dic
     from .clarifications import clarification_binding_for
     from .document_units import digest
     kind = CLARIFICATION_BINDING_KIND if recorded is None else (recorded or {}).get('clarification_binding_kind')
-    return {**({'test_extension_hash':extension['extension_hash']} if extension else {}),'schema_version': 2, 'targets': sorted(set(targets)), 'input_hashes': input_hashes,
+    return {**(_extension_field(extension, recorded) if extension else {}),'schema_version': 2, 'targets': sorted(set(targets)), 'input_hashes': input_hashes,
             'tool': list(argv), 'report_format': report_format, 'input_bindings': input_bindings,
             'oracle_authority': [{'spec_hash': subject['plan']['spec_hash'], 'requirement_id': rid} for rid in authority],
             'clarification_binding': clarification_binding_for(subject, {'item_id': item['id']}, kind),

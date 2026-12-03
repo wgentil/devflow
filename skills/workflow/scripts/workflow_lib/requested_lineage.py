@@ -27,7 +27,7 @@ LINEAGE = 'reviewer-requested-lineage'
 ADD_STATUSES = ('A', 'untracked')  # AP4: the only changes a reviewer-requested retry may make
 CLEAN_WORKTREE = hashlib.sha256(b'').hexdigest()  # repository_fingerprint of a tree with no change and nothing untracked
 # Contract fields the requested additions may change; every other field must equal the RED's.
-ADDITIVE_FIELDS = ('targets', 'input_hashes', 'input_bindings', 'test_extension_hash', 'tool')
+ADDITIVE_FIELDS = ('targets', 'input_hashes', 'input_bindings', 'test_extension_hash', 'test_extension_content_hash', 'tool')
 
 
 def blocked(message, details=None):

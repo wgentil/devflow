@@ -27,13 +27,25 @@ def _binding(subject,item):
         'authority_hash':subject.get('review_contract_hash') or subject.get('plan',{}).get('spec_hash')}
 
 
+def extension_content_hash(row):
+    """Task 27c F3: what a RED/GREEN integrity contract binds of an extension: its content (targets, input paths, reason
+    and requested_by_finding), never the attempt token or source it was renewed under. The input bytes stay bound by the
+    contract's own input_bindings."""
+    return digest({'target_ids':sorted(row.get('target_ids') or []),'input_paths':sorted(row.get('input_bindings') or {}),
+        'reason':row.get('reason'),'requested_by_finding':row.get('requested_by_finding')})
+
+
 def current_extension(subject,item):
     row=subject.get('test_extensions',{}).get(item['id'])
     if row is None:return None
     expected=_binding(subject,item)
-    need(row.get('schema_version')==1 and all(row.get(k)==v for k,v in expected.items()) and
-         row.get('extension_hash')==digest({k:v for k,v in row.items() if k!='extension_hash'}),
-         'Renew the additive test contract for the actual current attempt, authority and question answers.')
+    if not (row.get('schema_version')==1 and all(row.get(k)==v for k,v in expected.items()) and
+            row.get('extension_hash')==digest({k:v for k,v in row.items() if k!='extension_hash'})):
+        # Task 27c F3: named, so the recovery renews it (`build extend-tests` with the same content) for this attempt.
+        raise WorkflowError('TEST_EXTENSION_BLOCKED','Renew the additive test contract for the actual current attempt, authority and question answers.',
+            {'reason':'EXTENSION_STALE','item_id':item['id'],'extension':{'input_paths':sorted(row.get('input_bindings') or {}),
+             'target_ids':list(row.get('target_ids') or []),'reason':row.get('reason'),
+             **({'requested_by_finding':row['requested_by_finding']} if row.get('requested_by_finding') else {})}})
     return row
 
 

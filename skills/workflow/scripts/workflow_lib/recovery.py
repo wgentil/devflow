@@ -360,6 +360,8 @@ def _test_integrity(details, context):
                         note='Apply the approved proposal, then run the refused command again.')]
     if details.get('integrity') in ('lineage-changed', 'lineage-untracked', 'lineage-target-not-passed'):
         return [_lineage_green(details, ctx)]
+    if details.get('integrity') == 'contract-mismatch':
+        return _reuse_red(details, ctx)
     if details.get('contract') == 'declaration':
         return _declaration_missing(details, context)
     if details.get('contract') == 'authority':
@@ -385,6 +387,28 @@ def _test_integrity(details, context):
                            '--test-path': {'from': 'the approved item contract'},
                            '--target-id': {'from': 'the approved item contract'}},
                     **({'note': ordinary_path_note(refused)} if isinstance(refused, str) and refused else {}))]
+
+
+def _reuse_red(details, ctx):
+    """Task 27c F3, ruling AL2: GREEN's contract differs from its RED's. A RED of committed code would be manufactured, so
+    the recovery is the RED-reuse path: renew the item's test extension for this attempt when it has one, then GREEN with
+    --red-proof-id of the RED proved under the same contract. Never a RED step."""
+    words = [str(a) for a in ctx.argv or []]
+    if words[:2] == ['build', 'verify'] and '--red-proof-id' in words[:-1]:
+        green = words
+    else:
+        green = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id, '--phase', 'green',
+                 '--argv-json', '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>',
+                 '--red-proof-id', '<red-proof-id>', '--red-run-id', ctx.run_id, '--operation-id', ctx.op('green', 'reuse')]
+    inputs = {} if green is words else {'--argv-json': {'schema': 'verify-argv', 'item_id': ctx.item_id},
+                                        '--test-path': {'from': 'the RED proof being reused'},
+                                        '--target-id': {'from': 'the RED proof being reused'},
+                                        '--red-proof-id': {'from': 'the retained RED proof of this item, proved under the same test contract'}}
+    note = ('GREEN against the retained RED of this item. If its test contract really differs (other targets, inputs or '
+            'extension content), no RED of committed code can replace it: report it instead of recording a RED.')
+    return [_renew_extension(details, ctx, green,
+                             'Only when the item has a test extension: record it again for this attempt with the same content.'),
+            command(green, inputs, note=note)]
 
 
 def ordinary_path_note(refused):
@@ -634,8 +658,26 @@ def _declaration_missing(details, context):
     return [_extend_tests(details, context, 'A test-only gap: ' + why)] + entries
 
 
+def _renew_extension(details, ctx, then, note):
+    """Task 27c F3: record the item's test extension again for the current attempt, with the same content."""
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) else ctx.item_id or '<item-id>'
+    given = details.get('extension') if isinstance(details.get('extension'), dict) else {}
+    content = {key: given[key] for key in ('input_paths', 'target_ids', 'reason', 'requested_by_finding') if given.get(key)}
+    return command(['build', 'extend-tests', '--root', ctx.root, '--run-id', ctx.run_id, '--item', item,
+                    '--input', '<extension.json>', '--operation-id', ctx.op('extend-tests-renew', item), '--actor-id', '<actor-id>'],
+                   {'--input': {'schema': 'test-extension', **content,
+                                'needs': ['the same input_paths, target_ids, reason (and requested_by_finding) as the current extension']},
+                    '--actor-id': {'needs': ACTOR_NEEDS}},
+                   then=then, note=note)
+
+
 def _extension_blocked(details, context):
     ctx = _Ctx(context)
+    if details.get('reason') == 'EXTENSION_STALE':
+        return [_renew_extension(details, ctx, ctx.rerun(),
+                                 'The extension was recorded for an earlier attempt (after reverification, say). Record it again '
+                                 'for this attempt with the same content, then run the refused command again: a RED proved under '
+                                 'the same extension content stays reusable with --red-proof-id.')]
     if details.get('reason') != 'ACTOR_MISSING':
         return [command(ctx.rerun(), {'--input': {'fix': 'declare only additive inputs, targets and their purpose, for the actual workflow run and item'}},
                         note='A test extension declares additive inputs and targets for an item of an actual run; correct the request.')]

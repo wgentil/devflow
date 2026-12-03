@@ -103,12 +103,20 @@ def _worker(subject,cycle):
     return None
 
 
+def _bound_extension(contract,extension):
+    """The proof's contract names this extension: by content (task 27c F3), or by the per-attempt hash it carried before."""
+    if 'test_extension_content_hash' in contract:
+        from .test_extensions import extension_content_hash
+        return contract['test_extension_content_hash']==extension_content_hash(extension)
+    return contract.get('test_extension_hash')==extension.get('extension_hash')
+
+
 def _proofs(subject,scope,phase,worker=None):
     rows=[];item=scope.get('item_id');attempts=subject.get('items',{}).get(item,{}).get('attempts',[]) if item else []
     for proof in subject.get('verification_proofs',{}).values():
         if proof.get('phase')!=phase or proof.get('passed') is not True or proof.get('fresh') is False:continue
         extension=subject.get('test_extensions',{}).get(item or 'session')
-        if extension and proof.get('integrity',{}).get('contract',{}).get('test_extension_hash')!=extension.get('extension_hash'):continue
+        if extension and not _bound_extension(proof.get('integrity',{}).get('contract',{}),extension):continue
         if item and (proof.get('item_id')!=item or not attempts or proof.get('token')!=attempts[-1].get('token')):continue
         if subject.get('review_contract_hash') and proof.get('contract_hash')!=subject['review_contract_hash']:continue
         if phase=='RED':
