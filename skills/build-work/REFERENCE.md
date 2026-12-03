@@ -63,31 +63,21 @@ The argv must name every `--test-path` as a token (`path`, `./path`, `--opt=path
 
 For IaC, run `build verify-iac-plan` with separate plan and policy argv JSON arrays. A passing policy command must emit JSON containing an empty `violations` list. After plan verification, record explicit scope with `build authorize-apply`, binding the active attempt, repository, exact argv arrays, actor, and plan proof ID; then apply with the returned authorization ID. Authorization is journaled and rejected if the repository changes after planning. For agent-configuration evaluation, record `verify-eval-set --phase baseline`, then run `--phase post --baseline-id ID` with the same case IDs and the configured pass-rate threshold.
 
-Inspect recorded proposals with `build test-change list --root <control> --run-id <run>`: no proposal ID is needed; `proposals` is empty or contains the complete collection. Listing skips live-input preflight and receipt refresh; it does not approve, apply, establish work readiness or change authoritative state. See the [example](../../docs/examples/test-change-list.md).
+Inspect recorded proposals with `build test-change list --root <control> --run-id <run>`: no proposal ID is needed; `proposals` is empty or complete. Listing skips live-input preflight and receipt refresh and changes no state: it does not approve, apply or establish work readiness. See the [example](../../docs/examples/test-change-list.md).
 
-If a RED-locked test needs a correction, propose a content-only patch with `build test-change propose`, review its returned patch and hash, then separately approve and apply that exact hash with the approving human's actor ID. An `applying` event is journaled before touching files, so gates stop accepting affected GREEN proofs even if the process is interrupted. Retrying reconciles an already-applied patch. Re-run verification after applying it. Use `build verify --report-format unittest` for verbose Python unittest output (JSON, JUnit also work). If an item remains unresolved through the correction limit, stop and record independent adjudication; do not keep cycling changes.
+If a RED-locked test needs a correction, propose a content-only patch with `build test-change propose`, review its returned patch and hash, then separately approve and apply that exact hash with the approving human's actor ID. An `applying` event is journaled before touching files, so gates refuse affected GREEN proofs even if interrupted. A retry reconciles an applied patch; re-run verification after applying. `build verify --report-format unittest` reads verbose Python unittest output (JSON and JUnit also work). At the correction limit, stop and record independent adjudication instead of cycling changes.
 
 ## Reusing recorded RED
 
-For GREEN on a new attempt, explicitly pass `--red-proof-id ID`; add
-`--red-run-id RUN` only for another run in the same control root. The helper
+For a new attempt's GREEN, pass `--red-proof-id ID`; add
+`--red-run-id RUN` only for another run of this control root. The helper
 requires identical plan/spec/governing/item/repository identities, test hashes,
-target IDs, argv and report format, with a real failed target in the source RED.
-GREEN still executes freshly under the current token. Legacy proofs missing this
-contract cannot be reused. No manual implementation removal is required when a
-qualifying recorded RED exists. A changed test or verifier requires new RED.
-
-Regression tests for a review-driven fix go in a new test file through
-`build extend-tests` (same directory as the item's RED-bound tests), so the
-existing RED-bound files stay byte-identical. A test review may then cite, for a
-behaviour the fix did not touch, a retained RED of an earlier attempt of the same
-item: passed and fresh, every file and locked input it bound unchanged in the
-current GREEN, the runner argv extended only by the new files and the runner
-binary unchanged, a cited target failed by assertion, and its source differs from
-the GREEN's. The current attempt's own RED/GREEN pair is still checked. The review
-package lists the qualifying REDs per behaviour under `red_evidence`; when none
-qualifies the review refuses `TEST_QUALITY_BLOCKED` with reason
-`RED_EVIDENCE_UNAVAILABLE`, whose recovery is this evidence step, not a new review.
+target IDs, argv and report format, and a real failed target in the source RED.
+GREEN still runs fresh under the current token. Legacy proofs without this
+contract are not reusable. A qualifying recorded RED needs no code
+removal. A changed test or verifier requires new RED: put a review-driven fix's
+regression tests in a new file (`build extend-tests`) so RED-bound files stay
+byte-identical and their RED counts (`red_evidence`).
 
 ## Reverify completed work
 
