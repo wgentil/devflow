@@ -441,7 +441,12 @@ def adversarial_blocked(details, context):
         return report_field_redispatch(details, context)
     # Task 27d W4-F3: a receipt whose output is no report (prose, a second fence) is cured the same way.
     redispatch = details.get('reason') in ('REPORT_DIFFERS_FROM_OUTPUT', 'OUTPUT_NOT_REPORT')
-    return [_build(_REDISPATCH if redispatch else _RECORD_AGAIN, details, ctx)]
+    entry = _build(_REDISPATCH if redispatch else _RECORD_AGAIN, details, ctx)
+    if redispatch and isinstance(details.get('invocation_id'), str) and details['invocation_id']:
+        # Task 27f G5: a dispatch that returned no report; its invocation id is journaled, so the redispatch needs a new one.
+        entry['inputs']['--input'] = {**entry['inputs']['--input'],
+                                      'invocation_id': '<a new invocation_id, not ' + details['invocation_id'] + '>'}
+    return [entry]
 
 
 adversarial_blocked.scope, adversarial_blocked.ids, adversarial_blocked.invariant = None, (), False

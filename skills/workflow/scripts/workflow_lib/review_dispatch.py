@@ -131,7 +131,8 @@ DISPATCH_BLOCK_CODES=frozenset({
     'BUDGET_INVALID','COST_UNKNOWN','STRICT_UNOBSERVABLE',
     'MODEL_SUBSTITUTED','MODEL_INELIGIBLE','DECLARED_EVIDENCE_REQUIRED',
     'UNENCODABLE_FINAL_ANSWER','NATIVE_EXECUTION_INTERRUPTED','INVOCATION_INTERRUPTED',
-    'NATIVE_AUTH','NATIVE_CONTEXT','NATIVE_NETWORK','NATIVE_QUOTA','NATIVE_RATE_LIMIT','NATIVE_RETIRED','NATIVE_UNAVAILABLE'})
+    'NATIVE_AUTH','NATIVE_CONTEXT','NATIVE_NETWORK','NATIVE_QUOTA','NATIVE_RATE_LIMIT','NATIVE_RETIRED','NATIVE_UNAVAILABLE',
+    'ADVERSARIAL_REVIEW_BLOCKED'})
 
 
 def unregistered_block(result,context):
@@ -330,7 +331,7 @@ def _dispatch_workflow_review(root,request,operation_id):
         if prior.get('status')=='running':raise WorkflowError('NATIVE_INVOCATION_ACTIVE','Inspect and reconcile the stopped worker; never relaunch an uncertain specialist.')
         cached=subject['model_receipts'][request['invocation_id']]
         inspect_agent_messages(root,cached)
-        return {**cached,**({'next_action':'inspect-review-receipt-and-reconcile-if-uncertain'} if cached.get('status')!='allow' else {}),'replayed':True}
+        return unsealed_report_block({**cached,**({'next_action':'inspect-review-receipt-and-reconcile-if-uncertain'} if cached.get('status')!='allow' else {}),'replayed':True},request)
     binding=validate_binding(data,binding['binding_id'],request.get('revision'))
     need(binding.get('role')!='implementer' and request.get('perspective')==binding.get('perspective'),'Bind the explicit perspective to its independent reviewer.')
     _require_package_current(subject,{'role':str(binding.get('role','')).removesuffix('-reviewer'),
@@ -377,7 +378,24 @@ def _dispatch_workflow_review(root,request,operation_id):
     result=invoke(root,native_request,operation_id)
     inspect_agent_messages(root,result)
     if result.get('status')!='allow':return {**result,'next_action':'inspect-review-receipt-and-reconcile-if-uncertain'}
-    return result
+    return unsealed_report_block(result,request)
+
+
+def unsealed_report_block(result,request):
+    """Task 27f G5/W5-F2 (ruling AX6): a completed review whose output the seal could not read as a report
+    (``review_report_hash`` None: prose around the JSON, a second fence) is no report, so dispatch says so now instead of
+    ok. The receipt is unchanged; the outcome is a block whose recovery redispatches under a new invocation id."""
+    if not (isinstance(result,dict) and result.get('status')=='allow' and 'review_report_hash' in result
+            and result['review_report_hash'] is None):
+        return result
+    request=request if isinstance(request,dict) else {}
+    return {**result,'status':'block','reason_code':'ADVERSARIAL_REVIEW_BLOCKED','reason':'OUTPUT_NOT_REPORT',
+        'perspective':result.get('perspective') or request.get('perspective'),
+        'package_hash':result.get('package_hash') or request.get('package_hash'),
+        'invocation_id':result.get('invocation_id') or request.get('invocation_id'),
+        'next_action':'redispatch-under-new-invocation-id',
+        'message':'The reviewer output is not a report (only the raw JSON, optionally in one fence, is): dispatch the '
+                  'perspective again under a new invocation_id. The receipt keeps the output as evidence.'}
 
 
 def session_route_block(path,request):
