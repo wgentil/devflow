@@ -182,7 +182,11 @@ def _report(stdout: str, stderr: str = "", report_format: str = "json", red_proo
 
 
 def bind_argv_inputs(command: list[str], test_paths: list[str], contents: dict[str, bytes]) -> None:
-    """Every declared input is an argv token, or is named inside a declared (hashed) input that is itself an argv token."""
+    """Every declared input is an argv token, or is named inside a declared (hashed) input that is itself an argv token.
+
+    Ruling AW1 (task 27d): a package ``__init__.py`` is also bound when its package is an ancestor of a dotted module or
+    target named in argv (``tests.test_slug`` or ``tests.test_slug.Case.test_x`` binds tests/__init__.py; ``a.b.c``
+    binds a/__init__.py and a/b/__init__.py), because importing that module runs it. Nothing else binds this way."""
     # Backslash separates path parts only where the platform path module says so (Windows); on POSIX it is a name character.
     folds = '\\' in (os.path.sep, os.path.altsep)
 
@@ -198,6 +202,16 @@ def bind_argv_inputs(command: list[str], test_paths: list[str], contents: dict[s
             if '::' in value:  # A pytest node ID binds its path.
                 tokens.add(normal(value.split('::', 1)[0]))
     named = [name for name in test_paths if normal(name) in tokens]
+    # Dotted modules or targets: every segment an identifier, no path separator and no .py file name.
+    dotted = [value.split('.') for value in tokens if value and '/' not in value and not value.endswith('.py')
+              and all(part.isidentifier() for part in value.split('.'))]
+
+    def imported_init(name: str) -> bool:
+        parts = normal(name).split('/')
+        if parts[-1] != '__init__.py' or len(parts) < 2 or not all(part.isidentifier() for part in parts[:-1]):
+            return False
+        package = parts[:-1]
+        return any(len(module) > len(package) and module[:len(package)] == package for module in dotted)
 
     def mentioned(name: str, data: bytes) -> bool:
         boundary = rb'[\w./\\-]'
@@ -209,7 +223,7 @@ def bind_argv_inputs(command: list[str], test_paths: list[str], contents: dict[s
             spelled = re.escape(normal(name).encode('utf-8'))
             prefix = rb'(?:\./)?'
         return re.search(rb'(?<!' + boundary + rb')' + prefix + spelled + rb'(?!' + boundary + rb')', data) is not None
-    unbound = [name for name in test_paths if name not in named
+    unbound = [name for name in test_paths if name not in named and not imported_init(name)
                and not any(mentioned(name, contents[config]) for config in named)]
     if unbound:
         raise WorkflowError('VERIFY_ARGV_UNBOUND',

@@ -781,7 +781,7 @@ def _verify_again(details, context, unbound):
     ctx = _Ctx(context)
     item = details.get('item_id') if isinstance(details.get('item_id'), str) else ctx.item_id or '<item-id>'
     note = ('Name each declared test path as an argv token of --argv-json, or inside a declared runner configuration '
-            'that is itself an argv token' + (f' (unbound: {", ".join(str(p) for p in unbound)})' if unbound else '')
+            'that is itself an argv token (a package __init__.py is also bound by a dotted module or target under it)' + (f' (unbound: {", ".join(str(p) for p in unbound)})' if unbound else '')
             + '. Keep every --test-path: the binding is not relaxed.')
     argv = list(ctx.argv) if ctx.argv and ctx.argv[:2] == ['build', 'verify'] else None
     old = None
@@ -814,7 +814,9 @@ def _argv_unbound(details, context):
     if details.get('source') == 'argv-json':
         return [_verify_again(details, context, unbound)]
     why = ('Name each declared test path as an argv token of verification_command.argv'
-           + (f' (unbound: {", ".join(str(p) for p in unbound)})' if unbound else '') + '.')
+           + (f' (unbound: {", ".join(str(p) for p in unbound)})' if unbound else '')
+           + '; a package __init__.py is also bound by a dotted module or target under that package. The declared argv '
+             'is part of the approved plan, so only an item amendment changes it.')
     entries = _amend_item({**details, 'code': 'argv'}, context, why)
     ctx = _Ctx(context)
     if details.get('source') == 'extend-tests' and ctx.argv and ctx.argv[:2] == ['build', 'extend-tests']:
