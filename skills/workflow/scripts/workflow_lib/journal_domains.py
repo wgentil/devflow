@@ -704,6 +704,9 @@ def _reduce(data, kind, req, version, *, metrics_source_hash=None):
         allow = req.get('interpreter_allow')
         if allow is not None:
             validate_interpreter_allow(allow)
+        if 'expected_config_hash' in req and run.get('hardening_config_hash') != req['expected_config_hash']:
+            raise WorkflowError('STALE_STATE', 'The gate configuration changed after this configure was checked; run it again.',
+                                {'run_id': req['run_id'], 'expected_config_hash': req['expected_config_hash']})
         change = req.get('gate_change')
         if change is not None:
             # Task 27c round 1 M1: the approved change applies only from the configuration it names, once.

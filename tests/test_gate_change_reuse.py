@@ -109,5 +109,31 @@ class GateChangeReuse(unittest.TestCase):
         self.assertTrue(run['human_approvals'][approval_key('gate-change', subject)].get('consumed'))
 
 
+    def test_a_free_configure_checked_before_an_approved_change_is_refused_as_stale(self):
+        # Round 2 R4: two configures checked against A; the approved A->B commits first, then the free one (identical
+        # to A) would put A back without approval. The reducer refuses it as stale state.
+        self.seed()
+        self.assertEqual(self.configure(self.gates(), 'config-1')[0], 0)
+        first = self.run_state()['hardening_config_hash']
+        same = self.configure(self.gates(), 'config-same')
+        self.assertEqual(same[0], 0, same[1])
+        stored = store.read_state(self.root)['operations']['config-same']['payload']['request']
+        self.assertEqual(stored['expected_config_hash'], first)
+        loosened, subject = None, None
+        loosened = {'unit': {'repo_id': 'r', 'command': [str(self.runner)]}}
+        code, error = self.configure(loosened, 'config-2')
+        subject = error['recovery'][0]['inputs']['--input']['subject']
+        self.assertEqual(self.approve(subject)[0], 0)
+        self.assertEqual(self.configure(loosened, 'config-3')[0], 0)
+        state = store.read_state(self.root)
+        with self.assertRaises(store.WorkflowError) as raised:
+            store._apply_event(state, {'operation_id': 'late', 'kind': 'domain.harden.configure',
+                                       'payload': {'request': {**stored}}})
+        self.assertEqual(raised.exception.code, 'STALE_STATE')
+        from workflow_lib.recovery import attach
+        steps = attach('STALE_STATE', raised.exception.details, {'root': str(self.root), 'run_id': 'run',
+                                                                  'argv': ['harden', 'configure', '--root', str(self.root)]})['recovery']
+        self.assertEqual(steps[-1]['argv'][:2], ['harden', 'configure'])
+
 if __name__ == '__main__':
     unittest.main()

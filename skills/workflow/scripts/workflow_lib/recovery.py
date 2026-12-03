@@ -878,7 +878,7 @@ BLOCKER_FIELDS.update({
     'GATE_RUNNER_CHANGED': ('gate_ids',),
     'REVIEW_AUTHORIZATION_BLOCKED': ('run_id',),
     'ADVERSARIAL_REVIEW_BLOCKED': ('package_hash', 'field', 'finding_id'), 'TEST_QUALITY_BLOCKED': ('field', 'item_id', 'run_id'),
-    'EFFECT_BLOCKED': ('policy_hash',), 'FINDING_INDEX_BLOCKED': ('finding_id',), 'EFFECT_POLICY_BLOCKED': ('policy_hash',),
+    'EFFECT_BLOCKED': ('policy_hash',), 'FINDING_INDEX_BLOCKED': ('finding_id',), 'STALE_STATE': ('run_id', 'expected_config_hash'), 'EFFECT_POLICY_BLOCKED': ('policy_hash',),
     'REVIEW_PREPARATION_CHANGED': ('question_ids', 'changed', 'item_id'),
     'REVIEW_DISPATCH_BLOCKED': ('blocker_ids',),
     'HOOK_OUTPUT_OVERFLOW': ('limit',),

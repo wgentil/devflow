@@ -199,13 +199,17 @@ def _require_gate_change_approval(parsed, request, *, reuse=False):
     previous = (state.get('operations') or {}).get(getattr(parsed, 'operation_id', None))
     if previous is not None and previous.get('kind') == 'domain.harden.configure':
         stored = (previous.get('payload') or {}).get('request') or {}
-        if 'gate_change' in stored:  # an exact retry carries the approval its first attempt used
-            request['gate_change'] = stored['gate_change']
+        for key in ('gate_change', 'expected_config_hash'):  # an exact retry carries what its first attempt checked
+            if key in stored:
+                request[key] = stored[key]
         return
     run = state['data'].get('runs', {}).get(run_id) or {}
     old = run.get('hardening_config_hash')
     if enforcement_version(run) is None or not old or not isinstance(request.get('gates'), dict):
         return
+    # Round 2 R4: every configure after the first names the configuration it was checked against; the reducer refuses
+    # it as stale if another configure (an approved change, say) landed in between.
+    request['expected_config_hash'] = old
     new = hardening_config_hash(request['gates'], request.get('interpreter_allow'))
     if new == old:
         return
