@@ -781,7 +781,8 @@ def _verify_again(details, context, unbound):
     ctx = _Ctx(context)
     item = details.get('item_id') if isinstance(details.get('item_id'), str) else ctx.item_id or '<item-id>'
     note = ('Name each declared test path as an argv token of --argv-json, or inside a declared runner configuration '
-            'that is itself an argv token (a package __init__.py is also bound by a dotted module or target under it)' + (f' (unbound: {", ".join(str(p) for p in unbound)})' if unbound else '')
+            'that is itself an argv token (under -m unittest or the shipped v2 runner, a package __init__.py is also bound '
+            'by a positional module, target or .py path under it)' + (f' (unbound: {", ".join(str(p) for p in unbound)})' if unbound else '')
             + '. Keep every --test-path: the binding is not relaxed.')
     argv = list(ctx.argv) if ctx.argv and ctx.argv[:2] == ['build', 'verify'] else None
     old = None
@@ -792,17 +793,28 @@ def _verify_again(details, context, unbound):
             old = None
     if isinstance(old, list) and old and all(isinstance(a, str) for a in old):
         argv[argv.index('--argv-json') + 1] = json.dumps(old + [str(p) for p in unbound if p not in old])
-        operation = ctx.op('verify-bound', item)
-        if '--operation-id' in argv[:-1]:
+        # Review M7: the fresh ID carries the refused one, so a second refusal never offers the same journaled ID.
+        refused = argv[argv.index('--operation-id') + 1] if '--operation-id' in argv[:-1] else None
+        operation = ctx.op('verify-bound', refused or item)
+        if refused is not None:
             argv[argv.index('--operation-id') + 1] = operation
         else:
             argv += ['--operation-id', operation]
+        if '--phase' in argv[:-1] and argv[argv.index('--phase') + 1] == 'green':
+            # A GREEN must use its RED's argv: the extended argv needs a new RED first, never a changed GREEN.
+            argv[argv.index('--phase') + 1] = 'red'
+            for flag in ('--red-proof-id', '--red-run-id'):
+                while flag in argv[:-1]:
+                    at = argv.index(flag)
+                    del argv[at:at + 2]
+            note += (' A GREEN must use the argv of its RED, so record a new RED with this argv first, then GREEN with '
+                     'the same argv and that RED.')
         return command(argv, {'--argv-json': {'needs': 'the refused argv with each unbound path added',
                                               'unbound_test_paths': [str(p) for p in unbound]}}, note=note)
     return command(['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id,
                     '--phase', 'red', '--argv-json', '<argv.json>',
                     *[part for path in (unbound or ['<test-path>']) for part in ('--test-path', str(path))],
-                    '--target-id', '<target-id>', '--operation-id', ctx.op('verify-bound', item)],
+                    '--target-id', '<target-id>', '--operation-id', ctx.op('verify-bound', ctx.argv and ' '.join(ctx.argv) or item)],
                    {'--argv-json': {'needs': 'the runner argv naming every --test-path',
                                     'unbound_test_paths': [str(p) for p in unbound]},
                     '--phase': {'needs': 'the phase that was refused (red or green)'},
@@ -815,7 +827,8 @@ def _argv_unbound(details, context):
         return [_verify_again(details, context, unbound)]
     why = ('Name each declared test path as an argv token of verification_command.argv'
            + (f' (unbound: {", ".join(str(p) for p in unbound)})' if unbound else '')
-           + '; a package __init__.py is also bound by a dotted module or target under that package. The declared argv '
+           + '; under -m unittest or the shipped v2 runner a package __init__.py is also bound by a positional module, '
+             'target or .py path under it. The declared argv '
              'is part of the approved plan, so only an item amendment changes it.')
     entries = _amend_item({**details, 'code': 'argv'}, context, why)
     ctx = _Ctx(context)
