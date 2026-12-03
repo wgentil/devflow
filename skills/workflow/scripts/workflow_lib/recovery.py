@@ -978,6 +978,37 @@ _item_review_superseded.scope, _item_review_superseded.ids, _item_review_superse
     'review', ('run_id', 'item_id'), False)
 
 
+def _review_input_paths(details, context):
+    """Task 27f G1-b: the same `review package`, its --input-paths-json a placeholder whose input gives the expected
+    ``{repo_id: [paths]}`` shape and the run's repository ids."""
+    ctx = _Ctx(context)
+    known = [str(k) for k in details.get('known_repository_ids') or []]
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) and details['item_id'] else ctx.item_id
+    argv = [str(a) for a in ctx.argv] if ctx.argv and _words_of(ctx.argv)[:2] == ['review', 'package'] else [
+        'review', 'package', '--root', ctx.root, '--run-id', ctx.run_id, '--role', 'item', '--item', item or '<item-id>',
+        '--repositories-json', '<repositories.json>', '--input-paths-json', '<input-paths.json>',
+        '--operation-id', ctx.op('package', item)]
+    argv = [a for a in argv if not a.startswith('--input-paths-json=')]
+    if '--input-paths-json' in argv[:-1]:
+        argv[argv.index('--input-paths-json') + 1] = '<input-paths.json>'
+    else:
+        argv += ['--input-paths-json', '<input-paths.json>']
+    if details.get('reason') == 'item-required' and '--item' not in argv:
+        argv += ['--item', '<item-id>']
+    if details.get('reason') == 'role-not-item' and '--role' in argv[:-1]:
+        argv[argv.index('--role') + 1] = 'item'
+    inputs = {'--input-paths-json': {'schema': 'review-input-paths', 'expected': {'<repo_id>': ['<path>', '...']},
+                                     'known_repository_ids': known,
+                                     'needs': 'a JSON object keyed by repository id, each value the list of paths'}}
+    if details.get('reason') == 'item-required':
+        inputs['--item'] = {'needs': 'the item this scoped review covers'}
+    return [command(argv, inputs, note='--input-paths-json is a JSON object {repo_id: [paths]} for an item review; '
+                                       'repository ids: ' + (', '.join(known) or 'see run status') + '.')]
+
+
+_review_input_paths.scope, _review_input_paths.ids, _review_input_paths.invariant = 'review', ('run_id',), False
+
+
 def _red_evidence_unavailable(details, context):
     """Task 27f G2 side defect 1: no RED shows a behaviour's target failing (multi-item2: the regression test was edited
     into a RED-bound file, so the earlier attempt's RED no longer qualifies). No reviewer output can supply evidence, so
@@ -1221,7 +1252,7 @@ RECOVERY = {
     'FINDING_INDEX_BLOCKED': _finding_index_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status, 'ATTEMPT_ACTIVE': _attempt_active, 'ITEM_INELIGIBLE': _item_ineligible,
-    'ITEM_REVIEW_SUPERSEDED': _item_review_superseded,
+    'ITEM_REVIEW_SUPERSEDED': _item_review_superseded, 'REVIEW_INPUT_PATHS_INVALID': _review_input_paths,
     'ACTIVE_ATTEMPT': _run_status, 'TASK_ATTEMPT_STALE': _run_status, 'FINAL_PROOF_REQUIRED': _run_status,
     'VERIFIED_RESULT_REQUIRED': _run_status,
 }

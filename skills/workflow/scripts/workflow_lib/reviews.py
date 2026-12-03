@@ -144,6 +144,30 @@ def _commit_records(repo: Path, base: str, head: str) -> tuple[list[dict], list[
     return records, unattributed
 
 
+def _require_scoped_input_paths(scope_request, role, item_id, repo_heads) -> None:
+    """Task 27f G1-b (ruling AX2): `--input-paths-json` is an object ``{repo_id: [paths]}`` for an explicit item review.
+    codex1 passed a JSON array; the refusal names the shape and the run's repository ids."""
+    known = sorted(repo_heads)
+    reason = ('item-required' if item_id is None else 'role-not-item' if role != 'item'
+              else 'not-an-object' if not isinstance(scope_request, dict)
+              else 'unknown-repository' if set(scope_request) - set(repo_heads) else None)
+    if reason is None:
+        return
+    kinds = {dict: 'object', list: 'array', str: 'string', bool: 'boolean', int: 'number', float: 'number', type(None): 'null'}
+    details = {'reason': reason, 'received_type': kinds.get(type(scope_request), type(scope_request).__name__),
+               'known_repository_ids': known, 'expected': {'<repo_id>': ['<path>', '...']},
+               **({'item_id': item_id} if item_id else {}), 'role': role}
+    if reason == 'unknown-repository':
+        details['unknown_repository_ids'] = sorted(set(scope_request) - set(repo_heads))
+    text = {'item-required': 'scoped input paths need an explicit --item',
+            'role-not-item': 'scoped input paths apply only to an item review (--role item)',
+            'not-an-object': 'scoped input paths are a JSON object {repo_id: [paths]}, not a JSON ' + details['received_type'],
+            'unknown-repository': 'scoped input paths name unknown repository ids '
+                                  + ', '.join(details.get('unknown_repository_ids', []))}[reason]
+    raise WorkflowError('REVIEW_INPUT_PATHS_INVALID', '--input-paths-json: ' + text + '; known repository ids: '
+                        + (', '.join(known) or 'none') + '.', details)
+
+
 def prepare_review(run: dict, role: str, repo_heads: dict,
                    prior_findings: list[dict] | None = None, item_id: str | None = None,
                    input_paths: dict | None = None) -> dict:
@@ -172,8 +196,7 @@ def prepare_review(run: dict, role: str, repo_heads: dict,
             raise ValueError('Explicit item review requires a completed item with recorded attempt.')
     scope_request = input_paths
     if scope_request is not None:
-        if item_id is None or role != 'item' or not isinstance(scope_request,dict) or set(scope_request)-set(repo_heads):
-            raise ValueError('Scoped input paths require an explicit item and known repository IDs.')
+        _require_scoped_input_paths(scope_request, role, item_id, repo_heads)
         from .review_inputs import capture_review_inputs, item_scope_complete
     repositories = {}
     review_inputs=[]
