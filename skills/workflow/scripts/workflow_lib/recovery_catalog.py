@@ -744,7 +744,6 @@ register({
     'EXECUTION_INTERRUPTED': steps(rerun({'--operation-id': {'needs': 'a new operation ID: the interrupted execution is kept, and fresh evidence needs a new one'}})),
     'PIN_OWNER_ACTIVE': steps(step(['state', 'pins', '--root', '$root'], {}, 'A reservation still has a live OS owner: stop or reconcile that worker first.', then=None),
                               step(['state', 'pins', '--root', '$root', '--reconcile', '--operation-id', '$op:pins', '--actor-id', '<actor-id>'], {'--actor-id': ACTOR}, 'Reconcile once the owner has stopped.', then='rerun')),
-    'REVIEWER_ROLE_IDENTITY_CONFLICT': steps(rerun({'--actor-id': {'needs': 'the reviewer actor the role already established in this run'}})),
     'PROPOSAL_VERSION_REQUIRED': steps(step(['enforcement', 'propose-protected-change', '--root', '$root', '--input', '<proposal.json>', '--operation-id', '$op:protected-propose'],
                                             {'--input': {'schema': 'protected-change-proposal', 'proposal_version': 2, 'run_id': '$run_id'}}, 'New protected-change proposals carry proposal_version 2.', then='rerun')),
 }, scope='review')

@@ -194,18 +194,26 @@ SCOPE_FIELDS=('role','package_hash','item_id','host')
 REVIEW_ROLES=('item','branch','pr','acceptance')
 
 
-def reviewer_identity(run_id,scope,invocation_id):
+def reviewer_identity(run_id,scope,invocation_id,established=None):
     """The binding, session and actor ids of a DevFlow-created reviewer binding: deterministic, so a re-dispatch of the
-    same invocation finds the same binding and a new invocation gets its own session (never HOST_CONFLICT), under the
-    same reviewer actor for that run, scope and perspective."""
+    same invocation finds the same binding and a new invocation gets its own session (never HOST_CONFLICT).
+
+    Task 27c F4: the actor is the one the run already established for this role and perspective (``established``),
+    else one derived from the run, role and perspective only, never the package or item, so a re-review after a package
+    change and every item's reviewer of that perspective record under the one actor `review record` allows."""
     key=digest({'run_id':run_id,'role':scope['role'],'item_id':scope.get('item_id'),'package_hash':scope['package_hash'],
                 'perspective':scope.get('perspective'),'invocation_id':invocation_id})
     tag=scope['role']+('-'+scope['perspective'] if scope.get('perspective') else '')
-    # AP3: the actor is stable per run, scope and perspective; the binding and session are per invocation.
-    actor=digest({'run_id':run_id,'role':scope['role'],'item_id':scope.get('item_id'),'package_hash':scope['package_hash'],
-                  'perspective':scope.get('perspective')})
+    actor=digest({'run_id':run_id,'role':scope['role'],'perspective':scope.get('perspective')})
     return {'binding_id':'devflow-review-'+tag+'-'+key[:16],'session_id':'devflow-dispatch-'+key[:32],
-            'actor_id':'devflow-reviewer-'+tag+'-'+actor[:12]}
+            'actor_id':established or 'devflow-reviewer-'+tag+'-'+actor[:12]}
+
+
+def established_reviewer(subject,role,perspective):
+    """The actor `review record` already bound to this role (and perspective) in the run, else None."""
+    from .store import reviewer_actor_key
+    if role=='pr':return None
+    return (subject.get('actors') or {}).get(reviewer_actor_key(subject,role,perspective))
 
 
 def need_field(ok,message,field):
@@ -252,6 +260,7 @@ def ensure_reviewer_binding(root,request,operation_id):
         state=read_host(root,request=view,run_id=run_id,operation_id=operation_id);data=state['data']
         subject=data.get('runs',{}).get(run_id)
         need(isinstance(subject,dict),'Review request names an unknown run.')
+        ids=reviewer_identity(run_id,scope,request['invocation_id'],established_reviewer(subject,scope['role'],scope.get('perspective')))
         existing=data.get('host_bindings',{}).get(ids['binding_id'])
         if existing:
             need(existing.get('created_by')==CREATED_BY and existing.get('run_id')==run_id
@@ -313,6 +322,14 @@ def _dispatch_workflow_review(root,request,operation_id):
         return {**cached,**({'next_action':'inspect-review-receipt-and-reconcile-if-uncertain'} if cached.get('status')!='allow' else {}),'replayed':True}
     binding=validate_binding(data,binding['binding_id'],request.get('revision'))
     need(binding.get('role')!='implementer' and request.get('perspective')==binding.get('perspective'),'Bind the explicit perspective to its independent reviewer.')
+    # Task 27c F4: the record-time rule (one reviewer actor per role and perspective per run), checked before any effect.
+    from .store import require_reviewer_role_identity
+    try:
+        require_reviewer_role_identity(subject,{'role':str(binding.get('role','')).removesuffix('-reviewer'),
+            'perspective':binding.get('perspective'),'actor_id':binding.get('actor_id')})
+    except WorkflowError as exc:
+        exc.details={**(exc.details or {}),'binding_id':binding['binding_id'],'derived':binding.get('created_by')==CREATED_BY}
+        raise
     authorization_hash = request.get('review_authorization_hash')
     scope = ({'role': 'acceptance'} if binding.get('role') == 'acceptance-reviewer'
              else specialist_scope(subject,binding))

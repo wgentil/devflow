@@ -311,6 +311,16 @@ def _stale_binding(details, context):
     return _attach_binding(details, context)
 
 
+def _role_identity_conflict(details, context):
+    """Task 27c F4: a reviewer binding whose actor is not the role's established one. Dispatch again by reviewer scope
+    (no binding_id) under a new invocation_id: DevFlow derives a binding for the established actor. Never a host attach,
+    and never the refused actor."""
+    return _dispatch_rerun({'invocation_id': {'new': True, 'needs': 'a new invocation_id'},
+                            'binding_id': {'omit': True, 'needs': 'the reviewer scope instead: role, package_hash, perspective, and item_id for an item'}},
+                           context, 'Dispatch again by reviewer scope under a new invocation_id; DevFlow binds the reviewer actor this role '
+                                    'and perspective already established in the run, so no hand-attached reviewer is needed.')
+
+
 def _review_model_blocked(details, context):
     """A dispatch input that misses a reviewer scope field names it (review I3); other refusals keep the catalog recovery."""
     field = details.get('field')
@@ -749,6 +759,7 @@ RECOVERY = {
     'LOCATOR_MISSING': _reattach, 'LOCATOR_ROOT_MISMATCH': _reattach, 'LOCATOR_BINDING_MISMATCH': _reattach,
     'PROJECT_BINDING_MISMATCH': _reattach, 'TASK_MAPPING_UNAVAILABLE': _reattach, 'STALE_BINDING': _stale_binding,
     'REVIEW_MODEL_BLOCKED': _review_model_blocked,
+    'REVIEWER_ROLE_IDENTITY_CONFLICT': _role_identity_conflict,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status,
     'ACTIVE_ATTEMPT': _run_status, 'TASK_ATTEMPT_STALE': _run_status, 'FINAL_PROOF_REQUIRED': _run_status,
@@ -779,7 +790,7 @@ BLOCKER_FIELDS.update({
     'VERIFICATION_DECLARATION_MISSING': ('item_id',), 'ENV_ALLOW_INVALID': ('item_id',),
     'VERIFY_INTERPRETER_FORBIDDEN': ('item_id',), 'REUSE_RUN_CONFIG_UNAVAILABLE': ('run_id',), 'ACTOR_REQUIRED': ('run_id',),
     'WORKER_BACKEND_CHANGED': ('host',), 'BACKEND_PIN_SUPERSEDED': ('host',),
-    'TEST_EXTENSION_BLOCKED': ('item_id',), 'STALE_BINDING': ('binding_id',), 'REVIEW_MODEL_BLOCKED': ('field',), 'GATE_ENV_NOT_ALLOWED': ('names',), 'CONTEXT_SECTION_UNAVAILABLE': ('heading',),
+    'TEST_EXTENSION_BLOCKED': ('item_id',), 'STALE_BINDING': ('binding_id',), 'REVIEWER_ROLE_IDENTITY_CONFLICT': ('role', 'perspective'), 'REVIEW_MODEL_BLOCKED': ('field',), 'GATE_ENV_NOT_ALLOWED': ('names',), 'CONTEXT_SECTION_UNAVAILABLE': ('heading',),
     'CONTEXT_BUDGET_EXCEEDED': ('artifact_id',), 'DOCUMENT_APPROVAL_REQUIRED': ('repo_id', 'path'),
     'HOOK_REFERENCE_INVALID': ('field',), 'HUMAN_APPROVAL_INVALID': ('subject_hash',), 'HUMAN_APPROVAL_REQUIRED': ('subject_hash',),
     'ISSUE_POLICY_SELECTION_REQUIRED': ('operation_id', 'sequence'), 'SETTINGS_INVALID': ('field', 'path'),
@@ -789,7 +800,8 @@ BLOCKER_FIELD_PREFIX = {'gate_ids': 'gate-runner', 'gate_id': 'gate', 'changed_p
                         'item_id': 'item', 'run_id': 'run', 'unbound_test_paths': 'test-path', 'host': 'host', 'limit': 'limit',
                         'names': 'env', 'heading': 'heading', 'artifact_id': 'artifact', 'repo_id': 'repository',
                         'operation_id': 'operation', 'sequence': 'sequence', 'subject_hash': 'subject', 'binding_id': 'binding',
-                        'question_ids': 'question', 'changed': 'binding-changed'}
+                        'question_ids': 'question', 'changed': 'binding-changed',
+                        'role': 'role', 'perspective': 'perspective'}
 
 SCOPES = {'SPEC_NOT_APPROVED': 'spec', 'SPEC_APPROVAL_STALE': 'spec', 'PLAN_STALE': 'plan', 'BINDING_DETACHED': 'binding',
           'TEST_INTEGRITY_BLOCKED': 'test-integrity', 'PROTECTED_CHANGE_BLOCKED': 'protected-change',

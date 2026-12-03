@@ -65,6 +65,26 @@ def proof_binding_difference(proof, contract, expected, observation, integrity):
     return None
 
 
+def reviewer_actor_key(run: dict, role: str, perspective=None) -> str:
+    """The run's `actors` key of a reviewer: one per role, and per perspective under enforcement v1."""
+    from .action_policy import enforcement_version
+    return role + (("_" + perspective) if enforcement_version(run) == 1 and perspective else "") + "_reviewer"
+
+
+def require_reviewer_role_identity(run: dict, review: dict) -> None:
+    """One reviewer actor per role (and perspective) per run; a PR review is exempt. `review record` applies it, and
+    `review dispatch` applies it before it launches anything (task 27c F4)."""
+    if review.get("role") == "pr":
+        return
+    key = reviewer_actor_key(run, review["role"], review.get("perspective"))
+    established = (run.get("actors") or {}).get(key)
+    if established and established != review.get("actor_id"):
+        raise WorkflowError("REVIEWER_ROLE_IDENTITY_CONFLICT",
+            f"Use the established {review['role']} reviewer actor {established} with a genuinely separate invocation; one actor is bound per role per run.",
+            {"role": review["role"], **({"perspective": review["perspective"]} if review.get("perspective") else {}),
+             "established_actor": established, "refused_actor": review.get("actor_id")})
+
+
 def _apply_event(state: dict, event: dict, *, metrics_source_hash=None, replay=False) -> None:
     """Materialize original facts under an explicit historical policy context.
 
@@ -521,13 +541,11 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
             try:validate_review_contract(run,review)
             except ValueError as exc:raise WorkflowError('INVALID_EVENT',str(exc)) from exc
         actors = run.setdefault("actors", {})
-        reviewer_key = review["role"] + (("_"+review["perspective"]) if enforcement_version(run)==1 and review.get("perspective") else "") + "_reviewer"
+        reviewer_key = reviewer_actor_key(run, review["role"], review.get("perspective"))
         if (review.get("actor_id") in run.get("implementer_actors", []) or review.get("actor_id") == actors.get("implementer")
                 or any(key != reviewer_key and actor == review.get("actor_id") for key, actor in actors.items())):
             raise WorkflowError("INVALID_EVENT", "reviewer actor is not independent for this role")
-        if reviewer_key in actors and actors[reviewer_key] != review.get('actor_id') and review['role'] != 'pr':
-            raise WorkflowError('REVIEWER_ROLE_IDENTITY_CONFLICT',
-                f"Use the established {review['role']} reviewer actor {actors[reviewer_key]} with a genuinely separate invocation; one actor is bound per role per run.")
+        require_reviewer_role_identity(run, review)
         actors[reviewer_key] = review["actor_id"]
         if review['role'] == 'pr' and sorted(review.get('reviewed_files', [])) != package.get('changed_files'):
             raise WorkflowError('INVALID_EVENT', 'PR review must cover every changed file')

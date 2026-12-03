@@ -114,8 +114,10 @@ for an item), the `invocation_id`, a bounded `prompt`, a known finite
 reviewer binding itself, atomically, under the run's current reviewer
 authorization (the one recorded, or the `review_authorization_hash` named; its
 host unless `host` is given). The binding and session ids are derived from the
-run, scope, perspective and invocation, the actor id from the run, scope and
-perspective only (one stable reviewer actor per perspective), and the binding is marked
+run, scope, perspective and invocation. The actor id is the reviewer actor the run
+already bound to that role and perspective when one is recorded, else one derived from the run, role and perspective
+only (never the package or item), so a re-review after a package change and every item's reviewer of that
+perspective record under the one actor `review record` allows. The binding is marked
 `created_by: devflow-dispatch`; the result names it in `reviewer_binding`, whose
 `actor_id` is the one `review record` takes. It passes the same attach checks as
 a host-attached one and grants nothing more: independence comes from the dispatch
@@ -127,7 +129,10 @@ and a new invocation gets a binding and session of its own, so no `HOST_CONFLICT
 arises. A scope field that is missing is refused with `REVIEW_MODEL_BLOCKED` naming
 it (`field`), and a derived binding found detached is refused with `STALE_BINDING`
 (`derived: true`); both recoveries rerun `review dispatch` (the second under a new
-`invocation_id`), never `host attach`. A `host attach` file cannot set
+`invocation_id`), never `host attach`. A binding whose actor is not the role's established one (an older derived
+binding, or a hand-attached reviewer) is refused with `REVIEWER_ROLE_IDENTITY_CONFLICT` before any worker starts or
+effect attempt is spent; its recovery, there and at `review record`, is a new dispatch by reviewer scope under a new
+`invocation_id`. A `host attach` file cannot set
 `created_by` or `created_for_invocation`: the CLI drops them. Input naming an
 attached `binding_id` and `revision` instead keeps working. An explicit `diagnostic: true` permits inspection of
 missing prerequisites; it never grants a passing assessment. Ordinary requirement
