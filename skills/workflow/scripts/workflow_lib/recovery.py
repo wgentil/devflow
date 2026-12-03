@@ -625,6 +625,35 @@ def _run_status(details, context):
     return [command(['run', 'status', '--root', ctx.root, '--run-id', ctx.run_id], {})]
 
 
+def _attempt_active(details, context):
+    """Task 27e M1-F2: a refusal that names the run's active attempt is cured by finishing that attempt (its GREEN, then
+    `run result`), then running the refused command again. Nothing here discards it: the active attempt holds an issued
+    item's work. A refusal that does not name it keeps the catalog recovery."""
+    token = details.get('active_attempt')
+    if not isinstance(token, str) or not token:
+        return recovery_catalog.CATALOG['ATTEMPT_ACTIVE'](details, context)
+    ctx = _Ctx(context)
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) and details['item_id'] else 'the active item'
+    mode = ' ' + details['mode'] if isinstance(details.get('mode'), str) and details['mode'] else ''
+    result = ['run', 'result', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', token, '--result', '<result.json>',
+              '--operation-id', ctx.op('result', item)]
+    green = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', token, '--argv-json',
+             '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>', '--phase', 'green',
+             '--red-proof-id', '<red-proof-id>', '--red-run-id', ctx.run_id, '--operation-id', ctx.op('green', item)]
+    return [command(green, {'--argv-json': {'schema': 'verify-argv'}, '--test-path': {'from': 'the approved item contract of ' + item},
+                            '--target-id': {'from': 'the approved item contract of ' + item},
+                            '--red-proof-id': {'from': 'the retained RED proof of ' + item}},
+                    then=result,
+                    note=f'Attempt {token} of {item}{mode} is still active, and a run has one active attempt. Finish it: '
+                         'record its GREEN (or, if a worker is still running it, wait for the worker to finish). Work on one '
+                         'item at a time: reverify, GREEN, result, then the next item.'),
+            command(result, {'--result': {'needs': 'outcome passed with the GREEN proof id as verifier_proof_id'}},
+                    then=ctx.rerun(), note=f'Record the result of {item}, then run the refused command again.')]
+
+
+_attempt_active.scope, _attempt_active.ids, _attempt_active.invariant = 'run', (), False  # the catalog entry's blocker ids
+
+
 def _repair_status(details, context):
     ctx = _Ctx(context)
     return [command(['repair', 'status', '--root', ctx.root, '--run-id', ctx.run_id], {})]
@@ -972,7 +1001,7 @@ RECOVERY = {
     'TEST_QUALITY_BLOCKED': _test_quality_blocked,
     'FINDING_INDEX_BLOCKED': _finding_index_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
-    'REPAIR_LEASE_ACTIVE': _repair_status,
+    'REPAIR_LEASE_ACTIVE': _repair_status, 'ATTEMPT_ACTIVE': _attempt_active,
     'ACTIVE_ATTEMPT': _run_status, 'TASK_ATTEMPT_STALE': _run_status, 'FINAL_PROOF_REQUIRED': _run_status,
     'VERIFIED_RESULT_REQUIRED': _run_status,
 }

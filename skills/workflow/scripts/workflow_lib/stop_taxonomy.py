@@ -199,8 +199,30 @@ def record_stop(root: Path, stop: dict) -> dict:
 
 # -- matching a printed recovery ----------------------------------------------------------------------------------
 
+GLOBAL_OPTIONS = ('--binding-id', '--binding-revision')  # run.build_parser's options before the command, one value each
+
+
+def _command_argv(argv) -> list:
+    """``argv`` without the parser's leading global options (task 27e M1-F2): a binding-prefixed command is matched on its
+    command words, never on the binding's values."""
+    tokens = [str(a) for a in argv or []]
+    while tokens:
+        if tokens[0] in GLOBAL_OPTIONS:
+            tokens = tokens[2:]
+        elif tokens[0].split('=', 1)[0] in GLOBAL_OPTIONS and '=' in tokens[0]:
+            tokens = tokens[1:]
+        else:
+            break
+    return tokens
+
+
+def _plain(argv) -> tuple:
+    """The command's words: every token of ``_command_argv`` that is not a flag."""
+    return tuple(t for t in _command_argv(argv) if not t.startswith('-'))
+
+
 def _words(argv) -> tuple:
-    return tuple(t for t in (str(a) for a in argv or []) if not t.startswith('-'))[:2]
+    return _plain(argv)[:2]
 
 
 def _is_human_decision(entry: dict, extra: frozenset = frozenset()) -> bool:
@@ -209,7 +231,7 @@ def _is_human_decision(entry: dict, extra: frozenset = frozenset()) -> bool:
     argv = entry.get('argv')
     if not isinstance(argv, list):
         return False
-    three = tuple(t for t in (str(a) for a in argv) if not t.startswith('-'))[:3]
+    three = _plain(argv)[:3]
     return _words(argv) in (HUMAN_COMMANDS | extra) or three in HUMAN_COMMANDS_3
 
 
@@ -220,7 +242,7 @@ def _succeeded(entry: dict) -> bool:
 def _read_only(argv) -> bool:
     if _words(argv)[:1] == ('build',):  # build verify records evidence
         return False
-    return any(word in READ_ONLY for word in [str(a) for a in (argv or [])[:4]] if not word.startswith('-'))
+    return any(word in READ_ONLY for word in _command_argv(argv)[:4] if not word.startswith('-'))
 
 
 def _chain(entry: dict) -> list:
@@ -289,7 +311,7 @@ def always_defect(stop: dict, entries: list, later: list) -> bool:
 def _path(argv) -> tuple:
     """The CLI command path: every word before the first flag."""
     words = []
-    for token in (str(a) for a in argv or []):
+    for token in _command_argv(argv):
         if token.startswith('-'):
             break
         words.append(token)
@@ -437,12 +459,12 @@ def _related_decisions(stop: dict, entries: list):
     by_words = {w: kind for kind, commands in DECISION_COMMANDS.items() for w in commands}
     for entry in entries:
         if entry.get('kind') == 'command' and isinstance(entry.get('argv'), list):
-            plain = tuple(t for t in (str(a) for a in entry['argv']) if not t.startswith('-'))
+            plain = _plain(entry['argv'])
             for named in (plain[:2], plain[:3]):
                 if named in by_words and (named in HUMAN_COMMANDS or named in HUMAN_COMMANDS_3 or named == ('review', 'authorize-model')):
                     kinds.add(by_words[named])
     words = {w for kind in kinds for w in DECISION_COMMANDS.get(kind, ())}
-    words |= {tuple(t for t in (str(a) for a in e.get('argv') or []) if not t.startswith('-'))[:n]
+    words |= {_plain(e.get('argv'))[:n]
               for e in entries if e.get('kind') == 'human-decision' for n in (2, 3)}
     return kinds, words
 
@@ -453,7 +475,7 @@ def _breaks_hook_chain(entry: dict, kinds: set, words: set) -> bool:
     argv = entry.get('argv')
     if not isinstance(argv, list):
         return False
-    plain = tuple(t for t in (str(a) for a in argv) if not t.startswith('-'))
+    plain = _plain(argv)
     return plain[:2] in words or plain[:3] in words
 
 
