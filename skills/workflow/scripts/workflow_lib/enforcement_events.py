@@ -210,7 +210,8 @@ def apply_enforcement(subject: dict, action: str, record: dict, *, journal: bool
                 or set(previous) - {'max_probe_attempts'} != set(policy) - {'max_probe_attempts'}
                 or any(policy.get(key, 0) < previous.get(key, 0) for key in set(previous) | set(policy))
                 or policy == previous):
-            raise WorkflowError('EFFECT_POLICY_BLOCKED', 'Approve an exact monotonic extension after workers are reconciled; spending and clock cannot reset.')
+            raise WorkflowError('EFFECT_POLICY_BLOCKED', 'Approve an exact monotonic extension after workers are reconciled; spending and clock cannot reset.',
+                                {'policy_hash': digest(previous)})
         updated.setdefault('effect_policy_extensions', []).append(deepcopy(record))
         updated['effect_policy'] = deepcopy(policy)
         return updated

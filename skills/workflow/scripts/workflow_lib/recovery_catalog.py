@@ -535,6 +535,16 @@ EFFECT_LIMITS = ['enforcement', 'configure-effects', '--root', '$root', '--input
 EFFECT_LIMITS_INPUT = {'--input': {'schema': 'configure-effects', 'run_id': '$run_id',
                                    'needs': 'max_attempts, max_estimated_cost, max_elapsed_ms (finite) and the person\'s '
                                             'authorization {approved: true, actor_id, reason}'}}
+EXTEND_EFFECTS = ['enforcement', 'extend-effects', '--root', '$root', '--input', '<effect-extension.json>',
+                  '--operation-id', '$op:extend-effects']
+# Task 27c round 1 I1: an exhausted limit is raised only by the person, through an exact monotonic extension.
+_EFFECT_EXTENSION = ask('effect-limits-extension-approval', EXTEND_EFFECTS,
+                        {'--input': {'schema': 'effect-policy-extension', 'run_id': '$run_id', 'previous_policy_hash': '{policy_hash}',
+                                     'needs': 'the new policy (every limit at least its current value) and the person\'s '
+                                              'authorization {approved: true, actor_id, reason, provenance {kind: user-message, ref}}'}},
+                        'An effect limit of this run is used up. Raising it is the person\'s decision: they approve an exact '
+                        'monotonic extension of the current policy, after active workers are reconciled. Do not choose limits for them.',
+                        then='rerun')
 _EFFECT_STATE = ENF('effect-transition', 'effect-transition', 'Move the blocking effect reservation to a recorded state.')
 _EFFECT_LIMITS = ask('effect-limits-approval', EFFECT_LIMITS, EFFECT_LIMITS_INPUT,
                      'The run has no finite effect limits. Configuring them is a per-run human approval: the person '
@@ -545,6 +555,8 @@ def effect_blocked(details, context):
     """Missing effect limits are a human configuration (configure-effects); an active worker on the same exclusive scope
     is waited for (task 27c F7); any other block is a reservation state."""
     ctx = _Ctx(context)
+    if details.get('reason') == 'EFFECT_LIMIT_EXHAUSTED':
+        return [_build(_EFFECT_EXTENSION, {'policy_hash': '<current-policy-hash>', **details}, ctx)]
     if details.get('reason') == 'SCOPE_ACTIVE':
         return [_build(step(STATUS, {}, 'Another worker holds this exclusive scope (perspectives of one package share it): '
                             'wait until it finishes, or follow its dispatch; never move the reservation of a live worker.', then=None),
@@ -586,7 +598,7 @@ register({
                      'needs': 'for each repository without one: repo_id, the protected paths and the person\'s exact authorization '
                               '{approved: true, actor_id, reason, inventory_hash, governing_digest}'}},
         'Each repository of an enforced run needs a protected inventory the person authorizes; an agent cannot give it.', then='rerun')),
-    'EFFECT_POLICY_BLOCKED': steps(ENF('extend-effects', 'effect-policy-extension', 'Approve an exact monotonic extension after workers are reconciled.')),
+    'EFFECT_POLICY_BLOCKED': steps(_EFFECT_EXTENSION),
     'TRANSPORT_RECEIPT_REQUIRED': steps(step(['host', 'model-reconcile', '--root', '$root', '--operation-id', '$op:reconcile', '--file', '<reconcile.json>'],
                                              {'--file': {'schema': 'model-reconciliation'}}, 'A bound worker completion is recorded by its transport adapter, not by a generic event.', then='rerun')),
     'FINDING_CLOSURE_BLOCKED': steps(step(['build', 'verify', '--root', '$root', '--run-id', '$run_id', '--attempt-id', '$attempt_id', '--argv-json', '<test-argv.json>',

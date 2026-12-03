@@ -13,9 +13,11 @@ exactly one class.
   (`WAIVER_PROVENANCE_REQUIRED`, `WAIVER_INDEPENDENCE_REQUIRED`, `WAIVER_SEVERITY_FORBIDDEN`), protected-change
   approval, a run-scoped limit override, an enforced-run amend-item approval and delivery. Tampered release files, a
   release refresh and a reached repair limit are also human, but outside that list: a report that holds one fails.
-  Four more decisions are human and counted, though outside the pinned ten: the governing-inventory authorization
+  Five more decisions are human and counted, though outside the pinned ten: the governing-inventory authorization
   (`protection-inventory-approval`, `PROTECTION_INVENTORY_BLOCKED` or `PROTECTION_INVENTORY_REQUIRED`), the effect-limits configuration
-  (`effect-limits-approval`, `EFFECT_BLOCKED` for missing limits), a reviewer question answer
+  (`effect-limits-approval`, `EFFECT_BLOCKED` for missing limits), the extension of a used-up effect limit
+  (`effect-limits-extension-approval`, `enforcement extend-effects`: `EFFECT_BLOCKED` for an exhausted limit and
+  `EFFECT_POLICY_BLOCKED`, each naming the current `policy_hash`), a reviewer question answer
   (`reviewer-question-answer`, `BUSINESS_CLARIFICATION_REQUIRED`) and, on an enforced run, a gate change after the run's
   first `harden configure` (`gate-change-approval`, `HUMAN_APPROVAL_REQUIRED` with approval kind `gate-change`, bound to
   the run and the old and new `config_hash`; an identical configuration and a `--reuse-run-config` that changes only runner identities need none). A dispatch with no recorded reviewer authorization
@@ -95,7 +97,7 @@ with its class and code, counts human approvals per item, and passes only for a 
   are `run-restart` defects; with one they are listed under `deviations`.
 - Human approvals are the journal's decision records, counted once each under the record's own item. Run-level
   decisions (specification, governing-document approval, reviewer authorization, governing-inventory authorization,
-  effect-limits configuration, limit override, gate change and delivery) count under `(run)`.
+  effect-limits configuration and extension, limit override, gate change and delivery) count under `(run)`.
 - Task 27 checks: pre-flight and argument-parse refusals are never recorded, so scan the transcript for them; the
   approval limits need `"*"` and `"(run)"`.
 - Matching (AI1). A decision record carries its kind, subject (the finding, question, repository, observation or
@@ -116,7 +118,7 @@ with its class and code, counts human approvals per item, and passes only for a 
   without that authority is material for the RED/GREEN contract and RED freshness (AL3, AL5), as before AL3. Two records collapse only when
   they are the same journal event. An unanswered question in a delivered run is a defect. `(run)` is 3 plus one for each
   protected repository, plus 1 for the effect limits (and one for each later change), plus any governing-document
-  approvals, limit overrides, gate-change approvals and item-less per-item decisions the run declares.
+  approvals, limit overrides, gate-change approvals, effect-limit extensions and item-less per-item decisions the run declares.
 - Delivery approvals are derived, not recorded: each successful `delivery record` (else `pr complete`, never both for one
   outcome) is one `delivery-approval` under `(run)`, marked `evidence: derived-from-delivery-record`, never a defect.
   The operator confirms in the transcript that a person chose the delivery outcome before that call.

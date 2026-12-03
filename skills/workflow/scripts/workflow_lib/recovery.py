@@ -22,7 +22,7 @@ DECISIONS = frozenset({'specification-approval', 'reviewer-authorization', 'exte
                        'limit-override-approval', 'amend-item-approval', 'delivery-approval',
                        'restore-release-files', 'release-refresh-approval', 'document-approval',
                        'protection-inventory-approval', 'effect-limits-approval', 'reviewer-question-answer',
-                       'repair-limit-reached', 'gate-change-approval'})
+                       'repair-limit-reached', 'gate-change-approval', 'effect-limits-extension-approval'})
 APPROVAL_DECISIONS = {'limit-override': 'limit-override-approval', 'amend-item': 'amend-item-approval',
                       'gate-change': 'gate-change-approval'}
 ACTOR_NEEDS = ('your own actor id (the id this agent records for itself), for example the id this session '
@@ -848,6 +848,7 @@ BLOCKER_FIELDS.update({
     'GATE_RUNNER_CHANGED': ('gate_ids',),
     'REVIEW_AUTHORIZATION_BLOCKED': ('run_id',),
     'ADVERSARIAL_REVIEW_BLOCKED': ('package_hash', 'field'), 'TEST_QUALITY_BLOCKED': ('field', 'item_id', 'run_id'),
+    'EFFECT_BLOCKED': ('policy_hash',), 'EFFECT_POLICY_BLOCKED': ('policy_hash',),
     'REVIEW_PREPARATION_CHANGED': ('question_ids', 'changed', 'item_id'),
     'REVIEW_DISPATCH_BLOCKED': ('blocker_ids',),
     'HOOK_OUTPUT_OVERFLOW': ('limit',),

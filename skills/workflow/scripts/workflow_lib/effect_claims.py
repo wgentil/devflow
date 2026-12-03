@@ -57,10 +57,10 @@ def claim_effect(subject: dict, request: dict) -> dict:
     kind = request.get('effect_kind', 'work')
     _require(kind in {'work', 'probe'}, 'Known effect attempt category required.')
     limit = policy.get('max_probe_attempts', 0) if kind == 'probe' else policy['max_attempts']
-    _require(type(limit) is int and sum(row.get('effect_kind', 'work') == kind for row in effects.values()) < limit, kind + ' attempt limit reached.', EXHAUSTED)
-    _require(sum(max(row['estimated_cost'], row.get('observed_cost', 0)) for row in effects.values()) + cost <= policy['max_estimated_cost'], 'Cost reservation limit reached.', EXHAUSTED)
-    _require(sum(row.get('observed_cost', 0) for row in effects.values()) <= policy['max_estimated_cost'], 'Observed spending limit exceeded.', EXHAUSTED)
-    _require(now - subject.get('effects_started_ms', now) < policy['max_elapsed_ms'], 'Elapsed limit reached.', EXHAUSTED)
+    _require(type(limit) is int and sum(row.get('effect_kind', 'work') == kind for row in effects.values()) < limit, kind + ' attempt limit reached.', {**EXHAUSTED, 'policy_hash': digest(policy)})
+    _require(sum(max(row['estimated_cost'], row.get('observed_cost', 0)) for row in effects.values()) + cost <= policy['max_estimated_cost'], 'Cost reservation limit reached.', {**EXHAUSTED, 'policy_hash': digest(policy)})
+    _require(sum(row.get('observed_cost', 0) for row in effects.values()) <= policy['max_estimated_cost'], 'Observed spending limit exceeded.', {**EXHAUSTED, 'policy_hash': digest(policy)})
+    _require(now - subject.get('effects_started_ms', now) < policy['max_elapsed_ms'], 'Elapsed limit reached.', {**EXHAUSTED, 'policy_hash': digest(policy)})
     _require(not any(row['scope'] == request['scope'] and row['status'] not in {'completed', 'failed', 'reconciled'}
                      for row in effects.values()), 'Scope has an active or uncertain worker.',
              {'reason': 'SCOPE_ACTIVE', 'blocker_ids': [SCOPE_ACTIVE_BLOCKER]})

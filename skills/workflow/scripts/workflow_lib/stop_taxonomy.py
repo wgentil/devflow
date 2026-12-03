@@ -75,6 +75,8 @@ EXTRA_APPROVALS: dict[str, frozenset[str]] = {
     'reviewer-authorization': frozenset({'NO_VALIDATED_PERMITTED_MODEL'}),
     # Task 27c F8: a gate configuration after the run's first one, with another config_hash (`run approve`, kind gate-change).
     'gate-change-approval': frozenset({'HUMAN_APPROVAL_REQUIRED'}),
+    # Task 27c round 1 I1: raising a used-up effect limit (`enforcement extend-effects`).
+    'effect-limits-extension-approval': frozenset({'EFFECT_BLOCKED', 'EFFECT_POLICY_BLOCKED'}),
 }
 APPROVAL_KINDS = {'limit-override-approval': 'limit-override', 'amend-item-approval': 'amend-item',
                   'gate-change-approval': 'gate-change'}
@@ -87,13 +89,14 @@ READ_ONLY = frozenset({'status', 'inspect', 'list', 'show', 'verify'})
 HUMAN_COMMANDS = frozenset({('spec', 'approve'), ('run', 'approve'), ('document', 'approve'),
                             ('run', 'waive-finding'), ('run', 'resolve-finding'),
                             ('enforcement', 'protect-inventory'), ('enforcement', 'configure-effects'),
+                            ('enforcement', 'extend-effects'),
                             ('enforcement', 'answer')})
 HUMAN_COMMANDS_3 = frozenset({('build', 'test-change', 'approve')})
 APPROVAL_CODES = frozenset({'HUMAN_APPROVAL_REQUIRED', 'HUMAN_APPROVAL_INVALID'})
 SPECIFIC_CODES = frozenset().union(*HUMAN_APPROVALS.values()) - {'HUMAN_APPROVAL_REQUIRED'}
 # Decisions that belong to the run, not to one item; their approvals count under '(run)'.
 RUN_LEVEL = frozenset({'specification-approval', 'document-approval', 'reviewer-authorization', 'limit-override-approval',
-                       'delivery-approval', 'protection-inventory-approval', 'effect-limits-approval', 'gate-change-approval', 'restore-release-files', 'release-refresh-approval', 'repair-limit-reached'})
+                       'delivery-approval', 'protection-inventory-approval', 'effect-limits-approval', 'gate-change-approval', 'effect-limits-extension-approval', 'restore-release-files', 'release-refresh-approval', 'repair-limit-reached'})
 WAIVER_GROUP = {'waiver-independence': 'waiver-provenance', 'waiver-severity': 'waiver-provenance'}
 PLACEHOLDER = re.compile(r'^<[^<>\s]+>$')
 SECRET_FLAG = re.compile(r'(token|secret|password|passwd|credential|api-?key)', re.IGNORECASE)
@@ -419,6 +422,7 @@ DECISION_COMMANDS = {
     'waiver-severity': (('run', 'waive-finding'),), 'protected-change-approval': (('build', 'test-change', 'approve'),),
     'limit-override-approval': (('run', 'approve'),), 'amend-item-approval': (('run', 'approve'),),
     'gate-change-approval': (('run', 'approve'),),
+    'effect-limits-extension-approval': (('enforcement', 'extend-effects'),),
     'protection-inventory-approval': (('enforcement', 'protect-inventory'),),
     'effect-limits-approval': (('enforcement', 'configure-effects'),), 'reviewer-question-answer': (('enforcement', 'answer'),)}
 
@@ -840,6 +844,10 @@ def journal_records(root: Path, run_id: str) -> list:
             if (isinstance(authorization, dict) and authorization.get('approved') is True and authorization.get('reason')
                     and authorization.get('inventory_hash') and _authority(authorization, provenance=False)):
                 add('protection-inventory-approval', record.get('repo_id') or run_id)
+        elif kind == 'domain.enforcement.extend-effects' and ours:
+            authorization = record.get('authorization')
+            if isinstance(authorization, dict) and authorization.get('approved') is True and authorization.get('reason') and _authority(authorization):
+                add('effect-limits-extension-approval', record.get('previous_policy_hash') or run_id)
         elif kind == 'domain.enforcement.configure-effects' and ours:
             authorization = record.get('authorization')
             if isinstance(authorization, dict) and authorization.get('approved') is True and _authority(authorization, provenance=False):
