@@ -66,6 +66,7 @@ The [project-context guide](../project-context/GUIDE.md) covers setup; the
 
 ```sh
 df run start --root "$CONTROL" --run-id greeting-run --actor-id implementer-1 --operation-id start-greeting
+df harden configure --root "$CONTROL" --input hardening.json --operation-id configure-gates-v1
 df run next --root "$CONTROL" --run-id greeting-run --operation-id next-W1 > next.json
 ATTEMPT=$(python3 -c 'import json; print(json.load(open("next.json"))["attempt_id"])')
 df run status --root "$CONTROL" --run-id greeting-run
@@ -77,16 +78,18 @@ df run inspect --root "$CONTROL" --run-id greeting-run
 `next` issues an attempt token and scoped work package. Save the token for build
 verification and result submission. `brief` reads context without issuing a new
 attempt. `inspect` is the full record; use compact status/brief for routine work.
-Follow implementation, item review, branch review, acceptance, hardening and
-delivery stages. An active attempt must be resolved or abandoned before retrying.
+Configure gates right after `run start`, before the first `run next`: the first
+configure is the agent's own, so choose the gates before any result is known and
+mark review gates `pre_review: true`; a later change needs the person's
+`gate-change` approval. Then follow implementation, item review, branch review,
+acceptance, gate runs and delivery. An active attempt must be resolved or abandoned before retrying.
 
 ## Configured hardening example
 
 Copy `hardening.json` and replace its actor. It declares a real argv array for a
-unit-suite gate (`-B` avoids new bytecode files during verification); add E2E or red-team commands only when those tools exist.
+unit-suite gate (`-B` avoids new bytecode files during verification); add E2E or red-team commands only when those tools exist. It is configured at run start (above); run the gates once the work is accepted.
 
 ```sh
-df harden configure --root "$CONTROL" --input hardening.json --operation-id configure-gates-v1
 df harden gate --root "$CONTROL" --input "$EXAMPLES/gate.json" --operation-id unit-gate-v1
 ```
 

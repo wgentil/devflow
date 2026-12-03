@@ -53,7 +53,9 @@ The bundled runner executes real unittest cases and emits portable JSON; `-B`
 avoids bytecode changes during fingerprint checks. Its JSON has no `failure_phase`, so
 it cannot prove RED on an enforced run: use [test_runner_v2.py](../../docs/examples/test_runner_v2.py)
 there (`devflow-test-report-v2`; a failure is `test-assertion` only when its failing frame is
-the test method, so an assertion in `setUp` or a helper is `setup-or-runtime`). The verbose
+the test method, so an assertion in `setUp` or a helper is `setup-or-runtime`). A runner committed into the
+project (such as `tools/test_runner_v2.py`) is also declared as a `--test-path`, so its bytes are bound between RED
+and GREEN. The verbose
 unittest adapter reads both the 3.10 and 3.11+ id formats but never proves RED. Target IDs follow the runner; the v2 runner's are module paths from the root (`tests.test_x.Class.test_y`), the same as the 3.11+ verbose adapter's. JSON reports use `{"tests":[{"id":"TARGET","outcome":"passed"}]}`; JUnit XML
 is selected with `--report-format junit`. Declare E2E targets the same way when
 the runner emits a supported report; hardening gates accept exit-status commands.
