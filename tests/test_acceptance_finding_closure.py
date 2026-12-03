@@ -84,6 +84,9 @@ class AcceptanceFindingClosure(unittest.TestCase):
         from workflow_lib.gates import gate_status
         self.assertIn('ACC-1', gate_status(self.current, live=False)['blocking_findings'])
         self.correct()
+        before = gate_status(self.current, live=False)
+        self.assertFalse(before['can_advance'])
+        self.assertEqual(before['blocking_findings'], ['ACC-1'])
         from workflow_lib.finding_closure import finding_hash
         finding = next(f for f in self.current['unresolved_findings'] if f['id'] == 'ACC-1')
         review, package = self.record('pass', [], 'acc-2', lambda package: {'closure_dispositions': [{
@@ -95,6 +98,14 @@ class AcceptanceFindingClosure(unittest.TestCase):
         self.close(review['review_id'])
         self.assertEqual(self.acc_status(), 'resolved')
         self.assertEqual(gate_status(self.current, live=False)['blocking_findings'], [])
+        # Round 2 R5: with the finding closed, nothing the finding held back blocks the run any more. The fixture's run
+        # has no delivery evidence, so compare against the same run with the finding never raised.
+        after = gate_status(self.current, live=False)
+        clean = copy.deepcopy(self.current)
+        clean['unresolved_findings'] = [f for f in clean['unresolved_findings'] if f['id'] != 'ACC-1']
+        baseline = gate_status(clean, live=False)
+        self.assertEqual((after['stage'], after['can_advance']), (baseline['stage'], baseline['can_advance']))
+        self.assertNotIn('next_action', after)
 
     def test_a_branch_review_cannot_close_it(self):
         from workflow_lib.reviews import closure_pending
@@ -113,6 +124,45 @@ class AcceptanceFindingClosure(unittest.TestCase):
             self.close('branch-sec')
         self.assertIn('acceptance', str(raised.exception))
         self.assertEqual(self.acc_status(), 'open')
+
+    def disposition(self, role, kind):
+        """A recorded review of ``role`` whose finding_dispositions reject or resolve ACC-1 (round 2 R1)."""
+        from workflow_lib.finding_closure import finding_hash
+        from workflow_lib.finding_index import record_disposition
+        from workflow_lib.implementation_contracts import authority_refs
+        finding = next(f for f in self.current['unresolved_findings'] if f['id'] == 'ACC-1')
+        row = {'id': 'D1', 'finding_id': 'ACC-1', 'disposition': kind, 'finding_hash': finding_hash(finding),
+               'source_identity': self.current['source_identity'], 'reason': 'Not required by the approved rule.',
+               'evidence_refs': ['package:x'], 'authority_refs': sorted(authority_refs(self.current, {}))[:1]}
+        review = {'review_id': role + '-disposer', 'role': role, 'perspective': 'security', 'actor_id': role + '-r',
+                  'invocation_ref': 'x', 'verdict': 'pass', 'package_hash': self.package['package_hash'],
+                  'finding_dispositions': [row], **({'item_id': 'W1'} if role == 'item' else {})}
+        self.current['reviews'].setdefault(role, []).append(review)
+        from unittest import mock
+        with mock.patch('workflow_lib.finding_index._recorded_review', return_value=(review, self.package)):
+            return record_disposition(self.current, {'review_id': review['review_id'], 'disposition_id': 'D1', 'finding_id': 'ACC-1'})
+
+    def test_a_branch_or_item_review_cannot_reject_or_resolve_it(self):
+        self.record('request-changes', [ACC], 'acc-1')
+        for role in ('branch', 'item'):
+            for kind in ('rejected', 'resolved'):
+                with self.subTest(role=role, kind=kind):
+                    with self.assertRaises(WorkflowError) as raised:
+                        self.disposition(role, kind)
+                    if kind == 'rejected':
+                        self.assertEqual(raised.exception.details.get('finding_id'), 'ACC-1')
+                        self.assertIn('acceptance', raised.exception.details.get('rule', ''))
+        self.assertEqual(self.acc_status(), 'open')
+        from workflow_lib.recovery import attach
+        steps = attach(raised.exception.code, raised.exception.details,
+                       {'root': '/c', 'run_id': self.current['id'], 'argv': ['enforcement', 'finding-disposition']})['recovery']
+        self.assertIn('ACC-1', steps[0]['note'])
+        self.assertIn('resolve-finding', steps[0]['note'])
+
+    def test_an_acceptance_review_can_reject_it(self):
+        self.record('request-changes', [ACC], 'acc-1')
+        updated = self.disposition('acceptance', 'rejected')
+        self.assertEqual(next(f for f in updated['unresolved_findings'] if f['id'] == 'ACC-1')['status'], 'rejected')
 
     def test_a_reused_id_for_another_finding_is_refused_naming_it(self):
         self.record('request-changes', [ACC], 'acc-1')

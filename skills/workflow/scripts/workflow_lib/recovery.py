@@ -694,6 +694,20 @@ def _verification_command_undeclared(details, context):
                        'an assertion failure; or keep it and pass such a runner as --argv-json at RED.')
 
 
+def _finding_index_blocked(details, context):
+    """Round 2 R1: a non-acceptance review tried to dispose of an acceptance finding. Only a later acceptance review (on
+    the current source) or the person decides it; other finding-index refusals keep the catalog recovery."""
+    if details.get('review_role') and details.get('finding_id'):
+        ctx = _Ctx(context)
+        return [command(['review', 'dispatch', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<dispatch.json>',
+                         '--operation-id', '<new-operation-id>'],
+                        {'--input': {'schema': 'review-dispatch', 'role': 'acceptance', 'package_hash': '<new acceptance package>'}},
+                        note='Finding ' + str(details['finding_id']) + ' came from acceptance: ' + str(details.get('rule')) +
+                             '. Prepare a new acceptance package and dispatch the acceptance reviewer, or ask the person to '
+                             'decide it (`run resolve-finding`).')]
+    return recovery_catalog.CATALOG['FINDING_INDEX_BLOCKED'](details, context)
+
+
 def _test_quality_blocked(details, context):
     """Task 27c F6: a report rule the test perspective broke names its field; other test-quality refusals keep the catalog."""
     if isinstance(details.get('field'), str) and details['field']:
@@ -841,6 +855,7 @@ RECOVERY = {
     'REVIEWER_ROLE_IDENTITY_CONFLICT': _role_identity_conflict,
     'VERIFICATION_COMMAND_UNDECLARED': _verification_command_undeclared,
     'TEST_QUALITY_BLOCKED': _test_quality_blocked,
+    'FINDING_INDEX_BLOCKED': _finding_index_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status,
     'ACTIVE_ATTEMPT': _run_status, 'TASK_ATTEMPT_STALE': _run_status, 'FINAL_PROOF_REQUIRED': _run_status,
@@ -863,7 +878,7 @@ BLOCKER_FIELDS.update({
     'GATE_RUNNER_CHANGED': ('gate_ids',),
     'REVIEW_AUTHORIZATION_BLOCKED': ('run_id',),
     'ADVERSARIAL_REVIEW_BLOCKED': ('package_hash', 'field', 'finding_id'), 'TEST_QUALITY_BLOCKED': ('field', 'item_id', 'run_id'),
-    'EFFECT_BLOCKED': ('policy_hash',), 'EFFECT_POLICY_BLOCKED': ('policy_hash',),
+    'EFFECT_BLOCKED': ('policy_hash',), 'FINDING_INDEX_BLOCKED': ('finding_id',), 'EFFECT_POLICY_BLOCKED': ('policy_hash',),
     'REVIEW_PREPARATION_CHANGED': ('question_ids', 'changed', 'item_id'),
     'REVIEW_DISPATCH_BLOCKED': ('blocker_ids',),
     'HOOK_OUTPUT_OVERFLOW': ('limit',),

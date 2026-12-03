@@ -194,7 +194,8 @@ again with that rule, since the recorded report must be the reviewer's actual ou
 An acceptance review's findings become open findings (ruling AT1). One closes only through a later acceptance review on
 the current source that returns `resolved` for it in `closure_dispositions` (an acceptance package lists it in
 `closure_required` once a correction is proposed), followed by `close-finding`, or through a person's recorded decision;
-a branch or item review never closes it. A later review that reuses a finding ID for a different finding is refused
+a branch or item review never closes, rejects or defers it (`enforcement finding-disposition` refuses
+`FINDING_INDEX_BLOCKED` naming the `finding_id` and the rule). A later review that reuses a finding ID for a different finding is refused
 naming that `finding_id`, and its recovery dispatches again asking for a new ID. Acceptance findings pass the same named
 shape checks as item findings before they are recorded.
 

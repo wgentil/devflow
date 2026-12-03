@@ -309,7 +309,8 @@ def ingest_report_findings(subject,review):
             if existing.get('status')=='resolved':
                 existing.setdefault('resolution_history',[]).append(deepcopy(existing.get('resolution')))
                 existing.pop('resolution',None);existing.update(status='open',reopened_by=review['review_id'])
-            if deferred:existing.update(status='deferred',disposition_record={**deepcopy(raw['disposition']),'review_id':review['review_id'],'source_identity':subject['source_identity']})
+            from .finding_closure import acceptance_finding  # AT1: only acceptance defers an acceptance finding
+            if deferred and (not acceptance_finding(existing) or review.get('role')=='acceptance'):existing.update(status='deferred',disposition_record={**deepcopy(raw['disposition']),'review_id':review['review_id'],'source_identity':subject['source_identity']})
             continue
         obligations=raw.get('obligations') or [raw['id']]
         need(isinstance(obligations,list) and all(isinstance(v,str) and v for v in obligations),'Every finding needs explicit constituent obligations.')

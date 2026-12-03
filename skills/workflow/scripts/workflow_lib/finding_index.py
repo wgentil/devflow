@@ -9,8 +9,8 @@ SEVERITY={'info':0,'minor':1,'important':2,'critical':3}
 DISPOSED={'resolved','waived','rejected','deferred'}
 
 
-def need(ok,message):
-    if not ok:raise WorkflowError('FINDING_INDEX_BLOCKED',message)
+def need(ok,message,details=None):
+    if not ok:raise WorkflowError('FINDING_INDEX_BLOCKED',message,details)
 
 
 def semantic_finding(finding):
@@ -215,6 +215,13 @@ def record_disposition(subject,record):
     rows=[r for r in review.get('finding_dispositions',[]) if r.get('id')==record.get('disposition_id') and r.get('finding_id')==finding['id']]
     need(len(rows)==1,'Use the exact independently recorded disposition.')
     disposition=rows[0];kind=disposition.get('disposition')
+    from .finding_closure import acceptance_finding
+    # Ruling AT1 (round 2 R1): only a recorded acceptance review on the current source disposes of an acceptance finding;
+    # otherwise a person decides it (run resolve-finding, the waiver rules).
+    need(not acceptance_finding(finding) or review.get('role')=='acceptance',
+         'An acceptance finding is disposed only by a later acceptance review on the current source, or a person\'s decision.',
+         {'finding_id':finding['id'],'review_role':review.get('role'),
+          'rule':'only an acceptance review on the current source, or a person, disposes of an acceptance finding'})
     need(kind in {'rejected','deferred'},'Resolved needs proof-backed closure; waived needs actual user authorization; duplicates retain member obligations.')
     need(disposition.get('finding_hash')==finding_hash(finding) and disposition.get('source_identity')==subject.get('source_identity')
          and disposition.get('reason') and disposition.get('evidence_refs'),'Disposition must bind current original obligations and actual evidence.')
