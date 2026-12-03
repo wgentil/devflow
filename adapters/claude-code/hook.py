@@ -112,21 +112,8 @@ def recovery_text(decision,payload,*,code=None):
     return recovery_parts(decision,payload,code=code)[1]
 
 
-# Internal DevFlow failures: the prompt continues with the diagnostic on stderr only.
-ADVISORY_PROMPT_REASONS=frozenset({'HOOK_OUTPUT_INVALID','HOOK_DEADLINE_EXCEEDED','HOOK_INTERNAL_ERROR'})
-# State the reply to the agent can repair: the prompt continues and the agent receives the advisory with its recovery.
-# Reference, scope, preparation and source-change refusals, corrupt state, unsupported policy and every human-approval
-# refusal still block, as does every TaskCompleted refusal.
-PROMPT_STATE_ADVISORIES=frozenset({'SPEC_NOT_APPROVED','SPEC_APPROVAL_STALE','PLAN_STALE','CONTEXT_BUDGET_EXCEEDED',
-    'BINDING_DETACHED','LOCATOR_BINDING_MISMATCH','PROJECT_BINDING_MISMATCH','HOOK_OUTPUT_OVERFLOW',
-    'RUN_NOT_FOUND','STALE_BINDING','CONTEXT_TASK_MISSING','CONTEXT_STAGE_UNAVAILABLE'})
-
-
-def prompt_advisory(reason,decision):
-    """Whether a returned block is an advisory on a prompt. An action refusal is one only when all it lacks is evidence."""
-    if reason in PROMPT_STATE_ADVISORIES:return True
-    codes=decision.get('reason_codes')
-    return reason=='ACTION_BLOCKED' and isinstance(codes,list) and bool(codes) and all(c=='REQUIRED_EVIDENCE_MISSING' for c in codes)
+# The advisory rule is shared with the stop record (task 27e M1-F3): one rule decides block or advisory.
+from workflow_lib.hook_delivery import ADVISORY_PROMPT_REASONS, PROMPT_STATE_ADVISORIES, prompt_advisory  # noqa: E402,F401
 
 
 def state_advisory(reason,decision,entries,limit):

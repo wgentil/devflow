@@ -18,7 +18,7 @@ def evaluate(project_dir, session_id, event, task_id=None):
     result=_evaluate(project_dir,session_id,event,task_id,notes)
     result=_with_recovery(result,notes['context'])
     if notes.get('advisory') and isinstance(result,dict):result={**result,'advisory':notes['advisory']}
-    _record_stops(result,notes['context'])
+    _record_stops(result,notes['context'],event)
     return result
 
 
@@ -39,18 +39,21 @@ def record_session_stop(project_dir, session_id, reason_code, recovery=None, *, 
     except Exception:pass
 
 
-def _record_stops(result, context):
+def _record_stops(result, context, event=None):
     """AUT-10: a block and an advisory append a stop record to the control root's stops log. Best effort: a hook never
-    fails, blocks or waits on its own telemetry."""
+    fails, blocks or waits on its own telemetry. Task 27e M1-F3: a block the adapter delivers without blocking (every
+    SessionStart, an advisory on a prompt) is recorded with kind ``advisory``; every row names its hook event."""
     try:
         from pathlib import Path
         if not isinstance(result,dict) or not context.get('root') or not Path(context['root']).is_dir():return  # never create a root
         from .stop_taxonomy import record_stop
-        base={'source':'hook','run_id':context.get('run_id'),'binding_id':context.get('binding_id')}
+        base={'source':'hook','run_id':context.get('run_id'),'binding_id':context.get('binding_id'),'event':event}
         if result.get('status')=='block':
             recovery=result.get('recovery')
             from .stop_taxonomy import stop_subject
-            record_stop(Path(context['root']),{**base,'reason_code':result.get('reason_code') or 'HOST_CHECK_FAILED',
+            from .hook_delivery import delivered_as_block
+            record_stop(Path(context['root']),{**base,'kind':None if delivered_as_block(event,result) else 'advisory',
+                'reason_code':result.get('reason_code') or 'HOST_CHECK_FAILED',
                 'recovery':recovery if isinstance(recovery,list) else [],'subject':stop_subject(result,[]) or None})
         if result.get('advisory'):
             record_stop(Path(context['root']),{**base,'kind':'advisory','reason_code':'SETTINGS_ADVISORY','recovery':[]})
