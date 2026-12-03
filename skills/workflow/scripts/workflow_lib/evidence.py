@@ -138,7 +138,9 @@ def _report(stdout: str, stderr: str = "", report_format: str = "json", red_proo
             match = re.match(r"^(\S+) \(([^)]+)\) \.\.\. (ok|FAIL|ERROR|skipped(?: .*)?)$", line.strip())
             if match:
                 name, cls, status = match.groups()
-                result[f"{cls}.{name}"] = ("passed" if status == "ok" else "failed" if status == "FAIL"
+                # Python 3.11+ prints the full test id in the parenthesis; 3.10 and earlier print the class only.
+                test_id = cls if cls == name or cls.endswith("." + name) else f"{cls}.{name}"
+                result[test_id] = ("passed" if status == "ok" else "failed" if status == "FAIL"
                                            else "error" if status == "ERROR" else "skipped")
         if result:
             return result

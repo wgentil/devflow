@@ -50,9 +50,11 @@ and log references. A nonzero exit by itself is not RED; declared targets must
 actually fail. GREEN requires every declared target to pass and a stable repo.
 The argv names each test path; see [verification](REFERENCE.md#verification-and-rework) for argv binding.
 The bundled runner executes real unittest cases and emits portable JSON; `-B`
-avoids bytecode changes during fingerprint checks. The verbose unittest adapter
-requires output matching its supported text format; target IDs can vary by Python
-version, so JSON is recommended for this example. JSON reports use `{"tests":[{"id":"TARGET","outcome":"passed"}]}`; JUnit XML
+avoids bytecode changes during fingerprint checks. Its JSON has no `failure_phase`, so
+it cannot prove RED on an enforced run: use [test_runner_v2.py](../../docs/examples/test_runner_v2.py)
+there (`devflow-test-report-v2`; a failure is `test-assertion` only when its failing frame is
+the test method, so an assertion in `setUp` or a helper is `setup-or-runtime`). The verbose
+unittest adapter reads both the 3.10 and 3.11+ id formats but never proves RED. JSON reports use `{"tests":[{"id":"TARGET","outcome":"passed"}]}`; JUnit XML
 is selected with `--report-format junit`. Declare E2E targets the same way when
 the runner emits a supported report; hardening gates accept exit-status commands.
 

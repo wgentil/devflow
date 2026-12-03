@@ -21,7 +21,7 @@ human approval, independent review, provider receipt or authoritative price.
 | [pr-review-human-question.json](pr-review-human-question.json) | PR human decision | Replace the package, paths and owner; each option needs a consequence |
 | [pr-rework-direction.json](pr-rework-direction.json) | Extra PR correction round | Replace the review and independent human identity after two automatic rounds |
 | [plan.json](plan.json) | plan-work | Replace specification hash; register app repository |
-| [greeting.py](greeting.py), [test_greeting.py](test_greeting.py), [test_runner.py](test_runner.py) | build-work | Put test in tests/; start with a failing implementation for RED |
+| [greeting.py](greeting.py), [test_greeting.py](test_greeting.py), [test_runner.py](test_runner.py), [test_runner_v2.py](test_runner_v2.py) | build-work | Put test in tests/; start with a failing implementation for RED |
 | [review-report.json](review-report.json), [acceptance.json](acceptance.json) | review-work | Actual independent report, package hash and changed-source citations |
 | [ux-review-report.md](ux-review-report.md) | ux-reviewer | Illustrative findings, requirement gap, and coverage limits |
 | [profile.json](profile.json) | ingest | Python source filter; choose explicit scope paths |
@@ -46,7 +46,7 @@ must describe the actual participants and sessions.
 The test runner is a minimal example for ordinary unittest methods. Subtests,
 expected failures and advanced custom runners need an adapter that emits the
 complete supported outcome records for their actual cases; don't treat omissions
-as GREEN. Run it with `python3 -B test_runner.py` from the application root.
+as GREEN. Run it with `python3 -B test_runner.py` from the application root. On an enforced run use `python3 -B test_runner_v2.py tests/test_greeting.py`, which emits `devflow-test-report-v2` with `failure_phase` so RED can prove an assertion failure.
 
 Host templates: [attachment](host-attach.json), [task mapping](host-task.json) and
 [handoff preparation](host-handoff.json). The agent fills actual host/session/task,
