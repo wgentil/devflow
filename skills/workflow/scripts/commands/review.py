@@ -254,7 +254,13 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         request={'run_id':parsed.run_id}
         request['authorization' if parsed.review_command=='adopt' else 'record']=record
         action={'adopt':'review-adopt','assess-risk':'review-risk','contract':'implementation-contract','rationale':'fix-rationale'}[parsed.review_command]
-        return commit(parsed,'domain.enforcement.'+action,request)
+        receipt=commit(parsed,'domain.enforcement.'+action,request)
+        if parsed.review_command=='contract':
+            from workflow_lib.implementation_contracts import contract_advisories
+            advisories=contract_advisories(read_current(root,run_id=parsed.run_id)['data'].get('runs',{}).get(parsed.run_id),
+                                           record,{'root':str(root),'run_id':parsed.run_id})
+            if advisories:receipt={**receipt,'advisories':advisories}
+        return receipt
     state = read_command(root, parsed, family='review')
     run = state["data"].get("runs", {}).get(parsed.run_id)
     if not run:

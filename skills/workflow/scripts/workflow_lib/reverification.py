@@ -9,11 +9,11 @@ def validate_reverification(run: dict, item_id: str) -> None:
     require(run.get('status') == 'active','RUN_NOT_ACTIVE','Only active undelivered runs can be reverified.')
     active=run.get('active_attempt')
     if active:  # task 27e M1-F2: one active attempt per run; the refusal names it, so the recovery can finish it
-        active=active if isinstance(active,dict) else {}
-        details={key:value for key,value in (('active_attempt',active.get('token')),('item_id',active.get('item_id')),
-                 ('mode',active.get('mode')),('requested_item_id',item_id)) if isinstance(value,str) and value}
-        raise WorkflowError('ATTEMPT_ACTIVE','Finish the active attempt'+(f" of {details['item_id']}" if details.get('item_id') else '')
-                            +' first (GREEN, then run result), then reverify the next item: one item at a time.',details)
+        from .runs import attempt_active_refusal
+        owner=active.get('item_id') if isinstance(active,dict) else None
+        raise attempt_active_refusal(run,'Finish the active attempt'+(f' of {owner}' if isinstance(owner,str) and owner else '')
+                                     +' first (GREEN, then run result), then reverify the next item: one item at a time.',
+                                     requested_item_id=item_id)
     require(not any(row.get('status') == 'running' for row in run.get('native_invocations',{}).values()),
             'NATIVE_INVOCATION_ACTIVE','Stop or reconcile running workers before reverification.')
     require(not any(row.get('status') == 'claimed' for row in run.get('repair_cycles',[])),

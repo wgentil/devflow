@@ -637,6 +637,12 @@ def _attempt_active(details, context):
     mode = ' ' + details['mode'] if isinstance(details.get('mode'), str) and details['mode'] else ''
     result = ['run', 'result', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', token, '--result', '<result.json>',
               '--operation-id', ctx.op('result', item)]
+    if details.get('command') == 'retry':  # a retry follows a recorded result: record this attempt's, then retry
+        return [command(result, {'--result': {'needs': 'outcome failed or blocked (with what failed) if this attempt cannot '
+                                                       'pass; passed with its GREEN proof id as verifier_proof_id if it did'}},
+                        then=ctx.rerun(),
+                        note=f'Attempt {token} of {item}{mode} is still active, and `run retry` issues a new attempt only '
+                             'after the last one has a result. Record its result, then retry.')]
     green = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', token, '--argv-json',
              '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>', '--phase', 'green',
              '--red-proof-id', '<red-proof-id>', '--red-run-id', ctx.run_id, '--operation-id', ctx.op('green', item)]
@@ -811,6 +817,16 @@ def _contract_targets(details, context, contract_argv, why):
     return [extend, disposition]
 
 
+def contract_target_advice(details, context, why):
+    """Ruling AV1/AV3: the two honest fixes for neighbouring targets outside the item's own verifier, each ending in a
+    renewed `review contract` (used by the record-time refusal and by the `review contract` receipt advisory)."""
+    ctx = _Ctx(context)
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) and details['item_id'] else None
+    renew = ['review', 'contract', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<contract.json>',
+             '--operation-id', ctx.op('contract-renew', item)]
+    return _contract_targets(details, context, renew, why)
+
+
 def _contract_blocked(details, context):
     """Task 27e: the {run_id, record} envelope is cured by the same command with the bare record; other refusals keep
     the catalog."""
@@ -843,13 +859,10 @@ def _test_quality_blocked(details, context):
     """Task 27c F6: a report rule the test perspective broke names its field; other test-quality refusals keep the catalog.
     Task 27e M1-F1: a refusal the contract causes (its neighbouring targets) is cured by the contract, never a redispatch."""
     if details.get('reason') == 'CONTRACT_TARGET_UNVERIFIED':
-        ctx = _Ctx(context)
-        item = details.get('item_id') if isinstance(details.get('item_id'), str) and details['item_id'] else None
-        renew = ['review', 'contract', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<contract.json>',
-                 '--operation-id', ctx.op('contract-renew', item)]
-        return _contract_targets(details, context, renew,
-                                 'No reviewer report can pass: the contract names neighbouring targets this item\'s own '
-                                 'verification does not run. Renew the contract (then prepare and review a new package).')
+        return contract_target_advice(details, context,
+                                      'No reviewer report can pass: the contract names neighbouring targets this item\'s '
+                                      'own verification does not run. Renew the contract (then prepare and review a new '
+                                      'package).')
     if isinstance(details.get('field'), str) and details['field']:
         return recovery_catalog.report_field_redispatch(details, context)
     return recovery_catalog.CATALOG['TEST_QUALITY_BLOCKED'](details, context)

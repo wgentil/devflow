@@ -63,11 +63,22 @@ def historical_run_base(state: dict, run_id: str, plan: dict) -> dict:
     }
 
 
+def attempt_active_refusal(run: dict, message: str, **extra) -> WorkflowError:
+    """Task 27e M1-F2: an ATTEMPT_ACTIVE refusal names the run's active attempt (token, item, mode), so its recovery can
+    finish that attempt rather than discard it. A run has one active attempt; the rule itself is unchanged."""
+    active = run.get("active_attempt") if isinstance(run.get("active_attempt"), dict) else {}
+    details = {key: value for key, value in (("active_attempt", active.get("token")), ("item_id", active.get("item_id")),
+                                              ("mode", active.get("mode")), *extra.items())
+               if isinstance(value, str) and value}
+    return WorkflowError("ATTEMPT_ACTIVE", message, details)
+
+
 def validate_attempt_eligibility(run: dict, item_id: str) -> None:
     if run.get("status") != "active":
         raise WorkflowError("RUN_NOT_ACTIVE", "run is not active")
     if run.get("active_attempt") is not None:
-        raise WorkflowError("ATTEMPT_ACTIVE", "finish or abandon the active attempt first")
+        raise attempt_active_refusal(run, "finish the active attempt first (GREEN, then run result)",
+                                     requested_item_id=item_id if isinstance(item_id, str) else None)
     if item_id not in run["items"]:
         raise WorkflowError("WORK_ITEM_NOT_FOUND", f"unknown work item {item_id}")
     completed = {key for key, value in run["items"].items() if value["status"] == "complete"}

@@ -816,10 +816,10 @@ def main(argv: list[str] | None = None) -> int:
                     if not item_id or not run["items"].get(item_id, {}).get("attempts"):
                         raise WorkflowError("NO_PREVIOUS_ATTEMPT", "retry requires a prior attempt for the item")
                     last = run["items"][item_id]["attempts"][-1]
-                    if last["status"] == "active":
-                        raise WorkflowError("ATTEMPT_ACTIVE", "abandon the active attempt before retrying")
-                    if run.get("active_attempt"):
-                        raise WorkflowError("ATTEMPT_ACTIVE", "finish or abandon the active attempt first")
+                    if last["status"] == "active" or run.get("active_attempt"):
+                        from workflow_lib.runs import attempt_active_refusal  # task 27e: name it; its result comes first
+                        raise attempt_active_refusal(run, "record the active attempt's result before retrying",
+                                                     command="retry", requested_item_id=item_id)
                 elif run.get("active_attempt"):
                     result = _run_brief(run, [run["active_attempt"]["item_id"]], parsed.max_bytes, root=root,state=state)
                 if not run.get("active_attempt"):
