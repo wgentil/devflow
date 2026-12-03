@@ -11,3 +11,34 @@ def report_text(output):
         return output
     match = _FENCE.match(output.strip())
     return match.group(1) if match else output
+
+
+def receipt_report(root, run: dict, invocation_id) -> dict:
+    """Task 27d W4-F3: the reviewer's report, read by DevFlow from the dispatch receipt's own output_ref.
+
+    The blob must be the exact content-addressed object the receipt names. Exactly one outer code fence is removed: the
+    rule the seal applied at dispatch (AUT-8), so prose or a second fence stays unparseable. The host never handles the
+    bytes, and the report is still compared with the seal when it is recorded."""
+    import json
+    from .native_runtime import _message_blob
+    from .store import WorkflowError
+    receipt = (run.get('model_receipts') or {}).get(invocation_id) if isinstance(invocation_id, str) else None
+    scope = receipt.get('scope') if isinstance(receipt, dict) and isinstance(receipt.get('scope'), dict) else {}
+
+    def refuse(message, reason):
+        raise WorkflowError('ADVERSARIAL_REVIEW_BLOCKED', message, {
+            'reason': reason,
+            **{key: scope[key] for key in ('perspective', 'package_hash') if scope.get(key)}})
+    if not isinstance(invocation_id, str) or not invocation_id:
+        refuse('--report-from-receipt needs --model-invocation-id naming the dispatch receipt.', 'RECEIPT_REQUIRED')
+    if not isinstance(receipt, dict) or not receipt.get('output_ref'):
+        refuse(f'Receipt {invocation_id} holds no reviewer output to record.', 'RECEIPT_REQUIRED')
+    text = _message_blob(root, receipt['output_ref']).decode('utf-8', 'replace')
+    try:
+        report = json.loads(report_text(text))
+    except ValueError:
+        report = None
+    if not isinstance(report, dict):
+        refuse(f'The output of receipt {invocation_id} is not one JSON report (raw, or inside exactly one code fence).',
+               'OUTPUT_NOT_REPORT')
+    return report
