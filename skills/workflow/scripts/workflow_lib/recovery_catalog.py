@@ -310,7 +310,13 @@ register({
     'VERIFICATION_STALE': steps(step(['run', 'reverify', '--root', '$root', '--run-id', '$run_id', '--item', '$item_id',
                                       '--operation-id', '$op:reverify'], {}, 'Declared inputs changed after GREEN: verify the item again.', then='rerun')),
     'VERIFICATION_PROOF_MISMATCH': steps(rerun({'--attempt-id': {'needs': 'an active attempt of a code work item; code test evidence applies to code items only'}})),
-    'RED_REUSE_MISMATCH': steps(RED, rerun({'--red-proof-id': {'needs': 'omit it unless the phase is green'}})),
+    # Round 2 R2: the same honest next step as the contract-mismatch recovery (recovery._reuse_red).
+    'RED_REUSE_MISMATCH': steps(step(VERIFY_BASE + ['--phase', 'red', '--operation-id', '$op:red'], VERIFY_INPUTS,
+                                     'The named RED does not match the current test contract. Record a fresh RED only on '
+                                     'source that genuinely fails the changed tests (a behaviour the code still lacks). '
+                                     'Never restore or revert older code to make a test fail; if the code already meets the '
+                                     'changed tests, report it to the person.', then='rerun'),
+                                rerun({'--red-proof-id': {'needs': 'omit it unless the phase is green'}})),
     'REVERIFICATION_UNSUPPORTED': steps(step(['run', 'next', '--root', '$root', '--run-id', '$run_id', '--item', '$item_id',
                                               '--operation-id', '$op:next'], {}, 'This item cannot be reverified: work it again from a new attempt.', then='rerun')),
 }, scope='run')
