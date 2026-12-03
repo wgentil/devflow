@@ -14,7 +14,8 @@ from workflow_lib.recovery import RECOVERY, recovery_for
 
 # The closed dispatch path: dispatch's own checks, the route it selects, native invoke, and the receipt reducers.
 SCANNED = {
-    'review_dispatch': ['select_review_route', 'resolve_workflow_review', '_dispatch_workflow_review'],
+    'review_dispatch': ['select_review_route', 'resolve_workflow_review', '_dispatch_workflow_review',
+                        'unsealed_report_block'],  # task 27f G5: a completed review with no report
     'model_policy': ['resolve_profile', 'check_model_receipt', 'check_declared_receipt'],
     'review_authorizations': ['resolve_authorized_review'],
     'native_runtime': ['invoke'],

@@ -28,7 +28,7 @@ def fence(report):
 
 
 class ReportFromReceipt(unittest.TestCase):
-    def acceptance(self, output_of):
+    def acceptance(self, output_of, status='allow'):
         """A controlled acceptance dispatched with the reviewer output ``output_of(report)``: (root, report, receipt)."""
         from workflow_lib.adversarial_reviews import review_input_id
         from workflow_lib.reviews import prepare_review
@@ -72,7 +72,7 @@ class ReportFromReceipt(unittest.TestCase):
         with patch('workflow_lib.native_runtime.policy', return_value=policy), \
                 patch('workflow_lib.native_runtime.CodexBackend', return_value=backend):
             receipt = dispatch_workflow_review(root, request, 'acceptance-dispatch')
-        self.assertEqual(receipt['status'], 'allow', receipt)
+        self.assertEqual(receipt['status'], status, receipt)
         return report, receipt
 
     def write(self, value, name='cli-input.json'):
@@ -123,7 +123,9 @@ class ReportFromReceipt(unittest.TestCase):
         self.assertEqual(store.read_state(self.root)['data']['runs']['run'].get('reviews', {}).get('acceptance', []), [])
 
     def test_output_with_trailing_prose_is_not_a_report_from_the_receipt(self):
-        _, receipt = self.acceptance(lambda report: fence(report) + '\nLet me know if you need more.')
+        # Task 27f G5/W5-F2 (ruling AX6): dispatch itself now reports output that is no report as a redispatch block.
+        _, receipt = self.acceptance(lambda report: fence(report) + '\nLet me know if you need more.', status='block')
+        self.assertEqual(receipt['reason'], 'OUTPUT_NOT_REPORT')
         code, error = self.record(receipt, '--report-from-receipt')
         self.assertNotEqual(code, 0, error)
         self.assertEqual(store.read_state(self.root)['data']['runs']['run'].get('reviews', {}).get('acceptance', []), [])

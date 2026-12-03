@@ -331,7 +331,7 @@ def _dispatch_workflow_review(root,request,operation_id):
         if prior.get('status')=='running':raise WorkflowError('NATIVE_INVOCATION_ACTIVE','Inspect and reconcile the stopped worker; never relaunch an uncertain specialist.')
         cached=subject['model_receipts'][request['invocation_id']]
         inspect_agent_messages(root,cached)
-        return unsealed_report_block({**cached,**({'next_action':'inspect-review-receipt-and-reconcile-if-uncertain'} if cached.get('status')!='allow' else {}),'replayed':True},request)
+        return unsealed_report_block({**cached,**({'next_action':'inspect-review-receipt-and-reconcile-if-uncertain'} if cached.get('status')!='allow' else {}),'replayed':True},request,root)
     binding=validate_binding(data,binding['binding_id'],request.get('revision'))
     need(binding.get('role')!='implementer' and request.get('perspective')==binding.get('perspective'),'Bind the explicit perspective to its independent reviewer.')
     _require_package_current(subject,{'role':str(binding.get('role','')).removesuffix('-reviewer'),
@@ -378,15 +378,30 @@ def _dispatch_workflow_review(root,request,operation_id):
     result=invoke(root,native_request,operation_id)
     inspect_agent_messages(root,result)
     if result.get('status')!='allow':return {**result,'next_action':'inspect-review-receipt-and-reconcile-if-uncertain'}
-    return unsealed_report_block(result,request)
+    return unsealed_report_block(result,request,root)
 
 
-def unsealed_report_block(result,request):
-    """Task 27f G5/W5-F2 (ruling AX6): a completed review whose output the seal could not read as a report
-    (``review_report_hash`` None: prose around the JSON, a second fence) is no report, so dispatch says so now instead of
-    ok. The receipt is unchanged; the outcome is a block whose recovery redispatches under a new invocation id."""
+def _not_a_report(root,result):
+    """The receipt's output is not one JSON object under the seal's one-fence rule (prose around it, a second fence).
+    A JSON report whose fields are wrong is a report: `review record` names its fields."""
+    import json
+    from .native_runtime import _message_blob
+    from .review_report_text import report_text
+    try:
+        text=_message_blob(root,result['output_ref']).decode('utf-8','replace')
+        value=json.loads(report_text(text))
+    except (KeyError,TypeError,OSError,ValueError,WorkflowError):
+        return isinstance(result.get('output_ref'),str)
+    return not isinstance(value,dict)
+
+
+def unsealed_report_block(result,request,root):
+    """Task 27f G5/W5-F2 (ruling AX6): a completed review whose output the seal could not read (``review_report_hash``
+    None) and that is not one JSON report at all (prose around the JSON, a second fence) is no report, so dispatch says so
+    now instead of ok. The receipt is unchanged; the outcome is a block whose recovery redispatches under a new
+    invocation id."""
     if not (isinstance(result,dict) and result.get('status')=='allow' and 'review_report_hash' in result
-            and result['review_report_hash'] is None):
+            and result['review_report_hash'] is None and result.get('output_ref') and _not_a_report(root,result)):
         return result
     request=request if isinstance(request,dict) else {}
     return {**result,'status':'block','reason_code':'ADVERSARIAL_REVIEW_BLOCKED','reason':'OUTPUT_NOT_REPORT',

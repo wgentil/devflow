@@ -397,14 +397,12 @@ def report_contract(role=None):
         'findings_required':['id','severity','path','line','evidence_refs','failure_scenario','impact','requested_correction OR question'],
         'pass_findings':'Only nonmandatory minor/info findings with disposition status deferred and an explicit reason.',
         'test_perspective':{'test_oracles':{'shape':RECORD_SHAPE,'record_fields':list(TEST_ORACLE_FIELDS),
-                'meaning':'Actual linked RED/GREEN IDs, locked input hashes, targets, independent authority and failure relevance. '
-                    'Copy item_id, green_proof_id, red_proof_id, input_hashes, target_ids, clarification_binding and authority_refs '
-                    'exactly from the package oracle_expectations row of the item: target_ids is the full contract target set, '
-                    'not the failing subset. Add failure_relevance and rationale. On a verdict other than pass, omit test_oracles.'},
+                'meaning':'Copy each package oracle_expectations row exactly (target_ids is the full target set, not the '
+                    'failing subset) and add failure_relevance and rationale. Omit test_oracles unless the verdict is pass.'},
             'test_quality':{'contract_binding':'Required: adversarial_bindings.inputs.contract_hash','limitations':'Explicit array.',
                 'oracle_kind':{'allowed':list(ORACLE_KINDS),'value':'where the expected value comes from; never the implementation output'},
                 'requested_tests':'A test you ask for in a finding may be added without its own RED when the code already meets it; it comes back to your perspective: resolve the finding only when the added test covers it.',
-                'behaviors':'Every contract behavior with id/item_id, authority_refs, independently justified oracle_kind/oracle_rationale, assertions (target_id/input_path/assertion_ref), and incorrect_behaviors (text/failure_relevance/red_proof_id/green_proof_id/target_ids). Each incorrect_behaviors[].target_ids may cite only targets that this behavior\'s assertions assert. When the package has red_evidence, each incorrect_behaviors[].red_proof_id is one of that behavior\'s qualifying_red_ids (a retained RED of an earlier attempt counts while its bound test files and runner are unchanged).'}},
+                'behaviors':'Every contract behavior with id/item_id, authority_refs, independently justified oracle_kind/oracle_rationale, assertions (target_id/input_path/assertion_ref), and incorrect_behaviors (text/failure_relevance/red_proof_id/green_proof_id/target_ids). Each incorrect_behaviors[].target_ids may cite only targets that this behavior\'s assertions assert. With red_evidence in the package, cite one of the behavior\'s qualifying_red_ids.'}},
         'finding_lineage':{'finding_equivalences':'id, member_ids, exact finding_hashes, source_identity, same_failure (trigger/observed/expected), same_correction, reason, evidence_refs.',
             'finding_partitions':'id, canonical_id, groups covering every original member exactly once, exact finding_hashes, source_identity, reason, evidence_refs.',
             'finding_dispositions':'id, finding_id, exact finding_hash, source_identity, disposition rejected/deferred, reason, evidence_refs and approved authority_refs for rejection; no model waiver or unproved resolution.'},
