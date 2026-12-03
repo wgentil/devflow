@@ -64,13 +64,13 @@ def validate_test_pair(red: dict, green: dict, contract: dict, *, require_review
 
 
 def _extension_field(extension: dict, recorded) -> dict:
-    """Task 27c F3: a new contract binds the extension's content, so a renewed extension with the same content (after
-    reverification, say) still matches an earlier RED. A proof recorded before carries the per-attempt
-    ``test_extension_hash`` and replays in that form."""
-    if isinstance(recorded, dict) and 'test_extension_hash' in recorded:
+    """Task 27c F3: ``test_extension_hash`` of a new contract is the extension's content hash, so a renewed extension
+    with the same content (after reverification, say) still matches an earlier RED. A proof recorded before carries the
+    extension's per-attempt ``extension_hash`` there and replays in that form."""
+    if isinstance(recorded, dict) and recorded.get('test_extension_hash') == extension['extension_hash']:
         return {'test_extension_hash': extension['extension_hash']}
     from .test_extensions import extension_content_hash
-    return {'test_extension_content_hash': extension_content_hash(extension)}
+    return {'test_extension_hash': extension_content_hash(extension)}
 
 
 def verification_integrity_contract(subject: dict, item: dict, input_hashes: dict, targets: list[str], argv: list[str], report_format: str, input_bindings: dict | None = None, protection_receipts: dict | None = None, *, recorded: dict | None = None) -> dict:

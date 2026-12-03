@@ -73,8 +73,8 @@ class RedReuseAfterReverify(unittest.TestCase):
         reds = [p for p in self.h.run_state()['verification_proofs'].values() if p.get('phase') == 'RED']
         self.assertEqual([p['id'] for p in reds], [red['id']], 'no new RED')
         contract = green['integrity']['contract']
-        self.assertIn('test_extension_content_hash', contract)
-        self.assertNotIn('test_extension_hash', contract)
+        from workflow_lib.test_extensions import extension_content_hash
+        self.assertEqual(contract['test_extension_hash'], extension_content_hash(self.h.run_state()['test_extensions']['W1']))
 
     def test_a_changed_extension_still_needs_a_red(self):
         red, token = self.walkthrough3()
@@ -122,13 +122,15 @@ class RedReuseAfterReverify(unittest.TestCase):
         item = run['plan']['work_items'][0]
         contract = red['integrity']['contract']
         extension = run['test_extensions']['W1']
-        legacy = {k: v for k, v in contract.items() if k != 'test_extension_content_hash'}
-        legacy['test_extension_hash'] = extension['extension_hash']
+        legacy = {**contract, 'test_extension_hash': extension['extension_hash']}
         replayed = verification_integrity_contract(run, item, contract['input_hashes'], contract['targets'], contract['tool'],
                                                    contract['report_format'], contract['input_bindings'],
                                                    red.get('protection_receipts'), recorded=legacy)
         self.assertEqual(replayed.get('test_extension_hash'), extension['extension_hash'])
-        self.assertNotIn('test_extension_content_hash', replayed)
+        fresh = verification_integrity_contract(run, item, contract['input_hashes'], contract['targets'], contract['tool'],
+                                                contract['report_format'], contract['input_bindings'],
+                                                red.get('protection_receipts'), recorded=contract)
+        self.assertEqual(fresh['test_extension_hash'], contract['test_extension_hash'])
 
 
 if __name__ == '__main__':

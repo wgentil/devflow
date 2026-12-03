@@ -105,10 +105,8 @@ def _worker(subject,cycle):
 
 def _bound_extension(contract,extension):
     """The proof's contract names this extension: by content (task 27c F3), or by the per-attempt hash it carried before."""
-    if 'test_extension_content_hash' in contract:
-        from .test_extensions import extension_content_hash
-        return contract['test_extension_content_hash']==extension_content_hash(extension)
-    return contract.get('test_extension_hash')==extension.get('extension_hash')
+    from .test_extensions import extension_content_hash
+    return contract.get('test_extension_hash') in {extension_content_hash(extension),extension.get('extension_hash')}
 
 
 def _proofs(subject,scope,phase,worker=None):
