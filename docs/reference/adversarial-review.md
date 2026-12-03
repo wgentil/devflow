@@ -66,6 +66,15 @@ Unconfigured syntax/type/lint checks are reported as unconfigured. A diagnostic
 scope may inspect missing prerequisites without claiming an accepted pass. Accepted specialist reports also enforce these prerequisites; diagnostic completion
 remains distinct from a passing assessment.
 
+A review package's `checks_hash` binds only the configured checks its scope sees: the `pre_review: true` gates, and
+for an item review only those whose `item_ids` name the item or name none (branch and acceptance see every pre-review
+gate of the run); each gate's configuration and proof, not the run-wide `config_hash` a reconfigure restamps on an
+unchanged gate's proof. Configuring or rerunning any other gate (not pre-review, or another item's) leaves recorded reviews
+current. A package bound before this rule, to every gate's configuration and proof, is still compared in that form while
+that value is current. A specialist call that no review records yet supersedes a
+recorded review of its perspective only while it can still be recorded: an allowed, dispatched call under the actor the
+role allows. A refused dispatch, or a call under an actor the one-actor-per-role rule refuses, never does.
+
 Configured checks execute only their recorded argv, with a durable tool claim,
 live source/protection/question checks immediately before launch, and retained
 raw byte reports. They do not create synthetic work items or model invocations.

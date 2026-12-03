@@ -25,7 +25,7 @@ def review_reuse(subject:dict,package:dict,receipt:dict,*,control_root=None,live
         original,bound=_recorded_review(subject,receipt.get('review_id'),diagnostic_allowed=False)
         need(original==receipt and require_package(package)==bound,'Only the exact original recorded assessment/package can be reused.')
         scope={'role':bound.get('role'),**({'item_id':bound['item_id']} if bound.get('item_id') else {})}
-        need(bound.get('adversarial_bindings')==adversarial_bindings(subject,scope),'Source, dependencies, contract, policy, risk, questions or proof bindings changed.')
+        need(bound.get('adversarial_bindings')==adversarial_bindings(subject,scope,like=bound.get('adversarial_bindings')),'Source, dependencies, contract, policy, risk, questions or proof bindings changed.')
         need(bound.get('role')!='pr','PR acceptance needs its separate fresh exact-head/status checks.')
         return {'reusable':True,'executed':False,'reason_code':'UNCHANGED_ORIGINAL_REVIEW',
             'receipt':deepcopy(original),'original_invocation_ref':original['invocation_ref'],

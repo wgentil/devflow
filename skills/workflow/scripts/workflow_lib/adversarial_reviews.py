@@ -26,15 +26,38 @@ def assessment(subject,scope):
     return review_requirements(subject,scope,risk)
 
 
-def adversarial_bindings(subject,scope):
+def pre_review_checks(subject,scope):
+    """Task 27c F5(a): the configured checks a review of ``scope`` sees, as ``{'config', 'proofs'}``. Only pre_review gates
+    apply, and for an item review only those whose item_ids name the item (or name none), the selection
+    review_prerequisites uses. Each gate binds its own configuration and proof; the run-wide config_hash a reconfigure
+    restamps on an unchanged gate's proof is not part of it. With no such gate it is the empty form an unconfigured run
+    always had."""
+    config={};proofs={}
+    for identifier,gate in (subject.get('hardening_config') or {}).items():
+        if not isinstance(gate,dict) or gate.get('pre_review') is not True:continue
+        if scope.get('item_id') and gate.get('item_ids') and scope['item_id'] not in gate['item_ids']:continue
+        config[identifier]=gate
+        proof=(subject.get('hardening_proofs') or {}).get(identifier)
+        if isinstance(proof,dict):proofs[identifier]={k:v for k,v in proof.items() if k!='config_hash'}
+    return {'config':config,'proofs':proofs}
+
+
+def adversarial_bindings(subject,scope,*,like=None):
+    """The inputs a review of ``scope`` is bound to. ``like``: the bindings a stored package carries. A package bound
+    before task 27c F5 carries the run-wide checks_hash (every gate's config and proof); when it still equals the run-wide
+    value it is compared in that form, so recorded reviews replay unchanged. Every new package binds the scoped value."""
     require_review_policy(subject)
     # Semantic approval writes live in verifier_proofs, not these raw executions;
     # accepting one perspective must not invalidate another's input package.
     proofs={key:digest(value) for key,value in subject.get('verification_proofs',{}).items()
             if not scope.get('item_id') or value.get('item_id')==scope['item_id']}
+    checks=digest(pre_review_checks(subject,scope))
+    if isinstance(like,dict) and like.get('checks_hash')!=checks:
+        run_wide=digest({'config':subject.get('hardening_config',{}),'proofs':subject.get('hardening_proofs',{})})
+        if like.get('checks_hash')==run_wide:checks=run_wide
     return {'schema_version':1,'inputs':review_bindings(subject,scope),
         'assessment_hash':assessment(subject,scope)['assessment_hash'],'proofs':proofs,
-        'checks_hash':digest({'config':subject.get('hardening_config',{}),'proofs':subject.get('hardening_proofs',{})}),
+        'checks_hash':checks,
         'challenges_hash':digest(subject.get('test_challenges',{})),
         **({'test_extensions_hash':digest(subject['test_extensions'])} if subject.get('test_extensions') else {})}
 
@@ -61,7 +84,7 @@ def validate_adversarial_review(subject:dict,package:dict,review:dict)->dict:
     need(role in {'item','branch','pr','session'} and package.get('package_hash')
          and review.get('role')==role and review.get('item_id')==package.get('item_id')
          and review.get('package_hash')==package['package_hash'],'Review must bind the exact stage/package/item.')
-    current=adversarial_bindings(subject,scope)
+    current=adversarial_bindings(subject,scope,like=package.get('adversarial_bindings'))
     need(package.get('adversarial_bindings')==current==review.get('adversarial_bindings')
          and package.get('source_identity')==subject.get('source_identity'),'Policy/risk/contract/question/check/proof inputs changed.')
     perspective=review.get('perspective');need(perspective in PERSPECTIVES,'One invocation records one explicit perspective.')
@@ -104,6 +127,18 @@ def validate_adversarial_review(subject:dict,package:dict,review:dict)->dict:
         'prerequisites':prerequisites,'findings':findings,'bindings_hash':digest(current)}
 
 
+def _recordable(subject,role,receipt):
+    """Task 27c F5(b): a dispatch no review records yet supersedes a recorded review only while it can still be recorded:
+    an allowed, dispatched call under the actor the role allows. A refused dispatch, or one under an actor the role's
+    one-actor rule refuses (walkthrough3's r2 calls), never does."""
+    if receipt.get('status')!='allow' or receipt.get('dispatch') is not True or not receipt.get('invocation_ref'):return False
+    from .store import require_reviewer_role_identity
+    call_scope=receipt.get('scope',{})
+    try:require_reviewer_role_identity(subject,{'role':role,'perspective':call_scope.get('perspective'),'actor_id':call_scope.get('actor_id')})
+    except WorkflowError:return False
+    return True
+
+
 def review_coverage(subject:dict,role:str,item_id:str|None=None,*,control_root=None,live=False)->dict:
     scope=logical_scope(role,item_id)
     try:current=adversarial_bindings(subject,scope);requirements=assessment(subject,scope)
@@ -117,14 +152,18 @@ def review_coverage(subject:dict,role:str,item_id:str|None=None,*,control_root=N
     for report in subject.get('reviews',{}).get(role,[]):
         if report.get('role')!=role or report.get('item_id')!=item_id or report.get('fresh') is False:continue
         package=require_package(packages.get(report.get('package_hash')))
-        if package and package.get('adversarial_bindings')==current==report.get('adversarial_bindings'):
+        bound=package.get('adversarial_bindings') if package else None
+        expected=adversarial_bindings(subject,scope,like=bound) if isinstance(bound,dict) and bound.get('checks_hash')!=current.get('checks_hash') else current
+        if package and bound==expected==report.get('adversarial_bindings'):
             effective[report.get('perspective')]=report
+    recorded_calls={r.get('model_invocation_id') for r in subject.get('reviews',{}).get(role,[]) if r.get('item_id')==item_id}
     latest_calls={}
     for receipt in subject.get('model_receipts',{}).values():
         call_scope=receipt.get('scope',{});specialist=call_scope.get('review_scope',{})
         sequence=receipt.get('review_sequence')
         if (call_scope.get('role')==role+'-reviewer' and call_scope.get('item_id')==item_id
-                and specialist.get('bindings_hash')==digest(current['inputs']) and type(sequence) is int and sequence>0):
+                and specialist.get('bindings_hash')==digest(current['inputs']) and type(sequence) is int and sequence>0
+                and (receipt.get('invocation_id') in recorded_calls or _recordable(subject,role,receipt))):
             p=call_scope.get('perspective')
             if sequence>latest_calls.get(p,{}).get('review_sequence',0):latest_calls[p]=receipt
     reasons=[];disagreements=[]
@@ -280,7 +319,7 @@ def ingest_report_findings(subject,review):
 
 def validate_acceptance_review(subject,package,review):
     """Requirements acceptance stays separate while sharing current prerequisites."""
-    require_review_policy(subject);current=adversarial_bindings(subject,{'role':'acceptance'})
+    require_review_policy(subject);current=adversarial_bindings(subject,{'role':'acceptance'},like=package.get('adversarial_bindings'))
     need(package.get('role')=='acceptance' and review.get('role')=='acceptance'
          and package.get('adversarial_bindings')==current==review.get('adversarial_bindings')
          and package.get('source_identity')==subject.get('source_identity'),'Acceptance inputs changed.')

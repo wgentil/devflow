@@ -40,7 +40,7 @@ def package_current(subject, package, *, ignore_source=False):
                 or package.get('review_contract_hash')!=subject.get('review_contract_hash')
                 or digest(package.get('review_contract'))!=subject.get('review_contract_hash')):return False
         from .adversarial_reviews import adversarial_bindings
-        if package.get('adversarial_bindings')!=adversarial_bindings(subject,{'role':'session'}):return False
+        if package.get('adversarial_bindings')!=adversarial_bindings(subject,{'role':'session'},like=package.get('adversarial_bindings')):return False
     bound=package.get('context',{});current=context(subject)
     if ignore_source:bound={k:v for k,v in bound.items() if k!='source_identity'};current={k:v for k,v in current.items() if k!='source_identity'}
     # New findings are review output; packaged input obligations must remain exact.
