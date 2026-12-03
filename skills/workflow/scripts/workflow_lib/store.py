@@ -609,7 +609,7 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
         run = data.setdefault("runs", {}).get(payload.get("run_id"))
         approval = payload.get("approval")
         if (not run or not isinstance(approval, dict) or not isinstance(approval.get("subject"), dict)
-                or approval.get("kind") not in {"limit-override", "amend-item"}):
+                or approval.get("kind") not in {"limit-override", "amend-item", "gate-change"}):
             raise WorkflowError("INVALID_EVENT", "invalid run approval event")
         from .human_approvals import approval_key
         run.setdefault("human_approvals", {})[approval_key(approval.get("kind"), approval["subject"])] = approval

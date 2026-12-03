@@ -1,4 +1,4 @@
-"""Human approvals recorded on a run (limit overrides, item amendments).
+"""Human approvals recorded on a run (limit overrides, item amendments, gate changes).
 
 The authority check is the one review authorizations use: ``finding_closure.validate_user_authority`` plus the
 rule that an actor who already reviewed the run cannot approve. Agents cannot approve themselves.
@@ -8,7 +8,9 @@ from copy import deepcopy
 from .document_units import digest
 from .store import WorkflowError
 
-KINDS = ('limit-override', 'amend-item')
+KINDS = ('limit-override', 'amend-item', 'gate-change')
+# Kinds whose refusal prints the exact subject, so the person approves what the recovery names.
+SHOWN_SUBJECT = ('amend-item', 'gate-change')
 MESSAGE = 'A human approval with user-message provenance is required; agents cannot approve themselves.'
 
 
@@ -19,7 +21,7 @@ def approval_key(kind, subject) -> str:
 def _required(kind, subject, detail=''):
     key = approval_key(kind, subject) if isinstance(subject, dict) else ''
     return WorkflowError('HUMAN_APPROVAL_REQUIRED', (MESSAGE + ' ' + detail).strip(),
-                         {'approval_kind': kind, 'subject_hash': key, **({'subject': deepcopy(subject)} if kind == 'amend-item' and isinstance(subject, dict) else {})})
+                         {'approval_kind': kind, 'subject_hash': key, **({'subject': deepcopy(subject)} if kind in SHOWN_SUBJECT and isinstance(subject, dict) else {})})
 
 
 def _invalid(kind, subject, reason, detail):
@@ -30,6 +32,15 @@ def _invalid(kind, subject, reason, detail):
 
 
 def _check_subject(run, kind, subject):
+    if kind == 'gate-change':
+        # Task 27c F8: bound to this run and to the configuration hash before and after the change.
+        if (set(subject) != {'run_id', 'old_config_hash', 'new_config_hash'} or subject.get('run_id') != run.get('id')
+                or not all(isinstance(subject.get(k), str) and subject[k] for k in ('old_config_hash', 'new_config_hash'))
+                or subject['old_config_hash'] == subject['new_config_hash']):
+            raise _invalid(kind, subject, 'SUBJECT_INVALID',
+                           'Supply subject {run_id: <this run>, old_config_hash: <current hardening_config_hash>, '
+                           'new_config_hash: <the hash harden configure reported>}.')
+        return
     if kind != 'limit-override':
         return
     from .limits import LIMITS

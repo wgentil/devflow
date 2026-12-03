@@ -22,8 +22,9 @@ DECISIONS = frozenset({'specification-approval', 'reviewer-authorization', 'exte
                        'limit-override-approval', 'amend-item-approval', 'delivery-approval',
                        'restore-release-files', 'release-refresh-approval', 'document-approval',
                        'protection-inventory-approval', 'effect-limits-approval', 'reviewer-question-answer',
-                       'repair-limit-reached'})
-APPROVAL_DECISIONS = {'limit-override': 'limit-override-approval', 'amend-item': 'amend-item-approval'}
+                       'repair-limit-reached', 'gate-change-approval'})
+APPROVAL_DECISIONS = {'limit-override': 'limit-override-approval', 'amend-item': 'amend-item-approval',
+                      'gate-change': 'gate-change-approval'}
 ACTOR_NEEDS = ('your own actor id (the id this agent records for itself), for example the id this session '
                'already uses; do not ask a person for it')
 PLACEHOLDERS = {'<root>': 'root', '<run-id>': 'run_id', '<item-id>': 'item_id', '<binding-id>': 'binding_id',

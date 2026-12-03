@@ -73,8 +73,11 @@ EXTRA_APPROVALS: dict[str, frozenset[str]] = {
     'reviewer-question-answer': frozenset({'BUSINESS_CLARIFICATION_REQUIRED'}),
     # Also a code of a pinned decision: a dispatch with no recorded reviewer authorization prints the authorize-model recovery.
     'reviewer-authorization': frozenset({'NO_VALIDATED_PERMITTED_MODEL'}),
+    # Task 27c F8: a gate configuration after the run's first one, with another config_hash (`run approve`, kind gate-change).
+    'gate-change-approval': frozenset({'HUMAN_APPROVAL_REQUIRED'}),
 }
-APPROVAL_KINDS = {'limit-override-approval': 'limit-override', 'amend-item-approval': 'amend-item'}
+APPROVAL_KINDS = {'limit-override-approval': 'limit-override', 'amend-item-approval': 'amend-item',
+                  'gate-change-approval': 'gate-change'}
 # Human decisions the registry has that the AUT-10 list does not. Governing-document content approval belongs to the
 # specification-approval family. The others cannot occur in a clean acceptance run, so they never pass silently.
 SPEC_FAMILY = {'document-approval': frozenset({'DOCUMENT_APPROVAL_REQUIRED'})}
@@ -90,7 +93,7 @@ APPROVAL_CODES = frozenset({'HUMAN_APPROVAL_REQUIRED', 'HUMAN_APPROVAL_INVALID'}
 SPECIFIC_CODES = frozenset().union(*HUMAN_APPROVALS.values()) - {'HUMAN_APPROVAL_REQUIRED'}
 # Decisions that belong to the run, not to one item; their approvals count under '(run)'.
 RUN_LEVEL = frozenset({'specification-approval', 'document-approval', 'reviewer-authorization', 'limit-override-approval',
-                       'delivery-approval', 'protection-inventory-approval', 'effect-limits-approval', 'restore-release-files', 'release-refresh-approval', 'repair-limit-reached'})
+                       'delivery-approval', 'protection-inventory-approval', 'effect-limits-approval', 'gate-change-approval', 'restore-release-files', 'release-refresh-approval', 'repair-limit-reached'})
 WAIVER_GROUP = {'waiver-independence': 'waiver-provenance', 'waiver-severity': 'waiver-provenance'}
 PLACEHOLDER = re.compile(r'^<[^<>\s]+>$')
 SECRET_FLAG = re.compile(r'(token|secret|password|passwd|credential|api-?key)', re.IGNORECASE)
@@ -409,6 +412,7 @@ DECISION_COMMANDS = {
     'waiver-provenance': (('run', 'waive-finding'),), 'waiver-independence': (('run', 'waive-finding'),),
     'waiver-severity': (('run', 'waive-finding'),), 'protected-change-approval': (('build', 'test-change', 'approve'),),
     'limit-override-approval': (('run', 'approve'),), 'amend-item-approval': (('run', 'approve'),),
+    'gate-change-approval': (('run', 'approve'),),
     'protection-inventory-approval': (('enforcement', 'protect-inventory'),),
     'effect-limits-approval': (('enforcement', 'configure-effects'),), 'reviewer-question-answer': (('enforcement', 'answer'),)}
 
@@ -856,7 +860,7 @@ def journal_records(root: Path, run_id: str) -> list:
         elif kind == 'run.approval.recorded' and payload.get('run_id') == run_id:
             approval = payload.get('approval') or {}
             subject = approval.get('subject') if isinstance(approval.get('subject'), dict) else {}
-            decision = {'limit-override': 'limit-override-approval', 'amend-item': 'amend-item-approval'}.get(approval.get('kind'))
+            decision = {v: k for k, v in APPROVAL_KINDS.items()}.get(approval.get('kind'))
             if decision and _authority(approval):
                 add(decision, subject.get('limit') or digest_of(subject), subject.get('item_id') if decision == 'amend-item-approval' else None)
         elif kind == 'domain.enforcement.answer' and ours:

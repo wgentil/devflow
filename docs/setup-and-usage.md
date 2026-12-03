@@ -218,6 +218,9 @@ Configured hardening gates use command exit status by default. A version 1
 malformed output and reported findings fail the gate even on exit zero. The
 [workflow guide](../skills/workflow/GUIDE.md#configured-hardening-example)
 shows both contracts. Per-gate `timeout_seconds` optionally sets an integer 1–1200 seconds (default 900, or the project's committed `gate.timeout_seconds`), capped by remaining run time; invalid values refuse with `INVALID_GATE_TIMEOUT` and the limit fields ([limits](reference/limits.md)).
+On an enforced run, gates are changed only with a person's approval after the first `harden configure`: a later
+configuration with another `config_hash` refuses with `HUMAN_APPROVAL_REQUIRED` (kind `gate-change`) until `run approve`
+records the exact old and new hash. An identical configuration and `--reuse-run-config` need none.
 
 Reviewers use separate invocations and distinct actors, excluding every actor who
 implemented the run. Item reviews allow four correction waves; branch/acceptance

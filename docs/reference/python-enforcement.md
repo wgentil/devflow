@@ -126,7 +126,8 @@ additive. An entry is one of:
   agent runs `argv` to record it. Decisions are `specification-approval`,
   `reviewer-authorization`, `external-finding-decision`, `waiver-provenance`,
   `waiver-independence`, `waiver-severity`, `protected-change-approval`,
-  `limit-override-approval`, `amend-item-approval`, `delivery-approval`,
+  `limit-override-approval`, `amend-item-approval`, `gate-change-approval` (an enforced run's
+  `harden configure` after the first one, with another `config_hash`), `delivery-approval`,
   `document-approval` (a person approves the exact proposed governing-document change),
   `repair-limit-reached` (a repair attempt, time or cost limit stops the run: its policy is frozen once repair has started, so the
   person finishes by hand or starts a new run with its own `repair configure`),

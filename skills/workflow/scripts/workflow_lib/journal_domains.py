@@ -19,6 +19,12 @@ def digest(value):
                                     separators=(',', ':')).encode()).hexdigest()
 
 
+def hardening_config_hash(gates, interpreter_allow=None):
+    """The run's hardening_config_hash for this gate map. The allow-list joins the hash only when given, so earlier
+    configurations keep their hash. `harden configure` uses it to see a gate change before it commits (task 27c F8)."""
+    return digest(gates) if interpreter_allow is None else digest({'gates': gates, 'interpreter_allow': interpreter_allow})
+
+
 def require(condition, message):
     if not condition:
         raise WorkflowError('INVALID_EVENT', message)
@@ -702,8 +708,7 @@ def _reduce(data, kind, req, version, *, metrics_source_hash=None):
         previous_proofs = run.get('hardening_proofs') or {}
         previous_allow = run.get('verify_interpreter_allow')
         run['hardening_config'] = deepcopy(gates)
-        # The allow-list joins the hash only when given, so earlier configurations keep their hash.
-        run['hardening_config_hash'] = digest(gates) if allow is None else digest({'gates': gates, 'interpreter_allow': allow})
+        run['hardening_config_hash'] = hardening_config_hash(gates, allow)
         if allow is None:
             run.pop('verify_interpreter_allow', None)
         else:
