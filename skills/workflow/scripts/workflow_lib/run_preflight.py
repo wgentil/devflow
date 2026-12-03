@@ -206,7 +206,7 @@ def item_problems(data: dict, run: dict, context: dict) -> list[dict]:
             except OSError:
                 contents[name] = b''
         try:
-            bind_argv_inputs(argv, inputs, contents)
+            bind_argv_inputs(argv, inputs, contents, repo=location)
         except WorkflowError as exc:
             faults += 1
             problems.append(_problem('VERIFY_ARGV_UNBOUND', ref, f"Work item {item['id']}: {exc.message}", context,

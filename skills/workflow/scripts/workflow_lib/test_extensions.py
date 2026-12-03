@@ -154,7 +154,7 @@ def declared_argv_binding(repo,item,added):
         try:contents[name]=(Path(repo)/name).read_bytes()
         except OSError:contents[name]=b''
     try:
-        bind_argv_inputs(argv,paths,contents)
+        bind_argv_inputs(argv,paths,contents,repo=repo)
     except WorkflowError as exc:
         raise WorkflowError(exc.code,f"Work item {item['id']}: {exc.message} The declared verification_command.argv does not "
                             'name the extended inputs; nothing was recorded.',

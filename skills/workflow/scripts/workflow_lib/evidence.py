@@ -181,12 +181,50 @@ def _report(stdout: str, stderr: str = "", report_format: str = "json", red_proo
         raise WorkflowError("UNSUPPORTED_TEST_REPORT", "command must emit supported JSON or JUnit test results") from exc
 
 
-def bind_argv_inputs(command: list[str], test_paths: list[str], contents: dict[str, bytes]) -> None:
+_PYTHON = re.compile(r'python(\d+(\.\d+)*)?(\.exe)?', re.IGNORECASE)
+
+
+def _shipped_runner_sha() -> str | None:
+    from .releases import PACKAGE_ROOT
+    try:
+        return hashlib.sha256((PACKAGE_ROOT / 'docs/examples/test_runner_v2.py').read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def imports_path_modules(command: list[str], repo=None) -> bool:
+    """Ruling AW2 (task 27d): whether the runner imports each ``.py`` path argument as its dotted module.
+
+    Only two runners do: ``python* [flags] -m unittest ...``, and a script whose bytes in ``repo`` equal the shipped
+    docs/examples/test_runner_v2.py (compared by sha256, never by file name). Anything else returns False."""
+    if not command or not _PYTHON.fullmatch(posixpath.basename(str(command[0]).replace('\\', '/'))):
+        return False
+    rest = [str(a) for a in command[1:]]
+    while rest and rest[0].startswith('-') and rest[0] not in ('-m', '-c'):
+        rest = rest[1:]
+    if rest[:2] == ['-m', 'unittest']:
+        return True
+    if not rest or rest[0].startswith('-') or repo is None:
+        return False
+    script = Path(repo) / rest[0]
+    try:
+        if not script.resolve().is_relative_to(Path(repo).resolve()) or not script.is_file():
+            return False
+        current = hashlib.sha256(script.read_bytes()).hexdigest()
+    except (OSError, ValueError):
+        return False
+    shipped = _shipped_runner_sha()
+    return shipped is not None and current == shipped
+
+
+def bind_argv_inputs(command: list[str], test_paths: list[str], contents: dict[str, bytes], *, repo=None) -> None:
     """Every declared input is an argv token, or is named inside a declared (hashed) input that is itself an argv token.
 
     Ruling AW1 (task 27d): a package ``__init__.py`` is also bound when its package is an ancestor of a dotted module or
     target named in argv (``tests.test_slug`` or ``tests.test_slug.Case.test_x`` binds tests/__init__.py; ``a.b.c``
-    binds a/__init__.py and a/b/__init__.py), because importing that module runs it. Nothing else binds this way."""
+    binds a/__init__.py and a/b/__init__.py), because importing that module runs it. Nothing else binds this way.
+    Ruling AW2: under an importing runner (``imports_path_modules``, which reads the runner script from ``repo``), a
+    relative ``.py`` path argument counts as its dotted module for that rule."""
     # Backslash separates path parts only where the platform path module says so (Windows); on POSIX it is a name character.
     folds = '\\' in (os.path.sep, os.path.altsep)
 
@@ -205,6 +243,10 @@ def bind_argv_inputs(command: list[str], test_paths: list[str], contents: dict[s
     # Dotted modules or targets: every segment an identifier, no path separator and no .py file name.
     dotted = [value.split('.') for value in tokens if value and '/' not in value and not value.endswith('.py')
               and all(part.isidentifier() for part in value.split('.'))]
+    if imports_path_modules(command, repo):
+        dotted += [parts for parts in (value[:-3].split('/') for value in tokens
+                                       if value.endswith('.py') and not value.startswith('/'))
+                   if all(part.isidentifier() for part in parts)]
 
     def imported_init(name: str) -> bool:
         parts = normal(name).split('/')
@@ -311,7 +353,7 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
     contents = {name: path.read_bytes() for name, path in resolved_paths.items()}
     before_tests = {name: _sha(data) for name, data in contents.items()}
     try:
-        bind_argv_inputs(command, test_paths, contents)
+        bind_argv_inputs(command, test_paths, contents, repo=repo)
     except WorkflowError as exc:  # Task 27d W4-F1: the recovery reruns this --argv-json naming the unbound paths
         raise WorkflowError(exc.code, exc.message, {**exc.details, 'source': 'argv-json', 'item_id': item_id}) from exc
     env = minimal_env(allow=env_allow)
