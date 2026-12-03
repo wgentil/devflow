@@ -296,7 +296,10 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         resolved_paths[name] = source
     contents = {name: path.read_bytes() for name, path in resolved_paths.items()}
     before_tests = {name: _sha(data) for name, data in contents.items()}
-    bind_argv_inputs(command, test_paths, contents)
+    try:
+        bind_argv_inputs(command, test_paths, contents)
+    except WorkflowError as exc:  # Task 27d W4-F1: the recovery reruns this --argv-json naming the unbound paths
+        raise WorkflowError(exc.code, exc.message, {**exc.details, 'source': 'argv-json', 'item_id': item_id}) from exc
     env = minimal_env(allow=env_allow)
     # One lookup only (as for configured gates): this argv is checked for interpreters, hashed, compared with the RED
     # runner and launched as argv[0] (ruling R47: symlinked venvs need that path); `executable` is its realpath, fixed now,

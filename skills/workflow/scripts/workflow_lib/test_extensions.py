@@ -131,4 +131,35 @@ def admit_extension(location,request,operation_id,actor_id=_LEGACY):
         requested_finding(subject,item['id'],request['requested_by_finding'])
         check_added_inputs(subject,item,repo,request.get('input_paths',[]))  # AP4: inputs are new since the prior GREEN
     record_extension(subject,record)
-    return adapter.event('test-extension',record,operation_id)
+    binding_note=None if adapter.session else declared_argv_binding(repo,item,request.get('input_paths',[]))
+    receipt=adapter.event('test-extension',record,operation_id)
+    return {**receipt,'argv_binding':binding_note} if binding_note and isinstance(receipt,dict) else receipt
+
+
+def declared_argv_binding(repo,item,added):
+    """Task 27d W4-F1 (AUT-4): extend-tests is where the declared argv and the full declared input set first coexist.
+
+    With a declared verification_command, every input (the item's own and the extension's) must bind to its argv by the
+    unchanged rule, or the extension is refused before anything is recorded. With none, the RED --argv-json is the first
+    argv: the receipt lists every path it must name."""
+    from pathlib import Path
+    from .evidence import bind_argv_inputs
+    paths=[name for name in item.get('verification_inputs') or [] if isinstance(name,str)]
+    paths+=sorted({name for name in added if isinstance(name,str)}-set(paths))
+    declared=item.get('verification_command')
+    argv=declared.get('argv') if isinstance(declared,dict) else None
+    if not (isinstance(argv,list) and argv and all(isinstance(a,str) for a in argv)):
+        return {'required_paths':sorted(paths),
+                'note':'Every path here must appear in the RED --argv-json, as an argv token or inside a declared runner '
+                       'configuration that is itself an argv token, and be passed as a --test-path.'}
+    contents={}
+    for name in paths:
+        try:contents[name]=(Path(repo)/name).read_bytes()
+        except OSError:contents[name]=b''
+    try:
+        bind_argv_inputs(argv,paths,contents)
+    except WorkflowError as exc:
+        raise WorkflowError(exc.code,f"Work item {item['id']}: {exc.message} The declared verification_command.argv does not "
+                            'name the extended inputs; nothing was recorded.',
+                            {**exc.details,'item_id':item['id'],'source':'extend-tests'}) from exc
+    return None

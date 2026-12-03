@@ -153,7 +153,8 @@ def item_problems(data: dict, run: dict, context: dict) -> list[dict]:
     reports = {}  # one dry run per distinct command
     for item in (run.get('plan') or {}).get('work_items', []):
         ref = {'item_id': item['id']}
-        missing = missing_declarations(item, _extension(run, item)) if enforcement_version(run) is not None else []  # only under a policy that needs them
+        extension = _extension(run, item)
+        missing = missing_declarations(item, extension) if enforcement_version(run) is not None else []  # only under a policy that needs them
         if missing:
             problems.append(_problem('VERIFICATION_DECLARATION_MISSING', ref,
                                      f"Work item {item['id']} must declare {' and '.join(missing)}.", context, missing=missing))
@@ -195,7 +196,9 @@ def item_problems(data: dict, run: dict, context: dict) -> list[dict]:
             faults += 1
             problems.append(_problem('VERIFY_INTERPRETER_FORBIDDEN', ref, f"Work item {item['id']}: {exc.message}", context,
                                      interpreter=exc.details.get('interpreter')))
+        # Task 27d W4-F1: an admitted extension's inputs are declared test paths too, so the declared argv binds them.
         inputs = [name for name in item.get('verification_inputs') or [] if isinstance(name, str)]
+        inputs += sorted(set((extension or {}).get('input_bindings') or {}) - set(inputs))
         contents = {}
         for name in inputs:  # a test file is written at RED, so a missing one binds as empty
             try:

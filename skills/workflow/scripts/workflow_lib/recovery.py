@@ -11,6 +11,7 @@ Everything here is pure data. Nothing reads settings, a repository or the journa
 hook paths may call it: a hook never blocks because of settings.
 """
 import hashlib
+import json
 import re
 import shlex
 
@@ -774,11 +775,61 @@ def _extension_blocked(details, context):
     return [_extend_tests(details, context, 'Name the actor who asks for this amendment.')]
 
 
+def _verify_again(details, context, unbound):
+    """Task 27d W4-F1: a `build verify` refusal is fixed by its own --argv-json, never by a plan amendment. The refused
+    command again under a fresh operation ID (the refused one is journaled), its argv naming every unbound path."""
+    ctx = _Ctx(context)
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) else ctx.item_id or '<item-id>'
+    note = ('Name each declared test path as an argv token of --argv-json, or inside a declared runner configuration '
+            'that is itself an argv token' + (f' (unbound: {", ".join(str(p) for p in unbound)})' if unbound else '')
+            + '. Keep every --test-path: the binding is not relaxed.')
+    argv = list(ctx.argv) if ctx.argv and ctx.argv[:2] == ['build', 'verify'] else None
+    old = None
+    if argv and '--argv-json' in argv[:-1]:
+        try:
+            old = json.loads(argv[argv.index('--argv-json') + 1])
+        except ValueError:
+            old = None
+    if isinstance(old, list) and old and all(isinstance(a, str) for a in old):
+        argv[argv.index('--argv-json') + 1] = json.dumps(old + [str(p) for p in unbound if p not in old])
+        operation = ctx.op('verify-bound', item)
+        if '--operation-id' in argv[:-1]:
+            argv[argv.index('--operation-id') + 1] = operation
+        else:
+            argv += ['--operation-id', operation]
+        return command(argv, {'--argv-json': {'needs': 'the refused argv with each unbound path added',
+                                              'unbound_test_paths': [str(p) for p in unbound]}}, note=note)
+    return command(['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id,
+                    '--phase', 'red', '--argv-json', '<argv.json>',
+                    *[part for path in (unbound or ['<test-path>']) for part in ('--test-path', str(path))],
+                    '--target-id', '<target-id>', '--operation-id', ctx.op('verify-bound', item)],
+                   {'--argv-json': {'needs': 'the runner argv naming every --test-path',
+                                    'unbound_test_paths': [str(p) for p in unbound]},
+                    '--phase': {'needs': 'the phase that was refused (red or green)'},
+                    '--test-path': {'needs': 'every declared test path, as before'}}, note=note)
+
+
 def _argv_unbound(details, context):
     unbound = details.get('unbound_test_paths') if isinstance(details.get('unbound_test_paths'), list) else []
-    return _amend_item({**details, 'code': 'argv'}, context,
-                       'Name each declared test path as an argv token of verification_command.argv'
-                       + (f' (unbound: {", ".join(str(p) for p in unbound)})' if unbound else '') + '.')
+    if details.get('source') == 'argv-json':
+        return [_verify_again(details, context, unbound)]
+    why = ('Name each declared test path as an argv token of verification_command.argv'
+           + (f' (unbound: {", ".join(str(p) for p in unbound)})' if unbound else '') + '.')
+    entries = _amend_item({**details, 'code': 'argv'}, context, why)
+    ctx = _Ctx(context)
+    if details.get('source') == 'extend-tests' and ctx.argv and ctx.argv[:2] == ['build', 'extend-tests']:
+        # The declared argv is part of the approved plan, so only an item amendment changes it (a person approves it on
+        # an enforced run). The agent's own step: name the path inside a declared input that is already an argv token
+        # (a runner configuration, for example), then declare the same extension again.
+        retry = [str(a) for a in ctx.argv]
+        if '--operation-id' in retry[:-1]:
+            retry[retry.index('--operation-id') + 1] = ctx.op('extend-tests-bound', details.get('item_id'))
+        entries = [command(retry, {'--input': {'unbound_test_paths': [str(p) for p in unbound]}},
+                           note='Name ' + ', '.join(str(p) for p in unbound) + ' inside a declared input that is already '
+                                'an argv token of verification_command.argv (for example its runner configuration), '
+                                'then declare the extension again. Otherwise the declared argv must change: amend the '
+                                'item (next entry).')] + entries
+    return entries
 
 
 def _interpreter_forbidden(details, context):
