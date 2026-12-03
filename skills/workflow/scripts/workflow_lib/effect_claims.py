@@ -6,6 +6,14 @@ from .action_policy import require_action, subject_decision
 from .store import WorkflowError
 
 
+# Task 27c F7: which effect gate refused, as the blocker id the acceptance taxonomy reads from an offload row. Only a
+# missing or exhausted limit is a prerequisite; an active worker on the same exclusive scope is a wait.
+LIMITS_MISSING_BLOCKER = 'effect:limits-missing'
+LIMIT_EXHAUSTED_BLOCKER = 'effect:limit-exhausted'
+SCOPE_ACTIVE_BLOCKER = 'effect:scope-active'
+EXHAUSTED = {'reason': 'EFFECT_LIMIT_EXHAUSTED', 'blocker_ids': [LIMIT_EXHAUSTED_BLOCKER]}
+
+
 def _require(ok, message, details=None):
     if not ok: raise WorkflowError('EFFECT_BLOCKED', message, details)
 
@@ -42,19 +50,20 @@ def claim_effect(subject: dict, request: dict) -> dict:
     policy = subject.get('effect_policy', {})
     _require(type(policy.get('max_attempts')) is int and policy['max_attempts'] > 0
              and _number(policy.get('max_estimated_cost')) and _number(policy.get('max_elapsed_ms')),
-             'Explicit finite effect limits required.', {'reason': 'EFFECT_LIMITS_MISSING'})  # a human configures them (AUT-4)
+             'Explicit finite effect limits required.', {'reason': 'EFFECT_LIMITS_MISSING', 'blocker_ids': [LIMITS_MISSING_BLOCKER]})  # a human configures them (AUT-4)
     cost, now = request.get('estimated_cost'), request.get('now_ms')
     _require(_number(cost) and type(now) is int and now >= 0, 'Known finite cost and time required.')
     effects = subject.get('effects', {})
     kind = request.get('effect_kind', 'work')
     _require(kind in {'work', 'probe'}, 'Known effect attempt category required.')
     limit = policy.get('max_probe_attempts', 0) if kind == 'probe' else policy['max_attempts']
-    _require(type(limit) is int and sum(row.get('effect_kind', 'work') == kind for row in effects.values()) < limit, kind + ' attempt limit reached.')
-    _require(sum(max(row['estimated_cost'], row.get('observed_cost', 0)) for row in effects.values()) + cost <= policy['max_estimated_cost'], 'Cost reservation limit reached.')
-    _require(sum(row.get('observed_cost', 0) for row in effects.values()) <= policy['max_estimated_cost'], 'Observed spending limit exceeded.')
-    _require(now - subject.get('effects_started_ms', now) < policy['max_elapsed_ms'], 'Elapsed limit reached.')
+    _require(type(limit) is int and sum(row.get('effect_kind', 'work') == kind for row in effects.values()) < limit, kind + ' attempt limit reached.', EXHAUSTED)
+    _require(sum(max(row['estimated_cost'], row.get('observed_cost', 0)) for row in effects.values()) + cost <= policy['max_estimated_cost'], 'Cost reservation limit reached.', EXHAUSTED)
+    _require(sum(row.get('observed_cost', 0) for row in effects.values()) <= policy['max_estimated_cost'], 'Observed spending limit exceeded.', EXHAUSTED)
+    _require(now - subject.get('effects_started_ms', now) < policy['max_elapsed_ms'], 'Elapsed limit reached.', EXHAUSTED)
     _require(not any(row['scope'] == request['scope'] and row['status'] not in {'completed', 'failed', 'reconciled'}
-                     for row in effects.values()), 'Scope has an active or uncertain worker.')
+                     for row in effects.values()), 'Scope has an active or uncertain worker.',
+             {'reason': 'SCOPE_ACTIVE', 'blocker_ids': [SCOPE_ACTIVE_BLOCKER]})
     _require(request.get('source_identity') and request['source_identity'] == subject.get('source_identity'), 'Current source required.')
     updated = deepcopy(subject)
     decision = subject_decision(subject, decision_action, request.get('action_scope', {}))

@@ -293,7 +293,8 @@ The harness binds each perspective to a distinct independent reviewer, exact
 package and actual invocation. On a Claude host that is one `review dispatch`
 per perspective, with the reviewer scope (role, package_hash, perspective,
 item_id) in place of a binding: DevFlow creates the reviewer binding, so never
-`host attach` a reviewer or invent its session id. Read [specialist dispatch](../../docs/reference/adversarial-review.md#actual-specialist-dispatch)
+`host attach` a reviewer or invent its session id. Dispatch the perspectives of one package one at a time: they share an exclusive
+scope, so a parallel dispatch refuses `EFFECT_BLOCKED` (`effect:scope-active`) until the first finishes. Read [specialist dispatch](../../docs/reference/adversarial-review.md#actual-specialist-dispatch)
 for eligible model selection and recovery. A prepared request is not execution;
 a diagnostic report is not a passing assessment. Keep ordinary acceptance separate.
 

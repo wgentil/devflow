@@ -542,8 +542,14 @@ _EFFECT_LIMITS = ask('effect-limits-approval', EFFECT_LIMITS, EFFECT_LIMITS_INPU
 
 
 def effect_blocked(details, context):
-    """Missing effect limits are a human configuration (configure-effects); any other block is a reservation state."""
+    """Missing effect limits are a human configuration (configure-effects); an active worker on the same exclusive scope
+    is waited for (task 27c F7); any other block is a reservation state."""
     ctx = _Ctx(context)
+    if details.get('reason') == 'SCOPE_ACTIVE':
+        return [_build(step(STATUS, {}, 'Another worker holds this exclusive scope (perspectives of one package share it): '
+                            'wait until it finishes, or follow its dispatch; never move the reservation of a live worker.', then=None),
+                       details, ctx),
+                _build(rerun({}, 'Then dispatch again; perspectives of one package run one at a time.'), details, ctx)]
     return [_build(_EFFECT_LIMITS if details.get('reason') == 'EFFECT_LIMITS_MISSING' else _EFFECT_STATE, details, ctx)]
 
 

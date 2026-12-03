@@ -249,7 +249,8 @@ def _preflight_codes() -> frozenset:
     from .run_preflight import PROBLEM_CODES
     # AUT-4's run-start checks, plus the env_allow and effect-limit refusals the same checks stand for at the command
     # that meets them: an env_allow refused by a gate or verify command, and missing effect limits at dispatch.
-    return frozenset(PROBLEM_CODES) | {'EFFECT_LIMITS_MISSING', 'EFFECT_BLOCKED', 'INVALID_GATE_ENV_ALLOW', 'GATE_ENV_NOT_ALLOWED'}
+    # EFFECT_BLOCKED is one of them only for a missing or exhausted limit (task 27c F7, ``always_defect``).
+    return frozenset(PROBLEM_CODES) | {'EFFECT_LIMITS_MISSING', 'INVALID_GATE_ENV_ALLOW', 'GATE_ENV_NOT_ALLOWED'}
 
 
 PREFLIGHT_CODES = _preflight_codes()
@@ -270,6 +271,11 @@ def always_defect(stop: dict, entries: list, later: list) -> bool:
     code = stop.get('reason_code')
     if code in ALWAYS_DEFECT_CODES:
         return True
+    if code == 'EFFECT_BLOCKED':
+        from .effect_claims import SCOPE_ACTIVE_BLOCKER
+        blockers = stop.get('blocker_ids')
+        if not isinstance(blockers, list) or SCOPE_ACTIVE_BLOCKER not in blockers:
+            return True  # a missing or exhausted limit, or a row that cannot say which effect gate fired
     if code == 'TEST_INTEGRITY_BLOCKED':
         blockers = stop.get('blocker_ids')
         if not isinstance(blockers, list) or not blockers or RE_PROOF_BLOCKERS & set(blockers):

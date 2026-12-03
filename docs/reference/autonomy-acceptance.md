@@ -48,7 +48,9 @@ exactly one class.
      code the AUT-4 run-start preflight surfaces before item work (`run_preflight.PROBLEM_CODES`:
      `VERIFICATION_DECLARATION_MISSING`, `VERIFY_ARGV_UNBOUND`, `VERIFY_INTERPRETER_FORBIDDEN`, `ENV_ALLOW_INVALID`,
      `GATE_RUNNER_UNRESOLVED`, `GATE_RUNNER_HASH_DIFFERS`, `PROTECTED_PATHS_UNCOMMITTED`, `RUNNER_REPORT_UNSTRUCTURED`;
-     plus `EFFECT_LIMITS_MISSING`, `EFFECT_BLOCKED`, `INVALID_GATE_ENV_ALLOW` and `GATE_ENV_NOT_ALLOWED`), which after
+     plus `EFFECT_LIMITS_MISSING`, `INVALID_GATE_ENV_ALLOW`, `GATE_ENV_NOT_ALLOWED`, and `EFFECT_BLOCKED` for a missing or
+     exhausted effect limit: blocker `effect:limits-missing` or `effect:limit-exhausted`, or a row with no
+     `effect:scope-active` blocker, which fails closed), which after
      run start is a late-prerequisite surprise by definition, and (ruling AL2) `TEST_INTEGRITY_BLOCKED` for a RED/GREEN
      contract mismatch (blocker `test-integrity:red-green-contract-mismatch`) and (ruling AL4) for a GREEN with no RED
      under the current contract ("Linked versioned RED proof required.", blocker `test-integrity:linked-red-missing`):
