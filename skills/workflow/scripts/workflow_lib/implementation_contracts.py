@@ -148,7 +148,9 @@ def verifier_targets(subject, scope):
         return own(session_item(subject))
     items = [i for i in subject.get('plan', {}).get('work_items', []) if isinstance(i, dict) and i.get('kind') == 'code'
              and (not scope.get('item_id') or i.get('id') == scope['item_id'])]
-    if not items:
+    # An item that declares no verification targets cannot be judged here (its GREEN's targets are not derivable): the
+    # coverage and GREEN-membership rules still apply to it, unchanged.
+    if not items or any(not isinstance(i.get('verification_target_ids'), list) for i in items):
         return None
     return set().union(*(own(i) for i in items))
 
@@ -163,11 +165,27 @@ def unverified_neighbors(subject, contract):
     return sorted(named - allowed)
 
 
+def unverified_targets(subject, contract):
+    """Task 27e round 2 (M6): the target_ids ``contract`` names, in a behaviour or a neighbouring case, that its scope's
+    own verification does not run, sorted, and which of the two kinds name them (``['behavior', 'neighboring']``)."""
+    allowed = verifier_targets(subject, contract.get('scope') if isinstance(contract, dict) else None)
+    if allowed is None:
+        return [], []
+    found = {}
+    for kind, key in (('behavior', 'behaviors'), ('neighboring', 'neighboring')):
+        rows = contract.get(key) if isinstance(contract.get(key), list) else []
+        for row in rows:
+            for target in (row.get('target_ids') if isinstance(row, dict) and isinstance(row.get('target_ids'), list) else []):
+                if isinstance(target, str) and target not in allowed:
+                    found.setdefault(target, set()).add(kind)
+    return sorted(found), [k for k in ('behavior', 'neighboring') if any(k in kinds for kinds in found.values())]
+
+
 def contract_admission(subject, record):
     """The checks `review contract` makes before it records (fresh calls only; the reducer and replay are unchanged):
     an enveloped input (``{run_id, record}``) is named as such, because the command takes the bare record (task 27e).
 
-    Ruling AV3: neighbouring targets outside the item's own verifier (``unverified_neighbors``) are not refused here (the
+    Ruling AV3: contract targets outside the item's own verifier (``unverified_targets``) are not refused here (the
     protected ``test_review_contracts`` fixture records such a contract through this command); the receipt carries an
     advisory (``contract_advisories``), and the test-quality gate refuses a review of it as contract-side."""
     if isinstance(record, dict) and set(record) == ENVELOPE_FIELDS:
@@ -177,25 +195,27 @@ def contract_admission(subject, record):
 
 
 def contract_advisories(subject, record, context):
-    """Ruling AV3: `review contract` records a contract whose neighbouring targets its item's own verifier does not run
-    (the coverage and GREEN-membership rules then refuse every test review of it), and its receipt says so now, naming
-    the targets and the two honest fixes. Read-only: the journal and its receipt are unchanged. Never raises."""
+    """Ruling AV3: `review contract` records a contract naming targets (a behaviour's or a neighbouring case's) that its
+    item's own verifier does not run (the coverage and GREEN-membership rules then refuse every test review of it), and
+    its receipt says so now, naming the targets and the honest fixes. Read-only: the journal and its receipt are
+    unchanged. Never raises."""
     try:
         if not isinstance(subject, dict) or not isinstance(record, dict) or not isinstance(record.get('scope'), dict):
             return []
-        missing = unverified_neighbors(subject, record)
+        missing, sources = unverified_targets(subject, record)
         if not missing:
             return []
         item = record['scope'].get('item_id')
-        details = {'reason': 'TARGET_NOT_VERIFIED', **({'item_id': item} if item else {}), 'target_ids': missing}
+        details = {'reason': 'TARGET_NOT_VERIFIED', **({'item_id': item} if item else {}), 'target_ids': missing,
+                   'sources': sources}
         from .recovery import contract_target_advice
-        message = ('Recorded, but no test review of this contract can pass: its neighbouring targets '
+        message = ('Recorded, but no test review of this contract can pass: its ' + ' and '.join(sources) + ' targets '
                    + ', '.join(missing) + ' are not run by ' + ('item ' + item if item else 'this scope') + "'s own "
-                   'verification (plan targets or `build extend-tests`). Add them with `build extend-tests`, or record the '
-                   "neighbouring case as not applicable with a reason; a dependency's own tests stay that dependency's evidence.")
+                   'verification (plan targets or `build extend-tests`). Add them with `build extend-tests`, or take them '
+                   "out of the contract; a dependency's own tests stay that dependency's evidence.")
         return [{**details, 'message': message,
-                 'recovery': contract_target_advice(details, context, 'The contract names neighbouring targets this item\'s '
-                                                    'own verification does not run.')}]
+                 'recovery': contract_target_advice(details, context, 'The contract names targets this item\'s own '
+                                                    'verification does not run.')}]
     except Exception:
         return []
 

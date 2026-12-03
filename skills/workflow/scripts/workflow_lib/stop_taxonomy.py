@@ -187,7 +187,7 @@ def stop_subject(result, argv) -> dict:
 def record_stop(root: Path, stop: dict) -> dict:
     """Append one stop to ``<control>/stops.jsonl`` with the locked append telemetry uses. Never raises."""
     try:
-        if not isinstance(stop, dict) or not (stop.get('reason_code') or stop.get('decision')):
+        if not isinstance(stop, dict) or not (stop.get('reason_code') or stop.get('decision') or stop.get('kind') == 'delivered'):
             return {'recorded': False, 'gap': 'invalid_stop'}
         entry = {key: value for key, value in stop.items() if value is not None}
         entry.setdefault('ts', now())
@@ -199,21 +199,12 @@ def record_stop(root: Path, stop: dict) -> dict:
 
 # -- matching a printed recovery ----------------------------------------------------------------------------------
 
-GLOBAL_OPTIONS = ('--binding-id', '--binding-revision')  # run.build_parser's options before the command, one value each
+from .recovery import GLOBAL_OPTIONS, strip_global_options  # noqa: E402,F401  (task 27e M7: one shared stripper)
 
 
 def _command_argv(argv) -> list:
-    """``argv`` without the parser's leading global options (task 27e M1-F2): a binding-prefixed command is matched on its
-    command words, never on the binding's values."""
-    tokens = [str(a) for a in argv or []]
-    while tokens:
-        if tokens[0] in GLOBAL_OPTIONS:
-            tokens = tokens[2:]
-        elif tokens[0].split('=', 1)[0] in GLOBAL_OPTIONS and '=' in tokens[0]:
-            tokens = tokens[1:]
-        else:
-            break
-    return tokens
+    """``argv`` without the parser's leading global options (task 27e M1-F2)."""
+    return strip_global_options(argv)
 
 
 def _plain(argv) -> tuple:
@@ -426,6 +417,46 @@ def _same_attach_subject(stop: dict, entry: dict) -> bool:
     return not given or _flag(entry.get('argv'), '--file') == given
 
 
+def _contract_target_ids(contract: dict) -> list:
+    """Every target id a contract input names, in a behaviour or a neighbouring case."""
+    found = set()
+    for key in ('behaviors', 'neighboring'):
+        for row in contract.get(key) if isinstance(contract.get(key), list) else []:
+            for target in row.get('target_ids') if isinstance(row, dict) and isinstance(row.get('target_ids'), list) else []:
+                if isinstance(target, str):
+                    found.add(target)
+    return sorted(found)
+
+
+def _contract_side(stop: dict):
+    """Task 27e I1: a test-quality refusal the contract caused (CONTRACT_TARGET_UNVERIFIED names its targets as
+    ``target:`` blocker ids, and only it does) as ``(item_id, target_ids)``, else None."""
+    blockers = stop.get('blocker_ids') if isinstance(stop.get('blocker_ids'), list) else []
+    targets = sorted(b[len('target:'):] for b in blockers if isinstance(b, str) and b.startswith('target:'))
+    if stop.get('reason_code') != 'TEST_QUALITY_BLOCKED' or not targets:
+        return None
+    items = [b[len('item:'):] for b in blockers if isinstance(b, str) and b.startswith('item:')]
+    return (items[0] if items else None), targets
+
+
+def _same_contract_subject(stop: dict, entry: dict, between: list) -> bool:
+    """Task 27e I1: a contract-side stop is cleared only by a renewed contract of the same item (read from its --input)
+    that no longer names the unverified targets, or that names them after a successful `build extend-tests` of that item
+    added them all. An input that cannot be read clears nothing."""
+    item, targets = _contract_side(stop)
+    scope = entry.get('contract_scope') if isinstance(entry.get('contract_scope'), dict) else None
+    if not scope or not item or scope.get('item_id') != item:
+        return False
+    if not set(targets) & set(scope.get('target_ids') or []):
+        return True
+    added = set()
+    for row in between:
+        extension = row.get('extension_scope') if isinstance(row, dict) and isinstance(row.get('extension_scope'), dict) else None
+        if extension and _succeeded(row) and extension.get('item_id') == item:
+            added |= set(extension.get('target_ids') or [])
+    return set(targets) <= added
+
+
 def _same_dispatch_subject(stop: dict, entry: dict) -> bool:
     """AP3: a `review dispatch` stop is cleared only by a dispatch of the same perspective, read from each call's --input;
     when the stop's perspective is unknown, only by a dispatch of the same --input (none named: the path and scope match)."""
@@ -494,7 +525,8 @@ def _names_resolution(stop: dict, entries: list, later: list, flags=SUBJECT_IDEN
     review = path[:2] == ('review', 'record')
     human_words = frozenset(_words(e.get('argv')) for e in entries if e.get('kind') == 'human-decision')
     related = _related_decisions(stop, entries) if related_only else None
-    for entry in later:
+    contract_side = path[:2] == ('review', 'contract') and _contract_side(stop) is not None
+    for position, entry in enumerate(later):
         if not isinstance(entry, dict):
             continue
         if (_breaks_hook_chain(entry, *related) if related_only else _is_human_decision(entry, human_words)):
@@ -512,6 +544,8 @@ def _names_resolution(stop: dict, entries: list, later: list, flags=SUBJECT_IDEN
         if path[:2] == ('host', 'attach') and not _same_attach_subject(stop, entry):
             continue
         if path[:2] == ('review', 'dispatch') and not _same_dispatch_subject(stop, entry):
+            continue
+        if contract_side and not _same_contract_subject(stop, entry, later[:position]):
             continue
         return {'operation_id': entry.get('operation_id'), 'command': ' '.join(path)}
     return None
@@ -652,18 +686,36 @@ def _read_jsonl(path: Path) -> list:
     return rows
 
 
+def _delivery_checked(rows: list) -> list:
+    """Task 27e M4: a prompt advisory is recorded before the adapter delivers it (``delivery: pending``), and the adapter
+    confirms the delivery afterwards (a ``kind: delivered`` row). The prompt hook fails closed (`onFailure: block`), so
+    an advisory whose delivery was never confirmed (the host killed the adapter) blocked the prompt: it is a stop. The
+    confirmation rows themselves are dropped."""
+    confirmed = {row.get('delivery_id') for row in rows if row.get('kind') == 'delivered' and row.get('delivery_id')}
+    out = []
+    for row in rows:
+        if row.get('kind') == 'delivered':
+            continue
+        if row.get('delivery') == 'pending' and row.get('delivery_id') not in confirmed:
+            row = {**{k: v for k, v in row.items() if k != 'kind'}, 'delivery': 'unconfirmed'}
+        out.append(row)
+    return out
+
+
 def _all_rows(root: Path) -> list:
     """Every CLI measurement and stop record in the control root, in time order. A refused or blocked command's row
     carries its code and recovery: it is a stop."""
     calls = [{'source': 'cli', **row} for row in _read_jsonl(root / 'offload.jsonl')]
-    merged = [(row.get('ts') or '', index, row) for index, row in enumerate(calls + _read_jsonl(root / 'stops.jsonl'))]
+    stops = _delivery_checked(_read_jsonl(root / 'stops.jsonl'))
+    merged = [(row.get('ts') or '', index, row) for index, row in enumerate(calls + stops)]
     return [row for _, _, row in sorted(merged, key=lambda item: item[:2])]
 
 
 ATTACH_FILE_MAX_BYTES = 65536
 
 
-INPUT_FLAGS = {('host', 'attach'): '--file', ('review', 'dispatch'): '--input'}
+INPUT_FLAGS = {('host', 'attach'): '--file', ('review', 'dispatch'): '--input', ('review', 'contract'): '--input',
+               ('build', 'extend-tests'): '--input'}
 
 
 def _attach_input(argv, cwd=None):
@@ -710,6 +762,15 @@ def _with_attach_scope(rows: list, bindings: dict) -> list:
         given = _attach_input(row.get('argv'), row.get('cwd'))
         if given is None:
             out.append(row)
+            continue
+        if _path(row.get('argv'))[:2] == ('review', 'contract'):  # task 27e I1: the item and targets the contract names
+            scope = given.get('scope') if isinstance(given.get('scope'), dict) else {}
+            out.append({**row, 'contract_scope': {'item_id': _scalar_id(scope.get('item_id')), 'target_ids': _contract_target_ids(given)}})
+            continue
+        if _path(row.get('argv'))[:2] == ('build', 'extend-tests'):  # task 27e I1: the targets an extension adds
+            targets = given.get('target_ids') if isinstance(given.get('target_ids'), list) else []
+            out.append({**row, 'extension_scope': {'item_id': _flag(row.get('argv'), '--item'),
+                                                   'target_ids': sorted(t for t in targets if isinstance(t, str))}})
             continue
         if _path(row.get('argv'))[:2] == ('review', 'dispatch'):  # AP3: the perspective lives in --input
             perspective = given.get('perspective')

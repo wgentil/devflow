@@ -113,7 +113,16 @@ def recovery_text(decision,payload,*,code=None):
 
 
 # The advisory rule is shared with the stop record (task 27e M1-F3): one rule decides block or advisory.
-from workflow_lib.hook_delivery import ADVISORY_PROMPT_REASONS, PROMPT_STATE_ADVISORIES, prompt_advisory  # noqa: E402,F401
+from workflow_lib.hook_delivery import ADVISORY_PROMPT_REASONS, PROMPT_STATE_ADVISORIES, prompt_advisory, delivered_as_block  # noqa: E402,F401
+
+
+def confirm_delivered(payload,decision):
+    """Task 27e M4: confirm a delivered prompt advisory, so its recorded row stays an advisory. Never raises."""
+    try:
+        if isinstance(decision.get('delivery_id'),str) and decision['delivery_id']:
+            from workflow_lib.host_hook import confirm_session_delivery
+            confirm_session_delivery(payload.get('cwd'),payload.get('session_id'),decision['delivery_id'])
+    except Exception:pass
 
 
 def state_advisory(reason,decision,entries,limit):
@@ -207,10 +216,11 @@ def main():
             write_utf8('DevFlow: '+reason+'. '+decision.get('message','Inspect host status and rework the mapped task.')+detail+'\n'
                 +('Blockers: '+', '.join(str(b) for b in blockers[:8])+(f' (+{len(blockers)-8} more)' if len(blockers)>8 else '')+'\n' if blockers else '')
                 +(steps+'\n' if steps else ''),stream=sys.stderr)
-            if event=='UserPromptSubmit' and reason in ADVISORY_PROMPT_REASONS:return 0
+            if delivered_as_block(event,{**decision,'reason_code':reason}):return 2  # the one decision the record uses
             if event=='UserPromptSubmit' and prompt_advisory(reason,decision):
-                write_utf8(state_advisory(reason,decision,entries,effective['wire']['value']));return 0
-            return 2 if event in {'TaskCompleted', 'UserPromptSubmit'} else 0
+                write_utf8(state_advisory(reason,decision,entries,effective['wire']['value']))
+            if event=='UserPromptSubmit':confirm_delivered(payload,decision)  # M4: delivered, after the write
+            return 0
         if decision.get('brief'):
             from workflow_lib.bootstrap import discover_project
             from workflow_lib.host_locators import read_locator

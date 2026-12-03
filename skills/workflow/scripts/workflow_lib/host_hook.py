@@ -18,7 +18,8 @@ def evaluate(project_dir, session_id, event, task_id=None):
     result=_evaluate(project_dir,session_id,event,task_id,notes)
     result=_with_recovery(result,notes['context'])
     if notes.get('advisory') and isinstance(result,dict):result={**result,'advisory':notes['advisory']}
-    _record_stops(result,notes['context'],event)
+    delivery=_record_stops(result,notes['context'],event)
+    if delivery and isinstance(result,dict):result={**result,'delivery_id':delivery}  # the adapter confirms it (M4)
     return result
 
 
@@ -43,20 +44,49 @@ def _record_stops(result, context, event=None):
     """AUT-10: a block and an advisory append a stop record to the control root's stops log. Best effort: a hook never
     fails, blocks or waits on its own telemetry. Task 27e M1-F3: a block the adapter delivers without blocking (every
     SessionStart, an advisory on a prompt) is recorded with kind ``advisory``; every row names its hook event."""
+    delivery=None
     try:
         from pathlib import Path
-        if not isinstance(result,dict) or not context.get('root') or not Path(context['root']).is_dir():return  # never create a root
+        if not isinstance(result,dict) or not context.get('root') or not Path(context['root']).is_dir():return None  # never create a root
         from .stop_taxonomy import record_stop
         base={'source':'hook','run_id':context.get('run_id'),'binding_id':context.get('binding_id'),'event':event}
         if result.get('status')=='block':
             recovery=result.get('recovery')
             from .stop_taxonomy import stop_subject
             from .hook_delivery import delivered_as_block
-            record_stop(Path(context['root']),{**base,'kind':None if delivered_as_block(event,result) else 'advisory',
+            advisory=not delivered_as_block(event,result)
+            # M4: a prompt advisory is only an advisory once the adapter has delivered it (the prompt hook fails closed).
+            pending=advisory and event=='UserPromptSubmit'
+            if pending:
+                from secrets import token_hex
+                delivery=token_hex(12)
+            record_stop(Path(context['root']),{**base,'kind':'advisory' if advisory else None,
                 'reason_code':result.get('reason_code') or 'HOST_CHECK_FAILED',
-                'recovery':recovery if isinstance(recovery,list) else [],'subject':stop_subject(result,[]) or None})
+                'recovery':recovery if isinstance(recovery,list) else [],'subject':stop_subject(result,[]) or None,
+                **({'delivery':'pending','delivery_id':delivery} if pending else {})})
         if result.get('advisory'):
             record_stop(Path(context['root']),{**base,'kind':'advisory','reason_code':'SETTINGS_ADVISORY','recovery':[]})
+        return delivery
+    except Exception:return None
+
+
+def confirm_delivery(root, delivery_id):
+    """Task 27e M4: the adapter delivered the prompt advisory recorded under ``delivery_id``. Never raises."""
+    try:
+        if not isinstance(delivery_id,str) or not delivery_id or not Path(root).is_dir():return
+        from .stop_taxonomy import record_stop
+        record_stop(Path(root),{'source':'hook','kind':'delivered','delivery_id':delivery_id})
+    except Exception:pass
+
+
+def confirm_session_delivery(project_dir, session_id, delivery_id):
+    """``confirm_delivery`` under the session's control root, found as ``record_session_stop`` finds it."""
+    try:
+        project=discover_project(Path(project_dir))
+        locator=read_locator(project,'claude',session_id)
+        index=None if locator else read_task_index(project,'claude',session_id)
+        found=locator['control_root'] if locator else index['control_root'] if index else None
+        if found:confirm_delivery(found,delivery_id)
     except Exception:pass
 
 

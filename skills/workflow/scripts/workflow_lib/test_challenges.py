@@ -109,7 +109,7 @@ def validate_test_quality(subject:dict,package:dict,report:dict)->dict:
     Meaning/relevance is reviewer judgment; schema validation cannot establish
     that an English assertion is correct. Existing identity/transport gates apply.
     """
-    from .implementation_contracts import selected_contracts,contract_current,contract_binding,unverified_neighbors
+    from .implementation_contracts import selected_contracts,contract_current,contract_binding,unverified_targets
     scope={'role':report.get('role','session'),**({'item_id':report['item_id']} if report.get('item_id') else {})}
     contracts=selected_contracts(subject,scope)
     need(contracts and all(contract_current(subject,c) for c in contracts),'Current derived intent required for test-quality assessment.',
@@ -139,15 +139,16 @@ def validate_test_quality(subject:dict,package:dict,report:dict)->dict:
              field=at+'.assertions',rule='a nonempty array of {target_id, input_path, assertion_ref}')
         need(isinstance(alternatives,list) and alternatives and all(a.get('text') and a.get('failure_relevance') for a in alternatives),'Identify plausible wrong behaviors and why the assertion detects them.',
              field=at+'.incorrect_behaviors',rule='a nonempty array, each with text and failure_relevance')
-        unverified=unverified_neighbors(subject,contract)
-        if unverified:  # task 27e M1-F1 (AV1): the contract, not this report, breaks the coverage and GREEN rules below
+        unverified,sources=unverified_targets(subject,contract)
+        if unverified:  # task 27e (AV1, M6): the contract, not this report, breaks the coverage and GREEN rules below
             item_id=contract['scope'].get('item_id')
-            raise WorkflowError('TEST_QUALITY_BLOCKED','The implementation contract names neighbouring targets that '
+            raise WorkflowError('TEST_QUALITY_BLOCKED','The implementation contract names '+' and '.join(sources)+' targets that '
                 +(('item '+item_id) if item_id else 'this scope')+"'s own verification does not run: "+', '.join(unverified)
-                +'. No report can assert them inside its GREEN; renew the contract (`build extend-tests`, or a not-applicable '
-                'neighbouring_disposition), then review a new package.',
-                {'field':at+'.assertions','rule':"neighbouring targets must be in the item's own verification",'perspective':'test',
-                 'reason':'CONTRACT_TARGET_UNVERIFIED',**({'item_id':item_id} if item_id else {}),'target_ids':unverified})
+                +'. No report can assert them inside its GREEN; renew the contract (`build extend-tests`, or take them out '
+                'of the contract), then review a new package.',
+                {'field':at+'.assertions','rule':"contract targets must be in the item's own verification",'perspective':'test',
+                 'reason':'CONTRACT_TARGET_UNVERIFIED',**({'item_id':item_id} if item_id else {}),'target_ids':unverified,
+                 'sources':sources})
         required=set(behavior.get('target_ids',[]))|{t for n in contract.get('neighboring',[]) for t in n.get('target_ids',[])}
         need(required.issubset({a['target_id'] for a in assertions}),'Cover declared behavior and at-risk neighboring targets.',
              field=at+'.assertions',rule='assert every target of the behavior and of its neighboring cases: '+', '.join(sorted(required)))

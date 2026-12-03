@@ -57,10 +57,12 @@ Record `neighboring` cases with reason, evidence and targets, or an explicit
 `neighboring_disposition` with reason and evidence. Neighbouring targets must be
 run by this item's own verifier (plan targets or `build extend-tests`); a
 dependency's own behaviour is not a neighbour unless this item changes it, and
-its tests stay that dependency's evidence. `review contract` still records a
-contract naming other targets, with a receipt `advisories` entry naming them and
+its tests stay that dependency's evidence. Behaviour targets follow the same
+rule. `review contract` still records a contract naming other targets
+(behaviour or neighbouring), with a receipt `advisories` entry naming them and
 the fixes; a test review of it is refused as contract-side
-(`CONTRACT_TARGET_UNVERIFIED`): renew the contract. `review contract --input` takes the bare record, not
+(`CONTRACT_TARGET_UNVERIFIED`): renew the contract (after `build extend-tests`,
+prove RED and GREEN under the extension first). `review contract --input` takes the bare record, not
 `{run_id, record}`. `checks` can reference existing
 configured gate IDs; contracts cannot introduce commands. Rationale records name
 the finding, current scope/source/contract, observed failure, evidence, cause

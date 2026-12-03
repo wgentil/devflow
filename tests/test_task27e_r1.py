@@ -73,10 +73,21 @@ class RecordTimeClassification(unittest.TestCase):
                 'argv': argv, 'recovery': attached['recovery'], 'blocker_ids': attached['blocker_ids'], 'result': 'error'}
 
     def test_renewing_the_contract_after_the_refusal_is_agent_recovered(self):
-        renew = ['review', 'contract', '--root', '/control', '--run-id', 'run', '--input', 'contract-W2-review-2.json',
-                 '--operation-id', 'contract-W2-review-2']
-        result = classify_stop(self.stop(), [{'operation_id': 'contract-W2-review-2', 'run_id': 'run', 'result': 'ok',
-                                              'argv': renew}])
+        """Round 2 (I1): the renewal is read from its --input, so it is a real file: W2's contract, fixed."""
+        import tempfile
+        from workflow_lib.stop_taxonomy import _with_attach_scope
+        fixed = nt.contract('x')
+        fixed.pop('neighboring')
+        fixed['neighboring_disposition'] = {'applicability': 'not-applicable', 'reason': 'W2 does not touch W1.',
+                                            'evidence_refs': ['src/truncate.py']}
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'contract-W2-review-2.json'
+            path.write_text(json.dumps(fixed), encoding='utf-8')
+            renew = ['review', 'contract', '--root', '/control', '--run-id', 'run', '--input', str(path),
+                     '--operation-id', 'contract-W2-review-2']
+            rows = _with_attach_scope([self.stop(), {'operation_id': 'contract-W2-review-2', 'run_id': 'run',
+                                                     'result': 'ok', 'argv': renew}], {})
+            result = classify_stop(rows[0], rows[1:])
         self.assertEqual(result['class'], 'agent-recovered', result)
         self.assertEqual(result['resolved_by'], {'operation_id': 'contract-W2-review-2', 'command': 'review contract'})
 

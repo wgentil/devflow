@@ -32,6 +32,24 @@ PLACEHOLDERS = {'<root>': 'root', '<run-id>': 'run_id', '<item-id>': 'item_id', 
                 '<revision>': 'revision'}
 
 
+GLOBAL_OPTIONS = ('--binding-id', '--binding-revision')  # run.build_parser's options before the command, one value each
+
+
+def strip_global_options(argv) -> list:
+    """``argv`` (as strings) without the parser's leading global options, in the space (``--binding-id B``) or ``=``
+    (``--binding-id=B``) form. Shared by recovery and the stop taxonomy (task 27e): a binding-prefixed command is matched
+    on its command words, never on the binding's values."""
+    tokens = [str(a) for a in argv or []]
+    while tokens:
+        if tokens[0] in GLOBAL_OPTIONS:
+            tokens = tokens[2:]
+        elif '=' in tokens[0] and tokens[0].split('=', 1)[0] in GLOBAL_OPTIONS:
+            tokens = tokens[1:]
+        else:
+            break
+    return tokens
+
+
 def command(argv, inputs=None, **extra):
     return {'kind': 'command', 'cli': 'devflow', 'argv': [str(a) for a in argv], 'inputs': inputs or {}, **extra}
 
@@ -651,9 +669,11 @@ def _attempt_active(details, context):
                             '--red-proof-id': {'from': 'the retained RED proof of ' + item}},
                     then=result,
                     note=f'Attempt {token} of {item}{mode} is still active, and a run has one active attempt. Finish it: '
-                         'record its GREEN (or, if a worker is still running it, wait for the worker to finish). Work on one '
-                         'item at a time: reverify, GREEN, result, then the next item.'),
-            command(result, {'--result': {'needs': 'outcome passed with the GREEN proof id as verifier_proof_id'}},
+                         'record its GREEN (or, if a worker is still running it, wait for the worker to finish). If it '
+                         'cannot pass, skip GREEN and record a failed or blocked result. Work on one item at a time: '
+                         'reverify, GREEN, result, then the next item.'),
+            command(result, {'--result': {'needs': 'outcome passed with the GREEN proof id as verifier_proof_id; or '
+                                                   'failed or blocked (with what failed) if the attempt cannot pass'}},
                     then=ctx.rerun(), note=f'Record the result of {item}, then run the refused command again.')]
 
 
@@ -794,27 +814,55 @@ def _finding_index_blocked(details, context):
 
 
 def _contract_targets(details, context, contract_argv, why):
-    """Task 27e M1-F1 (ruling AV1): neighbouring targets the item's own verification does not run. The two honest paths:
-    record the neighbouring case as not applicable (a dependency's own tests stay its evidence), or add the targets to the
-    item's own tests with `build extend-tests`; each ends with the contract recorded again."""
+    """Task 27e (rulings AV1/AV3, round 2): contract targets (neighbouring, or a behaviour's) that the item's own
+    verification does not run. The honest paths, each ending with the contract recorded again:
+    * add them to the item's own tests: `build extend-tests`, then RED and GREEN for the item's current attempt under
+      the extension (its test contract changed), then the contract;
+    * or take them out of the contract: a behaviour target that is not this item's goes; a neighbouring case this item
+      cannot break is removed or recorded not applicable, with the files this item changes as evidence (a dependency's
+      own tests stay that dependency's evidence)."""
     ctx = _Ctx(context)
     item = details.get('item_id') if isinstance(details.get('item_id'), str) and details['item_id'] else ctx.item_id
+    who = item or 'the item'
     targets = [str(t) for t in details.get('target_ids') or [] if isinstance(t, str)]
     named = ', '.join(targets) or 'the targets the refusal names'
+    sources = [s for s in details.get('sources') or [] if s in ('behavior', 'neighboring')] or ['neighboring']
     extend = _extend_tests({**details, 'item_id': item} if item else details, context,
-                           'Add ' + named + ' (and the test file that defines them) to ' + (item or 'the item') + "'s own "
-                           'tests, only if this item\'s change can break that behaviour; then record the contract again.')
+                           'Add ' + named + ' (and the test file that defines them) to ' + who + "'s own tests, only if "
+                           "this item's change can break that behaviour; then prove RED and GREEN under the extension "
+                           'and record the contract again.')
     extend['inputs']['--input'] = {**extend['inputs']['--input'], 'target_ids': targets}
-    extend['then'] = contract_argv
-    disposition = command(contract_argv, {'--input': {
-        'schema': 'implementation-contract', **({'item_id': item} if item else {}),
-        'remove': 'the neighbouring rows naming ' + named,
-        'neighboring_disposition': {'applicability': 'not-applicable', 'reason': 'why this item cannot break that behaviour',
-                                    'evidence_refs': ['what shows it (the dependency\'s own verification, the files changed)']}}},
-        note=why + ' If this item does not change that behaviour, remove the rows (keep any that name this item\'s own '
-             'targets) or record neighboring_disposition not-applicable with a reason: a dependency\'s own tests stay that '
-             "dependency's evidence. Never weaken a coverage rule to make a report pass.")
-    return [extend, disposition]
+    verify = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', '<attempt-id>',
+              '--argv-json', '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>']
+    red = verify + ['--phase', 'red', '--operation-id', ctx.op('red-extended', item)]
+    green = verify + ['--phase', 'green', '--red-proof-id', '<red-proof-id>', '--red-run-id', ctx.run_id,
+                      '--operation-id', ctx.op('green-extended', item)]
+    proof_inputs = {'--attempt-id': {'from': 'run status active_attempt: the current attempt of ' + who},
+                    '--argv-json': {'schema': 'verify-argv', 'needs': 'an argv that also names the extension test file'},
+                    '--test-path': {'from': "the item's verification inputs plus the extension input paths"},
+                    '--target-id': {'from': "the item's plan targets plus the extension targets"}}
+    extend['then'] = red
+    red_entry = command(red, proof_inputs, then=green,
+                        note="The extension changes the item's test contract, so its GREEN needs a RED under the same "
+                             'contract (build-work reference: a changed test or verifier requires new RED).')
+    green_entry = command(green, {**proof_inputs, '--red-proof-id': {'from': 'the RED just recorded'}}, then=contract_argv,
+                          note='GREEN for ' + who + "'s current attempt under the extension, then record the contract "
+                               'again; a review package only takes proofs bound to the current extension.')
+    fix = {'schema': 'implementation-contract', **({'item_id': item} if item else {})}
+    if 'behavior' in sources:
+        fix['remove'] = 'the behaviour target_ids ' + named + ': a behaviour names only targets of this item'
+    if 'neighboring' in sources:
+        fix['neighboring'] = 'remove the rows naming ' + named + " (keep any that name this item's own targets)"
+        fix['neighboring_disposition'] = {'applicability': 'not-applicable', 'reason': 'why this item cannot break that behaviour',
+                                          'evidence_refs': ['the files this item changes']}
+    disposition = command(contract_argv, {'--input': fix},
+                          note=why + ' If this item does not change that behaviour, take the targets out of the contract'
+                               + (' (a behaviour names only its own item\'s targets)' if 'behavior' in sources else '')
+                               + ('; a neighbouring case may instead be recorded not applicable with a reason and the files '
+                                  "this item changes as evidence: a dependency's own tests stay that dependency's evidence"
+                                  if 'neighboring' in sources else '')
+                               + '. Never weaken a coverage rule to make a report pass.')
+    return [extend, red_entry, green_entry, disposition]
 
 
 def contract_target_advice(details, context, why):
@@ -849,10 +897,7 @@ _contract_blocked.scope, _contract_blocked.ids, _contract_blocked.invariant = 'r
 
 def _words_of(argv):
     """The command words of ``argv`` after the parser's leading global options."""
-    tokens = [str(a) for a in argv]
-    while tokens[:1] and tokens[0] in ('--binding-id', '--binding-revision'):
-        tokens = tokens[2:]
-    return [t for t in tokens if not t.startswith('-')]
+    return [t for t in strip_global_options(argv) if not t.startswith('-')]
 
 
 def _test_quality_blocked(details, context):
@@ -860,8 +905,8 @@ def _test_quality_blocked(details, context):
     Task 27e M1-F1: a refusal the contract causes (its neighbouring targets) is cured by the contract, never a redispatch."""
     if details.get('reason') == 'CONTRACT_TARGET_UNVERIFIED':
         return contract_target_advice(details, context,
-                                      'No reviewer report can pass: the contract names neighbouring targets this item\'s '
-                                      'own verification does not run. Renew the contract (then prepare and review a new '
+                                      'No reviewer report can pass: the contract names targets this item\'s own '
+                                      'verification does not run. Renew the contract (then prepare and review a new '
                                       'package).')
     if isinstance(details.get('field'), str) and details['field']:
         return recovery_catalog.report_field_redispatch(details, context)
