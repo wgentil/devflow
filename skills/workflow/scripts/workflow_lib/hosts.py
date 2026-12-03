@@ -137,6 +137,9 @@ def apply_host_event(state: dict, kind: str, request: dict) -> dict:
     bindings = state.setdefault('host_bindings', {})
     if kind == 'attach':
         _identity(req)
+        if 'declared_model' in req:  # ruling AU4: the host's own model, declared (never observed) by the implementer
+            require(req.get('role') == 'implementer' and isinstance(req['declared_model'], str) and req['declared_model'].strip(),
+                    'declared_model is the implementer host\'s own model ID, a nonempty string.')
         run = state.get('runs', {}).get(req['run_id'])
         require(run and run.get('status') not in {'delivered','discarded'}, 'Active registered run required.')
         require(run.get('host_protocol_version') == 1 or req.get('adopt_legacy') is True or any(b['run_id']==run['id'] for b in bindings.values()), 'Pre-binding legacy run requires explicit legacy adoption.', 'LEGACY_ADOPTION_REQUIRED')

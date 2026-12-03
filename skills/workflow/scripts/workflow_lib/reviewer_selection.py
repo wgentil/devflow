@@ -80,6 +80,37 @@ def select_reviewer(run: dict, host: str, implementer_model: str | None, availab
     return result(implementer_model, 'same-model', why + 'the reviewer uses the implementer model ' + implementer_model + ' at the required effort.')
 
 
+DECLARED_NOTE = 'declared at host attach, not observed'
+
+
+def named_independence(model: str, host: str, implementer_model: str | None, *, require_different: bool,
+                       implementer_host: str | None = None, evidence: str = 'observed') -> dict:
+    """Task 27d W4-F2: the independence of a human-named reviewer model, by the comparison ``select_reviewer`` uses
+    (exact model equality, cross-harness when the hosts differ) and the same ``review.require_different_model`` rule.
+
+    ``evidence`` is how the implementer model is known: 'observed' (its latest receipt) or 'declared' (host attach)."""
+    source = DECLARED_NOTE if evidence == 'declared' else 'observed in its latest model receipt'
+
+    def result(independence, rationale):
+        return {'independence': independence, 'rationale': rationale}
+    if implementer_host is not None and implementer_host != host:
+        return result('cross-harness', f'Reviewer host {host} differs from implementer host {implementer_host}; '
+                                       f'human-named model {model}.')
+    if implementer_model is None:
+        if require_different:
+            _refuse('The implementer model is unknown, so a different reviewer model cannot be established and '
+                    + SETTING + ' requires one.', setting=SETTING, host=host, blocker_ids=['setting:' + SETTING])
+        return result('same-model', f'Human-named reviewer {model} with implementer model unknown, so independence of '
+                                    'model is not established.')
+    if model == implementer_model:
+        if require_different:
+            _refuse('The human-named reviewer model ' + model + ' is the implementer model and ' + SETTING
+                    + ' requires a different one.', setting=SETTING, host=host, blocker_ids=['setting:' + SETTING])
+        return result('same-model', f'Human-named reviewer {model} is the implementer model ({source}).')
+    return result('different-model', f'Human-named reviewer {model} differs from implementer model {implementer_model} '
+                                     f'({source}).')
+
+
 def expand_shipped(selection: dict, reviewer: dict) -> dict:
     """The exact selection a shipped mapping stands for, with the roles and perspectives the human asked for."""
     from .review_authorizations import need

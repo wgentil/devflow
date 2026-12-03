@@ -24,6 +24,51 @@ def implementer_model(run, binding_id):
     return None
 
 
+def implementer_evidence(run, binding):
+    """(model, evidence class) of the implementer: 'observed' from its latest model receipt; else the model its host
+    attach declared (ruling AU4: 'declared', never observed); else (None, 'unknown')."""
+    binding = binding if isinstance(binding, dict) else {}
+    observed = implementer_model(run, binding.get('binding_id'))
+    if observed:
+        return observed, 'observed'
+    declared = binding.get('declared_model')
+    if isinstance(declared, str) and declared:
+        return declared, 'declared'
+    return None, 'unknown'
+
+
+def _implementer_binding(data, run, binding_id, *, required):
+    bindings = data.get('host_bindings', {})
+    if binding_id or required:
+        binding = bindings.get(binding_id) if binding_id else None
+        if not (isinstance(binding, dict) and binding.get('run_id') == run.get('id') and binding.get('role') == 'implementer'):
+            raise _blocked('A shipped mapping needs --binding-id naming this run\'s implementer binding.'
+                           if required else '--binding-id must name this run\'s implementer binding.',
+                           blocker_ids=['binding:implementer-binding-required'], binding='implementer-required')
+        return binding
+    return next((b for b in bindings.values() if isinstance(b, dict) and b.get('run_id') == run.get('id')
+                 and b.get('role') == 'implementer' and b.get('status', 'active') == 'active'), None)
+
+
+def _require_different(data):
+    from .limits import settings_for
+    settings = settings_for(data)
+    if settings.get('unavailable'):
+        raise WorkflowError('SETTINGS_UNAVAILABLE', 'The project settings cannot be read: ' + str(settings.get('reason')))
+    return (settings.get('review') or {}).get('require_different_model', False)
+
+
+def named_reviewer(root: Path, data: dict, run: dict, selection: dict, binding_id):
+    """Task 27d W4-F2: a human-named model's independence and rationale, compared with the implementer the way the
+    shipped path compares, and refused under review.require_different_model the same way. Without --binding-id the
+    run's active implementer binding is compared; with none, the implementer model is unknown."""
+    from .reviewer_selection import named_independence
+    binding = _implementer_binding(data, run, binding_id, required=False)
+    model, evidence = implementer_evidence(run, binding) if binding else (None, 'unknown')
+    return named_independence(selection.get('model'), selection.get('host'), model, require_different=_require_different(data),
+                              implementer_host=binding.get('host') if binding else None, evidence=evidence)
+
+
 def available_models(root, binding, data):
     """The model list of the binding's cached discovery; empty when discovery is unavailable."""
     from . import native_runtime
@@ -37,13 +82,9 @@ def available_models(root, binding, data):
 
 
 def shipped_reviewer(root: Path, data: dict, run: dict, selection: dict, binding_id):
-    from .limits import settings_for
-    from .reviewer_selection import select_reviewer
+    from .reviewer_selection import DECLARED_NOTE, select_reviewer
     bindings = data.get('host_bindings', {})
-    binding = bindings.get(binding_id) if binding_id else None
-    if not (isinstance(binding, dict) and binding.get('run_id') == run.get('id') and binding.get('role') == 'implementer'):
-        raise _blocked('A shipped mapping needs --binding-id naming this run\'s implementer binding.',
-                       blocker_ids=['binding:implementer-binding-required'], binding='implementer-required')
+    binding = _implementer_binding(data, run, binding_id, required=True)
     host = selection.get('host', binding['host'])
     reviewer_binding = binding
     if host != binding['host']:
@@ -53,14 +94,14 @@ def shipped_reviewer(root: Path, data: dict, run: dict, selection: dict, binding
         if reviewer_binding is None:
             raise _blocked('Cross-harness review needs an authorized binding on host ' + str(host) + ' in this run.',
                            blocker_ids=['binding:cross-harness-host-binding-required'], host=host, binding='cross-harness-required')
-    settings = settings_for(data)
-    if settings.get('unavailable'):
-        raise WorkflowError('SETTINGS_UNAVAILABLE', 'The project settings cannot be read: ' + str(settings.get('reason')))
-    require = (settings.get('review') or {}).get('require_different_model', False)
+    require = _require_different(data)
+    model, evidence = implementer_evidence(run, binding)
     try:
-        return select_reviewer(run, host, implementer_model(run, binding['binding_id']),
-                               available_models(root, reviewer_binding, data), require_different=require,
-                               implementer_host=binding['host'])
+        reviewer = select_reviewer(run, host, model, available_models(root, reviewer_binding, data),
+                                   require_different=require, implementer_host=binding['host'])
+        if evidence == 'declared':  # ruling AU4: say that the implementer model was declared, not observed
+            reviewer['rationale'] += f' Implementer model {model} {DECLARED_NOTE}.'
+        return reviewer
     except WorkflowError as exc:
         if exc.details.get('discovery') == 'unavailable':  # name the binding whose discovery to refresh
             exc.details.update(binding_id=reviewer_binding['binding_id'], revision=reviewer_binding['revision'])

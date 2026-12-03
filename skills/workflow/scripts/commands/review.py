@@ -145,8 +145,9 @@ def dispatch(parsed: argparse.Namespace) -> dict:
             record = cli_json_file(parsed.input)
             action = 'review-model-authorize' if parsed.review_command == 'authorize-model' else 'review-model-revoke'
             return commit(parsed, 'domain.enforcement.' + action, {'run_id': parsed.run_id, 'record': record})
-        shipped = parsed.review_command == 'model-proposal' and _shipped_input(parsed)
-        if shipped:  # a v2 scoped read omits host bindings: read the implementer's and the run's others explicitly
+        proposing = parsed.review_command == 'model-proposal'
+        shipped = proposing and _shipped_input(parsed)
+        if proposing:  # a v2 scoped read omits host bindings: read the implementer's and the run's others explicitly
             from workflow_lib.storage_scopes import EntityQuery
             state = read_current(Path(parsed.root), run_id=parsed.run_id, binding_id=getattr(parsed, 'binding_id', None),
                                  queries=(EntityQuery('host_bindings', (('run_id', parsed.run_id),)),))
@@ -161,7 +162,12 @@ def dispatch(parsed: argparse.Namespace) -> dict:
                 from workflow_lib.review_proposals import shipped_reviewer
                 return propose_authorization(run, selection, reviewer=shipped_reviewer(
                     Path(parsed.root), state['data'], run, selection, getattr(parsed, 'binding_id', None)))
-            return propose_authorization(run, selection)
+            # Task 27d W4-F2: a named model records its independence from the implementer, as a shipped one does.
+            from workflow_lib.review_proposals import named_reviewer
+            from workflow_lib.review_authorizations import need
+            need(isinstance(selection, dict), 'Declare the exact host/provider/model, deep profile/high effort and review scopes only.')
+            return propose_authorization(run, selection, independence=named_reviewer(
+                Path(parsed.root), state['data'], run, selection, getattr(parsed, 'binding_id', None)))
         return {'run_id': parsed.run_id, 'authorizations': run.get('review_model_authorizations', {}),
                 'revocations': run.get('review_model_revocations', {})}
     if parsed.review_command in {'summary','escaped-defect','reuse'}:

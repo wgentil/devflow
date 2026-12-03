@@ -301,10 +301,16 @@ is refused with a `host model-discover --refresh` recovery (or, when discovery l
 so same-model applies there until a second one is added. A model that is neither
 shipped nor discovered is never chosen. If the implementer's model is unknown
 (its latest receipt observed none), the selection is recorded `same-model` with
-the rationale "implementer model unknown".
+the rationale "implementer model unknown". A `host attach` file may declare the
+implementer host's own model (`declared_model`, implementer role only); it is used
+only when no receipt observed a model, and the rationale says it was declared at
+host attach, not observed.
 
 The proposal and review evidence record `reviewer_independence`
-(`different-model`, `same-model` or `cross-harness`) and a `rationale`. They are
+(`different-model`, `same-model` or `cross-harness`) and a `rationale`, for a
+shipped proposal and for a human-named model alike: a named proposal
+(`schema_version` 2; recorded version 1 proposals still replay) is compared with
+the implementer (`--binding-id`, else the run's implementer binding) the same way. They are
 the claim the human approved with the proposal hash; admission does not
 re-verify them. `review.require_different_model` (`docs/devflow-settings.json`,
 default `false`) refuses the same-model case, and an unknown implementer model,

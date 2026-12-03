@@ -49,12 +49,22 @@ def expected_basis(record):
 
 # Added to a proposal only when a shipped mapping filled it; the human approving sees both.
 SHIPPED_FIELDS = ('reviewer_independence', 'rationale')
+# Task 27d W4-F2: a named-model proposal that records independence. Version 1 proposals (named without the fields,
+# shipped with them) keep replaying under their original rules.
+NAMED_SCHEMA = 2
 INDEPENDENCE = ('different-model', 'same-model', 'cross-harness')
 
 
-def propose_authorization(subject: dict, selection: dict, *, reviewer: dict | None = None) -> dict:
+def propose_authorization(subject: dict, selection: dict, *, reviewer: dict | None = None,
+                          independence: dict | None = None) -> dict:
+    """``reviewer``: the shipped mapping's selection. ``independence``: a human-named model's comparison with the
+    implementer (task 27d W4-F2), which makes a schema_version 2 proposal carrying the same two fields."""
     _subject(subject)
     shipped = isinstance(selection, dict) and selection.get('mapping') == 'shipped'
+    need(independence is None or not shipped and isinstance(independence, dict)
+         and independence.get('independence') in INDEPENDENCE
+         and isinstance(independence.get('rationale'), str) and independence['rationale'],
+         'A named model proposal needs its reviewer independence and rationale.')
     if shipped:
         from .reviewer_selection import expand_shipped
         need(isinstance(reviewer, dict) and reviewer.get('independence') in INDEPENDENCE
@@ -86,6 +96,9 @@ def propose_authorization(subject: dict, selection: dict, *, reviewer: dict | No
         body.update(DISCLOSURE)
     if shipped:
         body.update(reviewer_independence=reviewer['independence'], rationale=reviewer['rationale'])
+    if independence is not None:
+        body.update(schema_version=NAMED_SCHEMA, reviewer_independence=independence['independence'],
+                    rationale=independence['rationale'])
     return {**body, 'proposal_hash': digest(body)}
 
 
@@ -97,10 +110,14 @@ def _proposal_current(subject, proposal):
     # 0.3.20 recorded Claude proposals without the disclosure; they still replay but never admit.
     shipped = isinstance(proposal, dict) and any(k in proposal for k in SHIPPED_FIELDS)
     extra = set(SHIPPED_FIELDS) if shipped else set()
+    version = proposal.get('schema_version') if isinstance(proposal, dict) else None
+    # Version 2 is a named proposal that must carry both fields; version 1 keeps its original shapes.
+    need(type(version) is int and (version == 1 or version == NAMED_SCHEMA and shipped),
+         'Known exact authorization proposal schema required; declared effort must be disclosed.')
     need(isinstance(proposal, dict) and (set(proposal) == keys | extra or declared and set(proposal) == keys | extra | set(DISCLOSURE)
          and all(proposal[k] is v for k, v in DISCLOSURE.items())),
          'Known exact authorization proposal schema required; declared effort must be disclosed.')
-    need(proposal['schema_version'] == 1 and type(proposal['schema_version']) is int
+    need(proposal['schema_version'] in (1, NAMED_SCHEMA) and type(proposal['schema_version']) is int
          and type(proposal['sequence']) is int and proposal['sequence'] > 0
          and proposal['suitability'] == 'unvalidated' and proposal['run_id'] == subject['id']
          and proposal['spec_hash'] == subject['plan']['spec_hash']
