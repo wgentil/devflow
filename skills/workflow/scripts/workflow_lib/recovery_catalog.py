@@ -421,6 +421,12 @@ _REDISPATCH = step(['review', 'dispatch', '--root', '$root', '--run-id', '$run_i
                    'The recorded report is not the reviewer\'s actual output (a fence is tolerated, nothing else). Dispatch the {perspective} '
                    'perspective again and record exactly the report it returns, unchanged.', then=RECORD_REVIEW)
 
+# Task 27h round 1 (minor 9): an acceptance review has no perspective.
+_REDISPATCH_ACCEPTANCE = step(['review', 'dispatch', '--root', '$root', '--run-id', '$run_id', '--input', '<dispatch.json>', '--operation-id', '$op:redispatch'],
+                              {'--input': {'schema': 'review-dispatch', 'role': 'acceptance', 'package_hash': '{package_hash}'}},
+                              'The recorded report is not the reviewer\'s actual output (a fence is tolerated, nothing else). Dispatch '
+                              'the acceptance review again and record exactly the report it returns, unchanged.', then=RECORD_REVIEW)
+
 
 _FIELD_REDISPATCH = step(['review', 'dispatch', '--root', '$root', '--run-id', '$run_id', '--input', '<dispatch.json>', '--operation-id', '$op:redispatch'],
                          {'--input': {'schema': 'review-dispatch', 'perspective': '{perspective}', 'package_hash': '{package_hash}',
@@ -442,7 +448,8 @@ def adversarial_blocked(details, context):
         return report_field_redispatch(details, context)
     # Task 27d W4-F3: a receipt whose output is no report (prose, a second fence) is cured the same way.
     redispatch = details.get('reason') in ('REPORT_DIFFERS_FROM_OUTPUT', 'OUTPUT_NOT_REPORT')
-    entry = _build(_REDISPATCH if redispatch else _RECORD_AGAIN, details, ctx)
+    shape = (_REDISPATCH if details.get('perspective') else _REDISPATCH_ACCEPTANCE) if redispatch else _RECORD_AGAIN
+    entry = _build(shape, details, ctx)
     if redispatch and isinstance(details.get('invocation_id'), str) and details['invocation_id']:
         # Task 27f G5: a dispatch that returned no report; its invocation id is journaled, so the redispatch needs a new one.
         entry['inputs']['--input'] = {**entry['inputs']['--input'],
