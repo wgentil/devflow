@@ -727,6 +727,9 @@ def _defect_kind(stop: dict, entries: list, later: list) -> str:
     return 'late-prerequisite'
 
 
+SETTING_SCORED_CODES = frozenset({'CONTEXT_BUDGET_EXCEEDED', 'NATIVE_CONTEXT_OVERFLOW'})
+
+
 def classify_stop(stop: dict, later: list, earlier=()) -> dict:
     """``{'class', 'decision'|'defect_kind', 'reason_code'}`` for one stop.
 
@@ -734,6 +737,10 @@ def classify_stop(stop: dict, later: list, earlier=()) -> dict:
     the run's telemetry before it; it only tells a human re-specification from a bare run restart (PLAN_STALE)."""
     code = stop.get('reason_code')
     entries = _entries(stop)
+    if code in SETTING_SCORED_CODES and any(e.get('kind') == 'settings-change' for e in entries):
+        # Task 27h (user decision M4-F1, keep the spec): the run-scoped approval these recoveries now offer first does
+        # not change scoring; the committed setting stays the agent's own recovery, classified as before.
+        entries = [e for e in entries if e.get('kind') == 'settings-change']
     human = _human(stop, entries)
     if human:
         return human

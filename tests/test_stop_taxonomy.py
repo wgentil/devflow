@@ -616,7 +616,7 @@ class FixRound1(unittest.TestCase):
     def test_a_settings_change_recovery_is_cleared_by_the_rerun_succeeding(self):
         stop = refusal('CONTEXT_BUDGET_EXCEEDED', {'required_bytes': 70000, 'max_bytes': 65536, 'limit': 'context.brief_max_bytes', 'source': 'default'})
         rerun = stop['argv']
-        self.assertEqual(stop['recovery'][0]['kind'], 'settings-change')
+        self.assertEqual(stop['recovery'][-1]['kind'], 'settings-change')  # task 27h: the run-scoped approval comes first
         self.assertEqual(classify_stop(stop, [call(rerun)])['class'], 'agent-recovered')
         self.assertEqual(classify_stop(stop, [call(rerun, result='error')])['class'], 'defect')
         self.assertEqual(classify_stop(stop, [call(['run', 'status'] + STEPS)])['defect_kind'], 'fixed-limit')

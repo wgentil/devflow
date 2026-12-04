@@ -55,6 +55,15 @@ class ApprovalFirst(unittest.TestCase):
         self.assertIn('123', text)  # 65659 - 65536 bytes over context.brief_max_bytes
         self.assertIn('context.brief_max_bytes', recovery[0]['note'])
 
+    def test_scoring_is_unchanged(self):
+        from workflow_lib.stop_taxonomy import classify_stop
+        for code in ('CONTEXT_BUDGET_EXCEEDED', 'NATIVE_CONTEXT_OVERFLOW'):
+            stop = {'run_id': 'run', 'argv': DISPATCH, 'reason_code': code, 'result': 'error',
+                    'recovery': attach(code, brief_limit_fields(65536, 70263, data=None, run={}), CTX)['recovery']}
+            rerun = {'run_id': 'run', 'argv': DISPATCH, 'result': 'ok', 'operation_id': 'x'}
+            self.assertEqual(classify_stop(stop, [rerun])['class'], 'agent-recovered', code)
+            self.assertEqual(classify_stop(stop, [])['defect_kind'], 'fixed-limit', code)
+
     def test_without_a_run_the_setting_only(self):
         recovery = attach('CONTEXT_BUDGET_EXCEEDED', brief_limit_fields(65536, 70263, data=None, run={}),
                           {'root': '/c'})['recovery']
