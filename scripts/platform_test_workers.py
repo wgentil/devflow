@@ -441,6 +441,16 @@ def not_failed(result):
     return not (result['failure_traces'] or result['error_traces'] or result['unexpected_successes'])
 
 
+def worker_exited(child):
+    """Whether an owned worker has exited, whoever reaped it: its exit code is known or its sentinel is ready. A Process
+    the executor already closed (its sentinel raises ValueError) has exited (task 27h round 1)."""
+    from multiprocessing.connection import wait as ready
+    try:
+        return child.exitcode is not None or bool(ready([child.sentinel],0))
+    except ValueError:
+        return True
+
+
 def execute(suite,loader,*,failfast=False):
     jobs=loader.jobs
     reasons=list(loader.serial_reasons)
@@ -498,12 +508,11 @@ def execute(suite,loader,*,failfast=False):
         # A worker has exited once its sentinel is ready, whoever reaped it, and an exited worker is never signalled:
         # its PID may already belong to another process.
         from multiprocessing.connection import wait as ready
-        def exited(child):
-            return child.exitcode is not None or bool(ready([child.sentinel],0))
+        exited=worker_exited
         def settle(seconds):
             deadline=time.monotonic()+seconds
             while True:
-                waiting=[child.sentinel for child in children if not exited(child)]
+                waiting=[child.sentinel for child in children if not exited(child)]  # exited() covers a closed one
                 remaining=deadline-time.monotonic()
                 if not waiting or remaining<=0:return
                 ready(waiting,remaining)
