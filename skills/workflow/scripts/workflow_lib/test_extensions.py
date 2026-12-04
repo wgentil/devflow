@@ -73,9 +73,18 @@ def record_extension(subject,record):
         validate_requested_extension(subject,record,item)
     previous=subject.get('test_extensions',{}).get(item['id'])
     if previous and previous.get('authority_hash')==binding['authority_hash']:
-        need(set(previous['input_bindings']).issubset(inputs) and set(previous['target_ids']).issubset(targets)
-             and all(inputs[name]==value for name,value in previous['input_bindings'].items()),
-             'Previously locked additional tests/targets cannot be dropped or weakened; use an actual approved authority amendment when required.')
+        locked='Previously locked additional tests/targets cannot be dropped or weakened; use an actual approved authority amendment when required.'
+        omitted_inputs=sorted(set(previous['input_bindings'])-set(inputs));omitted_targets=[t for t in previous['target_ids'] if t not in targets]
+        if omitted_inputs or omitted_targets:
+            # Task 27g (ruling BX3): the extension is cumulative and explicit. Named, with the merged input to send again.
+            merged={'input_paths':sorted(set(previous['input_bindings'])|set(inputs)),
+                    'target_ids':sorted(set(previous['target_ids'])|set(targets)),
+                    'reason':record.get('reason'),
+                    **({'requested_by_finding':record['requested_by_finding']} if record.get('requested_by_finding') else {})}
+            raise WorkflowError('TEST_EXTENSION_BLOCKED',locked+' Send the cumulative extension: the current inputs and targets plus the new ones.',
+                {'reason':'LOCKED_INPUTS_OMITTED','item_id':item['id'],'omitted':{'input_paths':omitted_inputs,'target_ids':omitted_targets},
+                 'extension':merged})
+        need(all(inputs[name]==value for name,value in previous['input_bindings'].items()),locked)
     row={**deepcopy(record),**binding,'schema_version':1};row['extension_hash']=digest(row)
     updated=deepcopy(subject)
     if previous and previous!=row:updated.setdefault('test_extension_history',[]).append(deepcopy(previous))

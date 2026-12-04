@@ -1148,6 +1148,20 @@ def _extension_blocked(details, context):
                                  'The extension was recorded for an earlier attempt (after reverification, say). Record it again '
                                  'for this attempt with the same content, then run the refused command again: a RED proved under '
                                  'the same extension content stays reusable with --red-proof-id.')]
+    if details.get('reason') == 'LOCKED_INPUTS_OMITTED':
+        # Task 27g (ruling BX3): the extension is cumulative and explicit; print the merged input to send again.
+        omitted = details.get('omitted') if isinstance(details.get('omitted'), dict) else {}
+        named = ', '.join(str(p) for p in list(omitted.get('input_paths') or []) + list(omitted.get('target_ids') or [])) or 'the locked entries'
+        return [_renew_extension(details, ctx, None,
+                                 'The extension is cumulative: keep every input and target of the current extension (' + named
+                                 + ' was left out) and add the new ones. Send this merged input; nothing was recorded.')]
+    if details.get('reason') == 'INPUT_NOT_NEW':
+        paths = [str(p) for p in details.get('paths') or [] if isinstance(p, str)]
+        return [command(ctx.rerun(), {'--input': {'schema': 'test-extension', 'remove': paths,
+                                                  'note': 'Keep the inputs carried from the current extension.'}},
+                        note='A reviewer-requested test adds new test files; these already existed at the prior passed GREEN: '
+                             + ', '.join(paths) + '. Remove them from input_paths (a test that changes an existing file '
+                             'needs its own RED), keep the current extension\'s inputs, then run the command again.')]
     if details.get('reason') == 'UNEXPECTED_FIELDS':
         unexpected = [str(f) for f in details.get('unexpected_fields') or []]
         return [command(ctx.rerun(), {'--input': {'schema': 'test-extension', 'remove': unexpected,

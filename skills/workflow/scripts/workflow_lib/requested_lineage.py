@@ -96,10 +96,26 @@ def validate_requested_extension(subject: dict, record: dict, item: dict) -> Non
 
 
 def _prior_red(subject: dict, green: dict) -> dict:
-    """The RED the prior passed GREEN paired with: its own attempt's RED under the same integrity contract."""
-    if green.get('red_source'):
-        blocked('The prior GREEN used another RED lineage; a reviewer-requested test needs its own attempt\'s RED.')
+    """The RED the prior passed GREEN paired with: its own attempt's RED under the same integrity contract, or (task 27g,
+    ruling BX1) the RED it reused with --red-proof-id after a reverification, when that RED is a passed, fresh RED of the
+    same item and run proved under an identical integrity contract. A prior GREEN that is itself a lineage GREEN stays
+    refused: a chained lineage is a known limit of 0.3.21."""
     contract = (green.get('integrity') or {}).get('contract')
+    source = green.get('red_source')
+    if source:
+        if not isinstance(source, dict) or 'lineage' in source:
+            blocked('The prior GREEN used another RED lineage; a reviewer-requested test needs its own attempt\'s RED.',
+                    {'reason': 'LINEAGE_CHAINED'})
+        red = subject.get('verification_proofs', {}).get(source.get('proof_id')) or {}
+        run_id = subject.get('id', green.get('run_id'))
+        if not (red.get('id') == source.get('proof_id') and source.get('run_id') == run_id and red.get('run_id') == run_id
+                and red.get('phase') == 'RED' and red.get('passed') is True and red.get('fresh') is not False
+                and red.get('item_id') == green.get('item_id') and red.get('token') == source.get('token')
+                and isinstance(red.get('integrity'), dict) and contract is not None
+                and red['integrity'].get('contract') == contract):
+            blocked('The prior GREEN reused a RED that is not a passed, fresh RED of this item and run under an identical '
+                    'integrity contract.', {'proof_id': source.get('proof_id')})
+        return red
     reds = [row for row in subject.get('verification_proofs', {}).values() if row.get('phase') == 'RED' and row.get('passed') is True
             and row.get('token') == green.get('token') and (row.get('integrity') or {}).get('contract') == contract]
     if not reds or not isinstance(reds[-1].get('integrity'), dict):
@@ -213,12 +229,29 @@ def absent_at(repo, base_head: str, paths) -> list:
     return present
 
 
+def carried_extension(subject: dict, item: dict):
+    """The item's extension a new one must carry forward (``record_extension``'s lock): the recorded one under the same
+    authority, or None."""
+    from .test_extensions import _binding
+    previous = (subject.get('test_extensions') or {}).get(item['id'])
+    if not isinstance(previous, dict) or previous.get('authority_hash') != _binding(subject, item)['authority_hash']:
+        return None
+    return previous
+
+
 def check_added_inputs(subject: dict, item: dict, repo, input_paths) -> None:
-    """AP4, at extension time: every input of a reviewer-requested extension is new since the prior passed GREEN."""
+    """AP4, at extension time: every input the reviewer-requested extension adds is new since the prior passed GREEN.
+
+    Task 27g (ruling BX1): the inputs it carries from the item's current extension are not additions. ``record_extension``
+    holds them to that extension's inputs, byte-identical, so only the paths beyond it are checked here."""
     _, green = prior_passed_attempt(subject, item['id'])
-    present = absent_at(repo, green.get('repository_head'), input_paths)
+    previous = carried_extension(subject, item)
+    carried = set((previous or {}).get('input_bindings') or {})
+    present = absent_at(repo, green.get('repository_head'), [path for path in input_paths if path not in carried])
     if present:
-        blocked('A reviewer-requested test adds files: these already existed at the prior passed GREEN.', {'paths': present})
+        blocked('A reviewer-requested test adds files: these already existed at the prior passed GREEN.',
+                {'reason': 'INPUT_NOT_NEW', 'item_id': item['id'], 'paths': present,
+                 **({'carried_paths': sorted(carried)} if carried else {})})
 
 
 def check_lineage_pair(red: dict, green: dict, source: dict) -> None:
