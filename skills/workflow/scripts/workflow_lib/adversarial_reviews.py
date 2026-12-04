@@ -430,9 +430,12 @@ def report_contract(role=None):
     return contract
 
 
+RAW_JSON_RULE='Return only the raw JSON review: no code fence, no text before or after it.'
+
+
 def specialist_prompt(prompt,*,interactive=False):
     return prompt+'\nRead the required review_input artifact and follow value.package.report_contract. Include review_input_ref and reviewed_inputs; never pass missing inputs. '+(
-        'Put the JSON review in the review field of the required worker report.' if interactive else 'Return only the raw JSON review: no code fence, no text before or after it.')
+        'Put the JSON review in the review field of the required worker report.' if interactive else RAW_JSON_RULE)
 
 
 def red_evidence_by_behavior(subject,ids):

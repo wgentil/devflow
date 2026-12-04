@@ -503,7 +503,10 @@ def invoke(root,request,operation_id):
                            'planned requirement exactly once with id, verdict MET/NOT MET/CANNOT VERIFY, '
                            'citations (repo_id/path/line), and rationale. Overall pass requires every requirement '
                            'MET with evidence. These exact verdicts and citations are sealed into this output; '
-                           'the implementer cannot substitute a separate acceptance decision.')
+                           'the implementer cannot substitute a separate acceptance decision. ')
+                # Task 27h: the acceptance output is sealed exactly as returned, so it gets the review stage's format rule.
+                from .adversarial_reviews import RAW_JSON_RULE
+                prompt += RAW_JSON_RULE
             from .review_policy import review_version
             if review_version(run)==1 and binding.get('package_hash'):
                 from .stored_records import require_package

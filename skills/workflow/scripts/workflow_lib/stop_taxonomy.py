@@ -401,6 +401,12 @@ def _same_review_subject(stop: dict, entry: dict) -> bool:
     of the same invocation."""
     if stop.get('perspective'):
         return entry.get('perspective') == stop['perspective']
+    scope = stop.get('dispatch_scope') if _path(stop.get('argv'))[:2] == ('review', 'dispatch') else None
+    if isinstance(scope, dict) and scope.get('package_hash'):
+        # Task 27h: a dispatch stop names its review in --input (or its reviewer binding): the record of the same
+        # package and perspective (none for acceptance) resolves it, never another item's record.
+        return (_flag(entry.get('argv'), '--package-hash') == scope['package_hash']
+                and entry.get('perspective') == scope.get('perspective'))
     for flag in INVOCATION_FLAGS:
         mine = _flag(stop.get('argv'), flag)
         if mine:
@@ -822,8 +828,14 @@ def _with_attach_scope(rows: list, bindings: dict) -> list:
             out.append(row)
             continue
         if _path(row.get('argv'))[:2] == ('review', 'dispatch'):  # AP3: the perspective lives in --input
-            perspective = given.get('perspective')
-            out.append({**row, 'dispatch_scope': {'perspective': perspective} if perspective in PERSPECTIVE_NAMES else {}})
+            binding = bindings.get(given.get('binding_id')) if _scalar_id(given.get('binding_id')) is not None else None
+            binding = binding if isinstance(binding, dict) else {}
+            perspective = given.get('perspective', binding.get('perspective'))
+            scope = {'perspective': perspective} if perspective in PERSPECTIVE_NAMES else {}
+            package = given.get('package_hash', binding.get('package_hash'))  # task 27h: the review it dispatched
+            if isinstance(_scalar_id(package), str):
+                scope['package_hash'] = package
+            out.append({**row, 'dispatch_scope': scope})
             continue
         scope = {key: given[key] for key in ATTACH_SCOPE_KEYS if _scalar_id(given.get(key)) is not None}
         row = {**row, 'attach_scope': scope}
