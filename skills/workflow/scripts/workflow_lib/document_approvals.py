@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from .governing_docs import _git, _path, resolve_governing_docs, canonical_document_bytes
 from .store import WorkflowError, transact
-from .storage_access import read_current, document_diff_approved
+from .storage_access import read_current, document_diff_approved, earliest_document_record
 from .subprocess_env import minimal_env
 
 
@@ -24,7 +24,7 @@ def _repository(data, repo_id):
     return Path(registered['location']).resolve()
 
 
-def _snapshot(repo, paths, data=None, repo_id=None):
+def _snapshot(repo, paths, data=None, repo_id=None, root=None):
     records = {}
     for path in sorted(set(paths)):
         target = _path(repo, path)
@@ -32,6 +32,14 @@ def _snapshot(repo, paths, data=None, repo_id=None):
         before = previous.stdout if previous.returncode == 0 else b''
         accepted = (data or {}).get('governing_input_receipt', {}).get('files', {}).get(str(repo_id) + ':' + path)
         before_exists = previous.returncode == 0
+        if not accepted and root is not None and data is not None:
+            # Task 27g W6-F1 (ruling BX5): until a receipt accepts the path, the earliest DevFlow-journaled proposal's before
+            # image is the baseline when it differs from HEAD's, so committing new governing files never approves them.
+            journaled = earliest_document_record(root, data, repo_id, path)
+            if journaled and 'before_content_base64' in journaled:
+                first = base64.b64decode(journaled['before_content_base64'])
+                if (first, journaled.get('before_exists')) != (before, before_exists):
+                    before, before_exists = first, bool(journaled.get('before_exists'))
         if accepted:
             if 'content_base64' in accepted:
                 before = base64.b64decode(accepted['content_base64'])
@@ -52,7 +60,7 @@ def propose_document_change(root: Path, repo_id: str, paths: list[str]) -> dict:
     state = read_current(root)
     if not isinstance(paths, list) or not paths or any(not isinstance(p, str) for p in paths):
         raise WorkflowError('INVALID_DOCUMENT_PROPOSAL', 'nonempty document paths are required')
-    records = _snapshot(_repository(state['data'], repo_id), paths, state['data'], repo_id)
+    records = _snapshot(_repository(state['data'], repo_id), paths, state['data'], repo_id, root=root)
     proposal = {'repo_id': repo_id, 'files': records,
                 'diff_digest': _digest(json.dumps(records, sort_keys=True).encode())}
     proposal['proposal_hash'] = _digest(json.dumps(proposal, sort_keys=True).encode())
@@ -75,7 +83,7 @@ def approve_document_change(root: Path, proposal_hash: str, actor_id: str) -> di
         return approval
     if not isinstance(actor_id, str) or not actor_id.strip():
         raise WorkflowError('DOCUMENT_APPROVAL_REQUIRED', 'human actor is required')
-    current = _snapshot(_repository(state['data'], proposal['repo_id']), list(proposal['files']), state['data'], proposal['repo_id'])
+    current = _snapshot(_repository(state['data'], proposal['repo_id']), list(proposal['files']), state['data'], proposal['repo_id'], root=root)
     if current != proposal['files']:
         raise WorkflowError('DOCUMENT_PROPOSAL_STALE', 'review a new exact diff before approval')
     transact(root, state['version'], 'document-approval:' + proposal_hash,
@@ -162,7 +170,7 @@ def preflight_governing_inputs(root: Path, state: dict, phase: str, *, record=Tr
         sources[owner][1].add(provenance['path'])
     files = {}
     for owner, (repo, paths) in sources.items():
-        for path, record in _snapshot(repo, list(paths), data, owner).items():
+        for path, record in _snapshot(repo, list(paths), data, owner, root=root).items():
             key = owner + ':' + path
             files[key] = {'repo_id': owner, 'path': path, 'content_digest': record['after_hash'],
                           'git_head': _git(repo, 'rev-parse', 'HEAD').stdout.strip(),

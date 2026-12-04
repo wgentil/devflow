@@ -134,6 +134,26 @@ def document_diff_approved(root, data, repo_id, path, record):
     return False
 
 
+def earliest_document_record(root, data, repo_id, path):
+    """Task 27g W6-F1: the file record of the earliest DevFlow-journaled proposal for (repo_id, path), else None."""
+    if root is None or detect_layout(Path(root))['layout'] != 'v2':
+        for proposal in (data.get('document_proposals') or {}).values():  # journal order
+            record = (proposal.get('files') or {}).get(path) if proposal.get('repo_id') == repo_id else None
+            if isinstance(record, dict):
+                return deepcopy(record)
+        return None
+    from . import sqlite_store as sql
+    with sql.connection(root) as conn:
+        sql.storage_catalog.require_space(conn,sql._space(('document_proposals',)))
+        rows = conn.execute("""SELECT f.proposal_id FROM document_files f JOIN events e ON e.operation_id='document-proposal:'||f.proposal_id
+            WHERE f.repo_id=? AND f.path=? ORDER BY e.sequence LIMIT 1""", (repo_id, path)).fetchall()
+        if not rows:
+            return None
+        proposal = sql._lookup_entity(conn, Path(root), 'document_proposals', rows[0][0])
+    record = ((proposal or {}).get('files') or {}).get(path) if (proposal or {}).get('repo_id') == repo_id else None
+    return deepcopy(record) if isinstance(record, dict) else None
+
+
 def metrics_source_hash(root, conn, data):
     """Preserve the original flat canonical source hash without a giant run map."""
     import hashlib
