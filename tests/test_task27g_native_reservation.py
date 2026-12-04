@@ -56,6 +56,22 @@ class NativeReservation(unittest.TestCase):
         decision = self.decide({'other': {'effect_id': 'other', 'status': 'claimed', 'action_scope': {}}})
         self.assertEqual(decision['recovery'][0]['argv'][:2], ['enforcement', 'effect-transition'])
 
+    # -- round 2 (review R1-A): only a launched native invocation's reservation is reconciled --------------------------
+    def test_a_claimed_owner_bound_effect_without_an_invocation_keeps_effect_transition(self):
+        decision = self.decide({NATIVE: {'effect_id': NATIVE, 'status': 'claimed', 'owner_binding': OWNER, 'action_scope': {}}})
+        self.assertEqual(decision['recovery'][0]['argv'][:2], ['enforcement', 'effect-transition'])
+
+    def test_a_probe_effect_keeps_effect_transition(self):
+        decision = self.decide({NATIVE: {'effect_id': NATIVE, 'status': 'launching', 'effect_kind': 'probe',
+                                         'owner_binding': OWNER, 'action_scope': {}}},
+                               {NATIVE: {'status': 'running', 'scope': {'binding_id': 'bind-review-1'}}})
+        self.assertEqual(decision['recovery'][0]['argv'][:2], ['enforcement', 'effect-transition'])
+
+    def test_an_invocation_row_with_a_claimed_effect_keeps_effect_transition(self):
+        decision = self.decide({NATIVE: {'effect_id': NATIVE, 'status': 'claimed', 'owner_binding': OWNER, 'action_scope': {}}},
+                               {NATIVE: {'status': 'running', 'scope': {'binding_id': 'bind-review-1'}}})
+        self.assertEqual(decision['recovery'][0]['argv'][:2], ['enforcement', 'effect-transition'])
+
 
 if __name__ == '__main__':
     unittest.main()

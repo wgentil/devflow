@@ -177,8 +177,8 @@ def subject_decision(subject: dict, action: str, scope: dict) -> dict:
 
 
 def _native_reservations(subject: dict, decision: dict) -> None:
-    """Task 27g round 1: a blocker that is a native-dispatch reservation (its effect names an owner_binding, or the run's
-    native_invocations hold it) recovers with `host model-reconcile` under the person's attestation. Blocker ids stay."""
+    """Task 27g round 1: a blocker that is a native-dispatch reservation (the run's native_invocations hold it, the effect
+    is launching or uncertain, and it is not a probe) recovers with `host model-reconcile` under the person's attestation. Blocker ids stay."""
     from .recovery import native_reservation_recovery
     effects, invocations = subject.get('effects') or {}, subject.get('native_invocations') or {}
     context = {'run_id': subject.get('id')}
@@ -187,7 +187,9 @@ def _native_reservations(subject: dict, decision: dict) -> None:
         argv, given = entry.get('argv') or [], ((entry.get('inputs') or {}).get('--input') or {})
         identifier = given.get('effect_id') if argv[:2] == ['enforcement', 'effect-transition'] else None
         effect = effects.get(identifier) if isinstance(identifier, str) else None
-        if isinstance(effect, dict) and (effect.get('owner_binding') or identifier in invocations):
+        # Round 2 (R1-A): only a launched native invocation's reservation; a claimed-only or probe effect keeps effect-transition.
+        if (isinstance(effect, dict) and identifier in invocations and effect.get('status') in {'launching', 'uncertain'}
+                and effect.get('effect_kind', 'work') != 'probe'):
             owner = effect.get('owner_binding') if isinstance(effect.get('owner_binding'), dict) else {}
             scope = (invocations.get(identifier) or {}).get('scope') or {}
             entry = native_reservation_recovery(identifier, owner.get('binding_id') or scope.get('binding_id'),
