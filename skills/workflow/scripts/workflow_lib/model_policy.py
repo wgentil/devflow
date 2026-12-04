@@ -144,7 +144,8 @@ def check_declared_receipt(receipt: dict) -> dict:
 
 
 def interruption(invocation: dict, error_kind: str, retries: int) -> dict:
-    if error_kind not in {'auth','network','quota','rate-limit','context','retired','unavailable'}:
+    # Task 27g CX2-F3: 'timeout' is a deadline, not a network failure; the same call cannot succeed without a longer limit.
+    if error_kind not in {'auth','network','quota','rate-limit','context','retired','unavailable','timeout'}:
         raise ValueError('unknown provider error class')
     return {**deepcopy(invocation),'status':'interrupted','error_kind':error_kind,
             'retry_count':retries,'retry_allowed':error_kind in {'network','rate-limit'} and retries < 2,

@@ -560,10 +560,11 @@ class NamedRefusalSiteTests(RecoveryBase):
                                            {'other.py': 'a' * 64}, ['T1'], ['python3', 't.py'], 'json', {})
         attached = self.attached(caught.exception, run_id='run')
         self.assertEqual(attached['blocker_ids'], ['item:W1'])
-        # build verify alone cannot clear a missing declaration: the amendment that declares it comes first.
-        self.assertEqual([e['argv'][:2] for e in attached['recovery']][:1], [['build', 'extend-tests']])
+        # Task 27g: the item declares its inputs, so the refusal names the difference and the first step verifies again
+        # with exactly the declared paths; recording the undeclared file as an input (`build extend-tests`) comes second.
+        self.assertEqual([e['argv'][:2] for e in attached['recovery']][:2], [['build', 'verify'], ['build', 'extend-tests']])
         self.assertEqual(caught.exception.details['contract'], 'declaration')
-        self.assertNotIn(['build', 'verify'], [e['argv'][:2] for e in attached['recovery']])
+        self.assertEqual((caught.exception.details['undeclared'], caught.exception.details['missing']), (['other.py'], ['t.py']))
         # GATE_RUNNER_CHANGED: one blocker per gate.
         with self.assertRaises(WorkflowError) as caught:
             check_gate_runner([sys.executable], {'which': '/nowhere/tool', 'sha256': 'a' * 64}, gate_id='g1')

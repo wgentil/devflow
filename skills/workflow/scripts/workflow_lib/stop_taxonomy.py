@@ -84,8 +84,12 @@ APPROVAL_KINDS = {'limit-override-approval': 'limit-override', 'amend-item-appro
 # specification-approval family. The others cannot occur in a clean acceptance run, so they never pass silently.
 SPEC_FAMILY = {'document-approval': frozenset({'DOCUMENT_APPROVAL_REQUIRED'})}
 # Task 27f round 1 (review F2): no RED route after an in-review fix is the person's call and never passes silently.
+# Task 27g item 11(a): a person's attestation that an orphaned worker stopped (`host model-reconcile` with
+# worker_stop_confirmation) is a human decision outside the AUT-10 list; its receipt is NATIVE_ORPHAN_RECONCILED.
 OUTSIDE_SPEC_LIST = frozenset({'restore-release-files', 'release-refresh-approval', 'repair-limit-reached',
-                               'red-evidence-decision'})
+                               'red-evidence-decision', 'worker-stop-attestation'})
+ATTESTED_CODES = {'NATIVE_ORPHAN_RECONCILED': 'worker-stop-attestation'}
+INPUT_DECISIONS = frozenset({'effect-limits-approval', 'effect-limits-extension-approval', 'protection-inventory-approval'})
 READ_ONLY = frozenset({'status', 'inspect', 'list', 'show', 'verify'})
 # Commands that record a human's decision. A stop's own human-decision entries are added to these.
 HUMAN_COMMANDS = frozenset({('spec', 'approve'), ('run', 'approve'), ('document', 'approve'),
@@ -619,13 +623,25 @@ def _approval_kind(stop: dict, entry: dict):
     return given.get('kind') if isinstance(given, dict) else None
 
 
+def _question_blocked(stop: dict) -> bool:
+    """The stop names a pending question among its blockers (``question:<id>``)."""
+    blockers = stop.get('blocker_ids')
+    return isinstance(blockers, list) and any(isinstance(b, str) and b.startswith('question:') and len(b) > 9 for b in blockers)
+
+
 def _human(stop: dict, entries: list):
     code = stop.get('reason_code')
+    if code in ATTESTED_CODES and stop.get('result') == 'ok':  # the recorded receipt of the person's attestation
+        return {'class': 'human-approval', 'decision': ATTESTED_CODES[code], 'reason_code': code, 'outside_spec_list': True}
     for entry in entries:
         if entry.get('kind') != 'human-decision':
             continue
         decision = entry.get('decision')
         result = {'class': 'human-approval', 'decision': decision, 'reason_code': code}
+        if code == 'INVALID_EVENT' and decision in INPUT_DECISIONS:
+            return result  # task 27g item 12: the person's own decision command refused for its input shape
+        if decision == 'reviewer-question-answer' and _question_blocked(stop):
+            return result  # task 27g F4 (BX4): a stop held by a pending reviewer question, whatever command it refused
         if decision in HUMAN_APPROVALS or decision in EXTRA_APPROVALS:
             kind = APPROVAL_KINDS.get(decision)
             if kind and _approval_kind(stop, entry) != kind:

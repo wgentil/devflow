@@ -85,6 +85,9 @@ def _reduce(data, kind, req, version, *, metrics_source_hash=None):
         run = data.get('runs', {}).get(req.get('run_id'))
         require(run is not None, 'known run required')
         action = kind.removeprefix('domain.enforcement.')
+        # Task 27g item 12: a flat input named only the missing key ('record'); say the request's shape.
+        require(isinstance(req.get('record'), dict),
+                'An enforcement request is {"run_id": ..., "record": {...}}: put the action fields under record.')
         if action in {'review-model-authorize', 'review-model-revoke'}:
             actor = req['record'].get('actor_id') if isinstance(req.get('record'), dict) else None
             if any(row.get('run_id') == req['run_id'] and row.get('actor_id') == actor

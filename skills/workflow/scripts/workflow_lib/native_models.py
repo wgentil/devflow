@@ -354,7 +354,7 @@ def run_bounded(argv, cwd, timeout=30, *, raw=False, env=None, input=None):
     """Bound bytes during capture, not after an unbounded communicate()."""
     if os.name == 'nt':
         try: return bounded_capture(resolve_native_argv(argv, path=absolute_path((os.environ if env is None else env).get('PATH'))), cwd, timeout, MAX_OUTPUT, raw=raw, env=env, input=input)
-        except TimeoutError as exc: raise NativeError('network', str(exc)) from exc
+        except TimeoutError as exc: raise NativeError('timeout', str(exc), {'timeout_seconds': timeout}) from exc
         except ValueError as exc: raise NativeError('context', str(exc)) from exc
         except (OSError, RuntimeError) as exc: raise NativeError('unavailable', str(exc)) from exc
     try:process=subprocess.Popen(argv,cwd=cwd,stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True,env=env)
@@ -373,14 +373,14 @@ def run_bounded(argv, cwd, timeout=30, *, raw=False, env=None, input=None):
     try:
         while selector.get_map():
             remaining=deadline-time.monotonic()
-            if remaining<=0:raise NativeError('network','Native host timed out; invocation is interrupted.')
+            if remaining<=0:raise NativeError('timeout','Native host timed out; invocation is interrupted.',{'timeout_seconds':timeout})
             for key,_ in selector.select(min(remaining,1)):
                 data=os.read(key.fileobj.fileno(),65536)
                 if not data:selector.unregister(key.fileobj);continue
                 if len(buffers[key.fileobj])+len(data)>MAX_OUTPUT:raise NativeError('context','Native output exceeds the supported bound.')
                 buffers[key.fileobj].extend(data)
         remaining=deadline-time.monotonic()
-        if remaining<=0:raise NativeError('network','Native host timed out.')
+        if remaining<=0:raise NativeError('timeout','Native host timed out.',{'timeout_seconds':timeout})
         process.wait(timeout=remaining)
         return subprocess.CompletedProcess(argv,process.returncode,bytes(buffers[process.stdout]) if raw else buffers[process.stdout].decode('utf-8','replace'),bytes(buffers[process.stderr]) if raw else buffers[process.stderr].decode('utf-8','replace'))
     finally:
@@ -421,7 +421,7 @@ class RPC:
         deadline=deadline or time.monotonic()+20
         if self.transport is not None:
             try: self.transport.send(value, max(deadline-time.monotonic(), 0))
-            except TimeoutError as exc: raise NativeError('network', str(exc)) from exc
+            except TimeoutError as exc: raise NativeError('timeout', str(exc)) from exc
             except ValueError as exc: raise NativeError('context', str(exc)) from exc
             except OSError as exc: raise NativeError('unavailable', str(exc)) from exc
             return
@@ -432,7 +432,7 @@ class RPC:
             writer.register(self.process.stdin,selectors.EVENT_WRITE)
             while pending:
                 remaining=deadline-time.monotonic()
-                if remaining<=0:raise NativeError('network','Codex request write timed out.')
+                if remaining<=0:raise NativeError('timeout','Codex request write timed out.')
                 if not writer.select(min(remaining,1)):continue
                 try:count=os.write(self.process.stdin.fileno(),pending[:65536])
                 except BlockingIOError:continue
@@ -441,7 +441,7 @@ class RPC:
     def next(self,deadline):
         if self.transport is not None:
             try: value=self.transport.next(max(deadline-time.monotonic(), 0))
-            except TimeoutError as exc: raise NativeError('network', str(exc)) from exc
+            except TimeoutError as exc: raise NativeError('timeout', str(exc)) from exc
             except (ValueError, EOFError) as exc: raise NativeError('unavailable', str(exc)) from exc
             if not isinstance(value,dict):raise NativeError('unavailable','Codex returned unsupported protocol data.')
             if value.get('method') and 'id' in value:
@@ -449,7 +449,7 @@ class RPC:
             return value
         while b'\n' not in self.buffer:
             remaining=deadline-time.monotonic()
-            if remaining<=0:raise NativeError('network','Codex app-server timed out.')
+            if remaining<=0:raise NativeError('timeout','Codex app-server timed out.')
             if not self.selector.select(min(remaining,1)):continue
             data=os.read(self.process.stdout.fileno(),65536)
             if not data:raise NativeError('network','Codex app-server closed before a result.')

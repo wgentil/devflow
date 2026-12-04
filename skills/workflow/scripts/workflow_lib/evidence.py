@@ -407,7 +407,8 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
             return result
     active = run.get("active_attempt") if run else None
     if not active or active.get("token") != token:
-        raise WorkflowError("ATTEMPT_TOKEN_INVALID", "evidence requires the active attempt token")
+        from .runs import attempt_token_refusal
+        raise attempt_token_refusal(run, token, "evidence requires the active attempt token")
     item_id = active["item_id"]
     work_item = next((item for item in run["plan"]["work_items"] if item["id"] == item_id), None)
     if not work_item or work_item.get("kind") != "code":

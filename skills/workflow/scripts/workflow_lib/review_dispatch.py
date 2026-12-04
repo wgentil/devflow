@@ -132,6 +132,7 @@ DISPATCH_BLOCK_CODES=frozenset({
     'MODEL_SUBSTITUTED','MODEL_INELIGIBLE','DECLARED_EVIDENCE_REQUIRED',
     'UNENCODABLE_FINAL_ANSWER','NATIVE_EXECUTION_INTERRUPTED','INVOCATION_INTERRUPTED',
     'NATIVE_AUTH','NATIVE_CONTEXT','NATIVE_NETWORK','NATIVE_QUOTA','NATIVE_RATE_LIMIT','NATIVE_RETIRED','NATIVE_UNAVAILABLE',
+    'NATIVE_TIMEOUT',
     'ADVERSARIAL_REVIEW_BLOCKED'})
 
 
@@ -163,7 +164,12 @@ def decorate_dispatch_block(result,root,request):
     if isinstance(result.get('prerequisites'),dict):  # the failing checks themselves, with their own recovery
         try:
             from .prerequisite_recovery import decorate
-            named=decorate(result['prerequisites'],root,request.get('run_id') or '<run-id>')
+            try:  # task 27g: the run's attempts, so a settled item's missing focused test names `run reverify` first
+                from .storage_access import read_current
+                current=read_current(Path(root),run_id=request.get('run_id'))['data'].get('runs',{}).get(request.get('run_id'))
+            except Exception:
+                current=None
+            named=decorate(result['prerequisites'],root,request.get('run_id') or '<run-id>',run=current)
             decorated={**result,'blocker_ids':named.get('blocker_ids',[]),'recovery':named.get('recovery',[])}
         except Exception:
             decorated={}

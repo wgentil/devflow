@@ -86,7 +86,11 @@ def verification_integrity_contract(subject: dict, item: dict, input_hashes: dic
         if not input_bindings or any(input_bindings.get(name)!=binding for name,binding in extension['input_bindings'].items()):
             raise WorkflowError('TEST_INTEGRITY_BLOCKED','Additional regression inputs changed; preserve their locked bytes/identity across RED/GREEN.', {'integrity': 'locked-inputs'})
     if not isinstance(declared, list) or not declared or set(declared) != set(input_hashes):
-        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Approved item must declare all verification inputs.', {'item_id': item['id'], 'contract': 'declaration'})
+        named = {}
+        if isinstance(declared, list) and declared:  # task 27g: name the paths, so the recovery can verify the declared set
+            named = {'declared': sorted(set(declared)), 'undeclared': sorted(set(input_hashes) - set(declared)),
+                     'missing': sorted(set(declared) - set(input_hashes))}
+        raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Approved item must declare all verification inputs.', {'item_id': item['id'], 'contract': 'declaration', **named})
     if set(required_targets) != set(targets):
         raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Targets differ from the approved item contract.', {'item_id': item['id']})
     if not isinstance(input_bindings, dict) or set(input_bindings) != set(input_hashes) or any(

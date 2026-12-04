@@ -104,7 +104,9 @@ def execution(root,run_id,token,operation_id=None,client_hash=None,authorization
     from .enforcement_live import assert_registered_repositories
     assert_registered_repositories(run,state['data'])
     active=run.get('active_attempt')
-    if gate_id is None and (not active or active['token']!=token):raise WorkflowError('ATTEMPT_TOKEN_INVALID','Current tool attempt required.')
+    if gate_id is None and (not active or active['token']!=token):
+        from .runs import attempt_token_refusal
+        raise attempt_token_refusal(run,token,'Current tool attempt required.')
     identifier=operation_id or 'tool:'+uuid.uuid4().hex
     action_scope={} if gate_id else {'item_id':active['item_id']}
     gate_context={}

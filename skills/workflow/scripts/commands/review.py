@@ -138,6 +138,24 @@ def _shipped_input(parsed) -> bool:
     return isinstance(selection, dict) and selection.get('mapping') == 'shipped'
 
 
+def _run_view(root, run_id):
+    """The run as read now, for comparing questions before and after a review; None when unreadable."""
+    try:
+        return read_current(root, run_id=run_id)['data'].get('runs', {}).get(run_id)
+    except Exception:
+        return None
+
+
+def _announce_questions(result, before, after, root, run_id):
+    """Task 27g F4 (ruling BX4): a review that opened a reviewer question says so, with the person's answer as the
+    recovery and what the question made stale. The journal and the library result are unchanged."""
+    if not isinstance(result, dict) or not isinstance(before, dict) or not isinstance(after, dict):
+        return result
+    from workflow_lib.prerequisite_recovery import questions_opened
+    opened = questions_opened(before, after, root, run_id)
+    return {**result, 'questions_opened': opened} if opened else result
+
+
 def dispatch(parsed: argparse.Namespace) -> dict:
     if parsed.review_command in {'model-proposal', 'authorize-model', 'revoke-model', 'model-authorizations'}:
         from workflow_lib.review_authorizations import propose_authorization
@@ -235,8 +253,10 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         request=cli_json_file(parsed.input)
         if request.get('run_id',parsed.run_id)!=parsed.run_id:raise WorkflowError('REVIEW_MODEL_BLOCKED','Review request run differs from CLI scope.')
         request={**request,'run_id':parsed.run_id}
+        before=_run_view(root,parsed.run_id)
         # The agent-facing output names a block's blockers and recovery; the library result and journal stay undecorated.
-        return decorate_dispatch_block(dispatch_workflow_review(root,request,parsed.operation_id),root,request)
+        result=decorate_dispatch_block(dispatch_workflow_review(root,request,parsed.operation_id),root,request)
+        return _announce_questions(result,before,_run_view(root,parsed.run_id),root,parsed.run_id)
     if parsed.review_command in {'adopt','assess-risk','contract','rationale','prerequisites'}:
         from .journal import commit
         record=cli_json_file(parsed.input)
@@ -244,7 +264,8 @@ def dispatch(parsed: argparse.Namespace) -> dict:
             from workflow_lib.implementation_contracts import review_prerequisites
             state=read_current(root,run_id=parsed.run_id)
             from workflow_lib.prerequisite_recovery import decorate
-            return decorate(review_prerequisites(state['data']['runs'][parsed.run_id],record),root,parsed.run_id)
+            return decorate(review_prerequisites(state['data']['runs'][parsed.run_id],record),root,parsed.run_id,
+                            run=state['data']['runs'][parsed.run_id])
         if parsed.review_command=='contract' and operation_lookup(root,parsed.operation_id) is None:
             # Task 27e: a fresh-call check only (an enveloped input). A committed operation replays unchanged, and the
             # reducer that replays the journal is untouched.
@@ -363,7 +384,8 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         recovery = {}
         if review.get('schema_version') == 2 and review.get('verdict') == 'request-changes':
             recovery = {'item_status':'pending','next_action':{'command':'run retry','item_id':review['item_id']}}
-        return {**review, **recovery, "state_version": response["state"]["version"], "replayed": response["replayed"]}
+        return _announce_questions({**review, **recovery, "state_version": response["state"]["version"], "replayed": response["replayed"]},
+                                   run, (response["state"].get("data") or {}).get("runs", {}).get(parsed.run_id), root, parsed.run_id)
     if parsed.review_command == 'pr-human-decision':
         package = run.get('review_packages', {}).get(parsed.package_hash)
         from workflow_lib.host_completion import package_current

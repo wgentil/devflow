@@ -24,7 +24,7 @@ DECISIONS = frozenset({'specification-approval', 'reviewer-authorization', 'exte
                        'restore-release-files', 'release-refresh-approval', 'document-approval',
                        'protection-inventory-approval', 'effect-limits-approval', 'reviewer-question-answer',
                        'repair-limit-reached', 'gate-change-approval', 'effect-limits-extension-approval',
-                       'red-evidence-decision'})
+                       'red-evidence-decision', 'worker-stop-attestation'})
 APPROVAL_DECISIONS = {'limit-override': 'limit-override-approval', 'amend-item': 'amend-item-approval',
                       'gate-change': 'gate-change-approval'}
 ACTOR_NEEDS = ('your own actor id (the id this agent records for itself), for example the id this session '
@@ -205,6 +205,34 @@ def _limit_override(details, context):
                  '--value', needed, '--operation-id', ctx.op('limit', name)]
     approval['then'] = [str(a) for a in set_limit]
     return [approval, command(set_limit, {}, then=ctx.rerun())]
+
+
+def _native_timeout(details, context):
+    """Task 27g CX2-F3: a native invocation that ran past review.invoke_timeout_seconds is a deadline, not a network
+    failure. The person may approve a longer run-scoped limit (`run approve`, kind limit-override, then `run set-limit`),
+    then the command runs again; a running worker left behind is reconciled first (`host model-reconcile`)."""
+    ctx = _Ctx(context)
+    name = 'review.invoke_timeout_seconds'
+    from .limits import LIMITS
+    limit = LIMITS[name]
+    current = details['timeout_seconds'] if type(details.get('timeout_seconds')) is int and details['timeout_seconds'] > 0 else limit.default
+    value = min(limit.hard_max, 2 * current)  # a concrete proposal; the person approves this value or names another
+    approval = human('limit-override-approval',
+                     ['run', 'approve', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<approval.json>'],
+                     inputs={'--input': {'schema': 'human-approval', 'kind': 'limit-override',
+                                         'subject': {'run_id': ctx.run_id, 'limit': name, 'value': value},
+                                         'needs': ['actor_id', "provenance {kind: 'user-message', ref}",
+                                                   f'the value the person approves: seconds above the current limit (default {limit.default}), at most {limit.hard_max}']}},
+                     note=f'The invocation ran past {name}'
+                          + (f" ({details['timeout_seconds']}s)" if type(details.get('timeout_seconds')) is int else '')
+                          + ' and was stopped. Only the person approves a longer run-scoped limit. If the host could not '
+                          'reach its service in that time (a captive portal or proxy, say), restore the connection instead.')
+    set_limit = ['run', 'set-limit', '--root', ctx.root, '--run-id', ctx.run_id, '--limit', name,
+                 '--value', value, '--operation-id', ctx.op('limit', name)]
+    approval['then'] = [str(a) for a in set_limit]
+    return [approval, command(set_limit, {'--value': {'from': 'the approved value, if the person chose another'}}, then=ctx.rerun(),
+                              note='Record the approved limit, then dispatch again. If `run status` still shows the '
+                                   'worker running, reconcile it first (`host model-reconcile`).')]
 
 
 def _prompt_over_limit(details, context):
@@ -420,6 +448,8 @@ def _test_integrity(details, context):
     if details.get('integrity') == 'contract-mismatch':
         return _reuse_red(details, ctx)
     if details.get('contract') == 'declaration':
+        if isinstance(details.get('declared'), list) and details['declared']:
+            return _declared_paths(details, context)
         return _declaration_missing(details, context)
     if details.get('contract') == 'authority':
         return _amend_item(details, context, 'Give the item requirement_ids from the approved specification, and plan against its '
@@ -690,6 +720,55 @@ def _run_status(details, context):
     return [command(['run', 'status', '--root', ctx.root, '--run-id', ctx.run_id], {})]
 
 
+# Task 27g item 12: the person's own enforcement decisions, whose malformed input is recovered by that decision again.
+ENFORCEMENT_DECISIONS = {'configure-effects': 'effect-limits-approval', 'extend-effects': 'effect-limits-extension-approval',
+                         'protect-inventory': 'protection-inventory-approval'}
+
+
+def _invalid_event(details, context):
+    """Task 27g item 12: INVALID_EVENT from an enforcement command is a malformed request ({run_id, record}), not a host
+    event. A person's decision command is that decision again with the corrected input; other actions are rerun. Host
+    events keep the catalog recovery."""
+    ctx = _Ctx(context)
+    words = [str(a) for a in ctx.argv] if ctx.argv else []
+    if words[:1] != ['enforcement'] or len(words) < 2:
+        return recovery_catalog.CATALOG['INVALID_EVENT'](details, context)
+    action = words[1]
+    shape = {'--input': {'shape': {'run_id': ctx.run_id, 'record': 'the ' + action + ' fields'},
+                         'fix': 'put the action fields under record; keep run_id at the top level'}}
+    note = ('The enforcement input is {run_id, record}: the ' + action + ' fields go under record. Correct the input file, '
+            'then run the command again.')
+    if action in ENFORCEMENT_DECISIONS:
+        return [human(ENFORCEMENT_DECISIONS[action], words, inputs=shape, note=note + ' It records the person\'s decision.')]
+    return [command(words, shape, note=note)]
+
+
+def _attempt_token_invalid(details, context):
+    """Task 27g: a settled item with no active attempt is verified again through `run reverify`, never by reading a null
+    active attempt; a token of an item whose newer attempt is active names that attempt. Otherwise the catalog recovery."""
+    ctx = _Ctx(context)
+    words = [str(a) for a in ctx.argv] if ctx.argv else None
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) and details['item_id'] else None
+    reverify = details.get('reverify_item')
+    if isinstance(reverify, str) and reverify:
+        then = None
+        if words and '--attempt-id' in words[:-1]:
+            then = list(words)
+            then[then.index('--attempt-id') + 1] = '<attempt-id>'
+        return [command(['run', 'reverify', '--root', ctx.root, '--run-id', ctx.run_id, '--item', reverify,
+                         '--operation-id', ctx.op('reverify', reverify)], {}, then=then,
+                        note=f'{reverify} has no active attempt and its last attempt is settled: `run reverify` issues a new '
+                             'attempt; run the refused command again with that attempt id (`attempt_id` of the reverify result).')]
+    active = details.get('active_attempt')
+    if (isinstance(active, str) and active and item and details.get('active_item_id') == item and words
+            and '--attempt-id' in words[:-1]):
+        argv = list(words)
+        argv[argv.index('--attempt-id') + 1] = active
+        return [command(argv, {}, note=f'The token is an earlier attempt of {item}; its active attempt is {active}. Run the '
+                                        'command again with it.')]
+    return recovery_catalog.CATALOG['ATTEMPT_TOKEN_INVALID'](details, context)
+
+
 def _attempt_active(details, context):
     """Task 27e M1-F2: a refusal that names the run's active attempt is cured by finishing that attempt (its GREEN, then
     `run result`), then running the refused command again. Nothing here discards it: the active attempt holds an issued
@@ -725,6 +804,9 @@ def _attempt_active(details, context):
 
 
 _attempt_active.scope, _attempt_active.ids, _attempt_active.invariant = 'run', (), False  # the catalog entry's blocker ids
+_attempt_token_invalid.scope, _attempt_token_invalid.ids, _attempt_token_invalid.invariant = 'run', (), False
+_native_timeout.scope, _native_timeout.ids, _native_timeout.invariant = 'native', (), False
+_invalid_event.scope, _invalid_event.ids, _invalid_event.invariant = 'host', (), False
 
 
 def _repair_status(details, context):
@@ -780,6 +862,47 @@ def _extend_tests(details, context, why):
                                 'note': 'Only these keys (and requested_by_finding); the run and item come from --run-id and --item.'},
                     '--actor-id': {'needs': ACTOR_NEEDS}},
                    note=why + ' Needs an issued attempt for the item.')
+
+
+def _declared_paths(details, context):
+    """Task 27g: the item declares its inputs, but the verified --test-path set differs. Verify again with exactly the
+    declared set; only if an extra file is meant to be an input, record it with `build extend-tests` first."""
+    ctx = _Ctx(context)
+    declared = [str(p) for p in details['declared']]
+    undeclared = [str(p) for p in details.get('undeclared') or []]
+    missing = [str(p) for p in details.get('missing') or []]
+    words = [str(a) for a in ctx.argv] if ctx.argv else []
+    if words[:2] == ['build', 'verify']:
+        argv, skip = [], False
+        for word in words:
+            if skip:
+                skip = False
+                continue
+            if word == '--test-path':
+                skip = True
+                continue
+            argv.append(word)
+    else:
+        argv = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id,
+                '--phase', '<phase>', '--argv-json', '<test-argv.json>', '--target-id', '<target-id>']
+    tail = argv.index('--operation-id') if '--operation-id' in argv else len(argv)
+    argv = argv[:tail] + [w for path in declared for w in ('--test-path', path)] + argv[tail:]
+    differs = '; '.join(part for part in ('not declared: ' + ', '.join(undeclared) if undeclared else '',
+                                          'declared but not passed: ' + ', '.join(missing) if missing else '') if part)
+    entries = [command(argv, {'--argv-json': {'needs': 'the same argv, naming only the declared test files'}},
+                       note='The --test-path set must equal the item\'s declared inputs (' + ', '.join(declared) + '); ' + differs
+                            + '. Verify again with exactly the declared paths (and drop the others from --argv-json too).')]
+    if undeclared:
+        item = details.get('item_id') if isinstance(details.get('item_id'), str) else ctx.item_id or '<item-id>'
+        entries.append(command(['build', 'extend-tests', '--root', ctx.root, '--run-id', ctx.run_id, '--item', item,
+                                '--input', '<extension.json>', '--operation-id', ctx.op('extend-tests', item), '--actor-id', '<actor-id>'],
+                               {'--input': {'schema': 'test-extension', 'input_paths': undeclared,
+                                            'needs': ['target_ids', 'reason', 'the current extension\'s inputs and targets too']},
+                                '--actor-id': {'needs': ACTOR_NEEDS}},
+                               then=ctx.rerun() if words else None,
+                               note='Only if ' + ', '.join(undeclared) + ' is meant to be a verification input: record it in a '
+                                    'cumulative extension, then run the refused command again.'))
+    return entries
 
 
 def _declaration_missing(details, context):
@@ -1350,7 +1473,7 @@ RECOVERY = {
     'LIMIT_ABOVE_HARD_BOUND': _limit_hard_bound,
     'LIMIT_ABOVE_EFFECTIVE': _limit_override,
     'REVIEW_RECORD_LIMIT': _limit_override,
-    'NATIVE_PROMPT_OVER_LIMIT': _prompt_over_limit,
+    'NATIVE_PROMPT_OVER_LIMIT': _prompt_over_limit, 'NATIVE_TIMEOUT': _native_timeout,
     'SPEC_PAIR_OVER_LIMIT': _limit_setting('repository.read_max_bytes'),
     'CONTEXT_SOURCE_OVER_LIMIT': _limit_setting('repository.read_max_bytes'),
     'INVALID_GOVERNING_DOCS': _governing_docs,
@@ -1372,6 +1495,7 @@ RECOVERY = {
     'FINDING_INDEX_BLOCKED': _finding_index_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status, 'ATTEMPT_ACTIVE': _attempt_active, 'ITEM_INELIGIBLE': _item_ineligible,
+    'ATTEMPT_TOKEN_INVALID': _attempt_token_invalid, 'INVALID_EVENT': _invalid_event,
     'NATIVE_UNAVAILABLE': _native_unavailable, 'NESTED_SANDBOX_UNAVAILABLE': _nested_sandbox,
     'ITEM_REVIEW_SUPERSEDED': _item_review_superseded, 'REVIEW_INPUT_PATHS_INVALID': _review_input_paths, 'FINDING_CLOSURE_BLOCKED': _finding_closure_blocked, 'ORACLE_REVIEW_REQUIRED': _oracle_review_required, 'PATH_ACCESS_DENIED': _path_access, 'PATH_UNAVAILABLE': _path_access,
     'ACTIVE_ATTEMPT': _run_status, 'TASK_ATTEMPT_STALE': _run_status, 'FINAL_PROOF_REQUIRED': _run_status,

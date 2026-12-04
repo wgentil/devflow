@@ -107,10 +107,34 @@ def issue_attempt(run: dict, item_id: str) -> dict:
     return result
 
 
+def attempt_token_refusal(run, token, message: str) -> WorkflowError:
+    """Task 27g: ATTEMPT_TOKEN_INVALID naming what the recovery needs: the item the token belongs to, the run's active
+    attempt and its item, and ``reverify_item`` when the token is the item's settled last attempt, no attempt is active
+    and the item is complete (so `run reverify` issues the next one)."""
+    run = run if isinstance(run, dict) else {}
+    details = {'attempt_id': token} if isinstance(token, str) and token else {}
+    if isinstance(run.get('id'), str):
+        details['run_id'] = run['id']
+    active = run.get('active_attempt') if isinstance(run.get('active_attempt'), dict) else None
+    if active and isinstance(active.get('token'), str):
+        details.update(active_attempt=active['token'], active_item_id=active.get('item_id'))
+    for item_id, item in (run.get('items') or {}).items():
+        attempts = item.get('attempts') if isinstance(item, dict) else None
+        if not isinstance(attempts, list) or not any(isinstance(a, dict) and a.get('token') == token for a in attempts):
+            continue
+        details['item_id'] = item_id
+        last = attempts[-1] if isinstance(attempts[-1], dict) else {}
+        if (active is None and last.get('token') == token and last.get('status') != 'active'
+                and item.get('status') == 'complete'):
+            details['reverify_item'] = item_id
+        break
+    return WorkflowError("ATTEMPT_TOKEN_INVALID", message, details)
+
+
 def _active(run: dict, token: str) -> dict:
     attempt = run.get("active_attempt")
     if not attempt or attempt.get("token") != token:
-        raise WorkflowError("ATTEMPT_TOKEN_INVALID", "attempt token is missing, stale, or already used")
+        raise attempt_token_refusal(run, token, "attempt token is missing, stale, or already used")
     if attempt.get("state_version") != run.get("state_version"):
         raise WorkflowError("STALE_ATTEMPT", "attempt token belongs to an earlier state version")
     return attempt
