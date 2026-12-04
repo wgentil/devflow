@@ -109,7 +109,7 @@ def _refuse_unissued(parsed, record) -> None:
     the run's implementer evidence; a proposal claiming anything else is refused. An authorization already recorded is
     not checked again, so its retry replays as before."""
     proposal = record.get('proposal') if isinstance(record, dict) else None
-    if not (isinstance(proposal, dict) and 'rationale' in proposal):
+    if not (isinstance(proposal, dict) and isinstance(proposal.get('selection'), dict)):
         return
     from workflow_lib.storage_scopes import EntityQuery
     state = read_current(Path(parsed.root), run_id=parsed.run_id,

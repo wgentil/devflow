@@ -123,7 +123,18 @@ def require_issued_claims(root, data, run, proposal) -> None:
     """Refuse REVIEW_PROPOSAL_NOT_ISSUED when a proposal that records a reviewer independence and rationale claims
     anything DevFlow would not issue for it now (a host-edited, re-digested rationale, say). Nothing is stored at
     proposal time: the claim is re-derived."""
-    if not (isinstance(proposal, dict) and 'rationale' in proposal and isinstance(proposal.get('selection'), dict)):
+    if not (isinstance(proposal, dict) and isinstance(proposal.get('selection'), dict)):
+        return
+    def refuse(message):
+        raise WorkflowError('REVIEW_PROPOSAL_NOT_ISSUED', message, {'run_id': run.get('id'),
+                                                                    'proposal_hash': proposal.get('proposal_hash')})
+    if 'rationale' not in proposal:
+        # Round 2 (R1-I1): a schema-1 named proposal records no claim, so it cannot stand in for the claim DevFlow
+        # issues when the run's implementer is on the reviewer's host (a downgraded or hand-built proposal).
+        binding = _implementer_binding(data, run, None, required=False)
+        if isinstance(binding, dict) and binding.get('host') == proposal['selection'].get('host'):
+            refuse('This proposal records no reviewer independence or rationale, but DevFlow issues one for its '
+                   'selection: prepare the proposal again with review model-proposal and show that to the person.')
         return
     claims = issued_claims(root, data, run, proposal)
     if (proposal.get('reviewer_independence'), proposal.get('rationale')) not in claims:
