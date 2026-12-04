@@ -405,6 +405,35 @@ def acceptance_identity(acceptance: dict) -> str:
     return hashlib.sha256(_canonical(body).encode()).hexdigest()
 
 
+def acceptance_package_changes(stored: dict, rebuilt: dict) -> list:
+    """Task 27h (W7-F2): the package keys that changed since the acceptance package was prepared. Findings indexed since
+    (the acceptance review's own, say) are outputs, as in ``review_enforcement.review_bindings_current``: every finding
+    the stored package held must be unchanged in the rebuilt one, and history may only grow. Everything else binds."""
+    def grown(old, new):  # every entry the stored mapping held is still there, unchanged
+        if isinstance(old, dict) and isinstance(new, dict):
+            return all(key in new and new[key] == value for key, value in old.items())
+        return old == new
+    changed = []
+    for key in sorted((set(stored) | set(rebuilt)) - {'package_hash'}):
+        old, new = stored.get(key), rebuilt.get(key)
+        if key == 'finding_index' and isinstance(old, dict) and isinstance(new, dict):
+            same = all(
+                (isinstance(value, dict) and isinstance(new.get(part), dict) and grown(value, new[part]))
+                or (isinstance(value, list) and isinstance(new.get(part), list) and new[part][:len(value)] == value)
+                or (not isinstance(value, (dict, list)) and new.get(part) == value)
+                for part, value in old.items()) and set(old) == set(new)
+        elif key == 'enforcement_bindings' and isinstance(old, dict) and isinstance(new, dict):
+            old_logical, new_logical = dict(old.get('logical') or {}), dict(new.get('logical') or {})
+            old_findings, new_findings = old_logical.pop('findings', {}) or {}, new_logical.pop('findings', {}) or {}
+            same = (old_logical == new_logical and grown(old_findings, new_findings)
+                    and {k: v for k, v in old.items() if k != 'logical'} == {k: v for k, v in new.items() if k != 'logical'})
+        else:
+            same = old == new
+        if not same:
+            changed.append(key)
+    return changed
+
+
 def accept_requirements(run: dict, report: dict, repository_snapshots: dict, *, control_root=None) -> dict:
     from .review_evidence import verify_current_evidence
     verify_current_evidence(control_root,run,{'acceptance'})
@@ -440,8 +469,11 @@ def accept_requirements(run: dict, report: dict, repository_snapshots: dict, *, 
     repo_inputs = {repo_id: {"location": value["location"], "base": value["base"], "head": value["head"]}
                    for repo_id, value in package.get("repositories", {}).items()}
     current_package = prepare_review(run, "acceptance", repo_inputs, package.get("prior_findings", []))
-    if current_package.get("package_hash") != package_hash:
-        raise ValueError("acceptance review package is stale")
+    changed = acceptance_package_changes(package, current_package)
+    if changed:
+        from .store import NamedRejection
+        raise NamedRejection('ACCEPTANCE_PACKAGE_STALE', 'acceptance review package is stale: ' + ', '.join(changed)
+                             + ' changed after it was prepared', {'package_hash': package_hash, 'changed': changed})
     if set(repository_snapshots) != set(package.get("repositories", {})):
         raise ValueError("acceptance repository snapshots must cover the reviewed repositories")
     verified_snapshots = {}

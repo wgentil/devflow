@@ -1484,6 +1484,62 @@ def _argv_outside_repository(details, context):
                                                     'repository-relative path', 'outside_paths': paths}}, note=why)]
 
 
+def _package_again(details, context, why, role=None):
+    """Task 27h (CX3-F4, W7-F2): prepare the review package again at the full current HEAD of each repository."""
+    ctx = _Ctx(context)
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) else None
+    role = role or (details.get('role') if details.get('role') in ('item', 'branch', 'acceptance')
+                    else 'item' if item else 'branch')
+    argv = ['review', 'package', '--root', ctx.root, '--run-id', ctx.run_id, '--role', role,
+            *(['--item', item] if item else []), '--repositories-json', '<repositories.json>',
+            '--operation-id', ctx.op('package-again', details.get('package_hash') or details.get('repo_id') or role)]
+    return command(argv, {'--repositories-json': {
+        'needs': 'each repository location, base and head as full commit ids (git rev-parse), head the current HEAD'}},
+        note=why)
+
+
+def _acceptance_package_stale(details, context):
+    changed = [str(k) for k in details.get('changed') or []] if isinstance(details.get('changed'), list) else []
+    return [_package_again(details, context, 'The acceptance package changed after it was prepared ('
+                           + (', '.join(changed) or 'its inputs') + '). Prepare a new acceptance package, dispatch '
+                           'and record its review, then run accept again with that package.', role='acceptance')]
+
+
+def _review_head_not_verified(details, context):
+    return [_package_again(details, context, 'The package was prepared with a head that is not the full current HEAD '
+                           f'of {details.get("repo_id") or "the repository"}, so it can never be recorded against. '
+                           'Prepare it again with full commit ids, then dispatch and record the review of that package.')]
+
+
+def _review_revision_abbreviated(details, context):
+    ctx = _Ctx(context)
+    full = details.get('full') if isinstance(details.get('full'), str) else None
+    why = (f"Give {details.get('repo_id')} {details.get('field')} as its full commit id"
+           + (f' ({full})' if full else ' (git rev-parse --verify <rev>^{commit})') + ', then prepare the package again.')
+    argv = ctx.rerun()
+    return [command(argv, {'--repositories-json': {'fix': why, 'repo_id': details.get('repo_id'),
+                                                   'field': details.get('field'), **({'full': full} if full else {})}},
+                    note=why)]
+
+
+def _review_repository_incomplete(details, context):
+    ctx = _Ctx(context)
+    missing = [str(k) for k in details.get('missing') or []] if isinstance(details.get('missing'), list) else []
+    why = (f"Each repository in --repositories-json needs location, base and head (full commit ids); "
+           f"{details.get('repo_id') or 'a repository'} lacks {', '.join(missing) or 'one of them'}.")
+    return [command(ctx.rerun(), {'--repositories-json': {'fix': why, 'missing': missing}}, note=why)]
+
+
+def _review_tool_unconfirmed(details, context):
+    ctx = _Ctx(context)
+    argv = ctx.rerun()
+    if argv[:2] == ['review', 'record'] and '--tool-available' not in argv:
+        argv = argv + ['--tool-available']
+    return [command(argv, {'--tool-available': {'needs': 'the reviewer confirms it had its independent review tooling'}},
+                    note='Record the review again with --tool-available, which confirms the reviewer had its independent '
+                         'review tooling. Never add it for a reviewer that did not.')]
+
+
 def _interpreter_forbidden(details, context):
     return _amend_item({**details, 'code': 'interpreter'}, context,
                        'Run a script or module instead of an inline interpreter in verification_command.argv, or list '
@@ -1580,6 +1636,9 @@ RECOVERY = {
     'NATIVE_CONTEXT_OVERFLOW': _limit_setting('review.reviewer_prompt_max_bytes'),
     'VERIFICATION_DECLARATION_MISSING': _declaration_missing, 'VERIFY_ARGV_UNBOUND': _argv_unbound,
     'VERIFY_ARGV_OUTSIDE_REPOSITORY': _argv_outside_repository, 'NATIVE_HOME_CHANGED': _native_home_changed,
+    'ACCEPTANCE_PACKAGE_STALE': _acceptance_package_stale, 'REVIEW_HEAD_NOT_VERIFIED': _review_head_not_verified,
+    'REVIEW_REVISION_ABBREVIATED': _review_revision_abbreviated, 'REVIEW_REPOSITORY_INCOMPLETE': _review_repository_incomplete,
+    'REVIEW_TOOL_UNCONFIRMED': _review_tool_unconfirmed,
     'VERIFY_INTERPRETER_FORBIDDEN': _interpreter_forbidden, 'ENV_ALLOW_INVALID': _env_allow_invalid,
     'REUSE_RUN_CONFIG_UNAVAILABLE': _reuse_unavailable, 'ACTOR_REQUIRED': _actor_required,
     'GATE_RUNNER_UNRESOLVED': _gate_configure('Make the gate command resolvable (install it, fix the repository path, PATH or env_allow), then record it.'),
@@ -1625,7 +1684,9 @@ BLOCKER_FIELDS.update({
     'HOOK_OUTPUT_OVERFLOW': ('limit',),
     'GATE_RUNNER_UNRESOLVED': ('gate_id',), 'GATE_RUNNER_HASH_DIFFERS': ('gate_id',),
     'PROTECTED_PATHS_UNCOMMITTED': ('paths',), 'VERIFY_ARGV_UNBOUND': ('unbound_test_paths',),
-    'VERIFY_ARGV_OUTSIDE_REPOSITORY': ('paths',),
+    'VERIFY_ARGV_OUTSIDE_REPOSITORY': ('paths',), 'ACCEPTANCE_PACKAGE_STALE': ('package_hash', 'changed'),
+    'REVIEW_HEAD_NOT_VERIFIED': ('repo_id',), 'REVIEW_REVISION_ABBREVIATED': ('repo_id', 'field'),
+    'REVIEW_REPOSITORY_INCOMPLETE': ('repo_id', 'missing'), 'REVIEW_TOOL_UNCONFIRMED': ('flag',),
     'VERIFICATION_DECLARATION_MISSING': ('item_id',), 'ENV_ALLOW_INVALID': ('item_id',),
     'VERIFY_INTERPRETER_FORBIDDEN': ('item_id',), 'REUSE_RUN_CONFIG_UNAVAILABLE': ('run_id',), 'ACTOR_REQUIRED': ('run_id',),
     'WORKER_BACKEND_CHANGED': ('host',), 'BACKEND_PIN_SUPERSEDED': ('host',),

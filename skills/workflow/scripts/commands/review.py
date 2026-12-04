@@ -317,6 +317,8 @@ def dispatch(parsed: argparse.Namespace) -> dict:
             {'kind': 'review.package.prepared', 'payload': {'run_id': parsed.run_id, 'package': package}})
         return {'package': package, 'state_version': response['state']['version'], 'replayed': response['replayed']}
     if parsed.review_command == "package":
+        from workflow_lib.reviews import require_full_revisions
+        require_full_revisions(cli_json(parsed.repositories_json))  # task 27h (CX3-F4): full commit ids only
         package = prepare_review(run, parsed.role, cli_json(parsed.repositories_json),
                                  cli_json(parsed.prior_findings_json), item_id=parsed.item,
                                  input_paths=cli_json(parsed.input_paths_json) if parsed.input_paths_json else None)

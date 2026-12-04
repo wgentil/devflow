@@ -33,6 +33,11 @@ class WorkflowError(Exception):
         self.details = details or {}
 
 
+class NamedRejection(WorkflowError, ValueError):
+    """Task 27h: a request rejection that was a bare ValueError (REQUEST_REJECTED, no recovery), now named with its own
+    code and recovery. It is still a ValueError, so a caller that catches one is unchanged."""
+
+
 def _empty() -> dict:
     return {"schema_version": STATE_SCHEMA_VERSION, "version": 0, "data": {}, "operations": {}}
 

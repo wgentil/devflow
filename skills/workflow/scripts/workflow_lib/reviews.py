@@ -139,6 +139,31 @@ def _git(repo: Path, *args: str) -> str:
     return result.stdout
 
 
+FULL_SHA = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})')
+
+
+def require_full_revisions(repo_heads) -> None:
+    """Task 27h (CX3-F4): `review package` binds each repository's base and head by their full commit ids. An
+    abbreviated (or symbolic) one is refused, naming the full id, before anything is prepared; a package recorded with
+    one could never be recorded against (its head is compared with the full HEAD)."""
+    from .store import NamedRejection
+    for repo_id, source in sorted((repo_heads or {}).items() if isinstance(repo_heads, dict) else []):
+        if not isinstance(source, dict) or not isinstance(source.get('location'), str):
+            continue
+        for field in ('base', 'head'):
+            given = source.get(field)
+            if not isinstance(given, str) or not given:
+                continue
+            try:
+                full = _git(literal_repo_path(source['location']), 'rev-parse', '--verify', '--quiet', given + '^{commit}').strip()
+            except ValueError:
+                full = None
+            if not FULL_SHA.fullmatch(given) or full != given:
+                raise NamedRejection('REVIEW_REVISION_ABBREVIATED',
+                                     f'review package needs the full commit id for {repo_id} {field} (given {given!r}).',
+                                     {'repo_id': repo_id, 'field': field, 'given': given, 'full': full})
+
+
 def _commit_records(repo: Path, base: str, head: str) -> tuple[list[dict], list[str]]:
     _git(repo, "cat-file", "-e", f"{base}^{{commit}}")
     _git(repo, "cat-file", "-e", f"{head}^{{commit}}")
@@ -216,7 +241,10 @@ def prepare_review(run: dict, role: str, repo_heads: dict,
     for repo_id, source in sorted(repo_heads.items()):
         if not isinstance(source, dict) or not all(isinstance(source.get(k), str) and source[k]
                                                    for k in ("location", "base", "head")):
-            raise ValueError("each review repository requires location, base, and head")
+            from .store import NamedRejection
+            missing = [k for k in ("location", "base", "head") if not (isinstance(source, dict) and isinstance(source.get(k), str) and source[k])]
+            raise NamedRejection('REVIEW_REPOSITORY_INCOMPLETE', "each review repository requires location, base, and head",
+                                 {'repo_id': repo_id, 'missing': missing})
         repo = literal_repo_path(source["location"])
         commits, unattributed = _commit_records(repo, source["base"], source["head"])
         status = _git(repo, "status", "--porcelain", "--untracked-files=all")
@@ -323,7 +351,9 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict, *,
     if role not in ROLES or not isinstance(actor, str) or not actor.strip() or not isinstance(invocation, str) or not invocation.strip():
         raise ValueError("reviewer role, distinct actor ID, and invocation reference are required")
     if reviewer.get("tool_available") is not True:
-        raise ValueError("independent reviewer tooling is unavailable")
+        from .store import NamedRejection  # task 27h (CX3-F4): the flag is missing; tooling may well be there
+        raise NamedRejection('REVIEW_TOOL_UNCONFIRMED', 'review record needs --tool-available: the reviewer confirms it '
+                             'had its independent review tooling', {'flag': '--tool-available'})
     implementer = run.get("actors", {}).get("implementer")
     if not implementer or actor in set(run.get('implementer_actors', [])) | {implementer}:
         raise ValueError("reviewer actor must be distinct from implementer and prior reviewer roles")
@@ -345,8 +375,13 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict, *,
             if not checked['current']:
                 raise ValueError(f"Review inputs changed in {repo_id}: {checked['changed_paths']}; omitted={checked['omitted_count']}; {checked['reason']}")
             continue
-        if (repo.get("head_verified") is not True
-                or _git(location, "rev-parse", "HEAD").strip() != repo["head"]
+        if repo.get("head_verified") is not True:
+            from .store import NamedRejection  # task 27h (CX3-F4): never recordable; prepare a package at the full HEAD
+            raise NamedRejection('REVIEW_HEAD_NOT_VERIFIED', f'The review package for {repo_id} was prepared with head '
+                                 f'{repo.get("head")!r}, which was not the full current HEAD; prepare the package again.',
+                                 {'repo_id': repo_id, 'head': repo.get('head'), 'role': package.get('role'),
+                                  **({'item_id': package['item_id']} if package.get('item_id') else {})})
+        if (_git(location, "rev-parse", "HEAD").strip() != repo["head"]
                 or _git(location, "status", "--porcelain", "--untracked-files=all") != repo["worktree_status"]
                 or _git(location, "diff", "--binary", "HEAD") != repo["worktree_diff"]):
             from .review_inputs import whole_review_change_diagnostics
