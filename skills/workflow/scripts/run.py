@@ -471,6 +471,14 @@ def _context(parsed, argv) -> dict:
             "session": getattr(parsed, "session", None), "argv": given}
 
 
+def _emit(parsed, result, code, started, input_bytes) -> None:
+    """Task 27h (M4-F3): the offload row first, then stdout. A command whose journal commit already happened keeps its
+    row (the stop taxonomy reads delivery and decisions from it) even when the write to a closed stdout then fails."""
+    text = json.dumps(result, separators=(",", ":"), ensure_ascii=False) + "\n"
+    _measure_cli(parsed, result, code, started, len(text.encode("utf-8")), input_bytes)
+    write_utf8(text)
+
+
 def _decorate_blocked(result, parsed, argv):
     """A blocked decision (repair, goal handoff, model validation) names its blockers and recovery like a refusal (AUT-9)."""
     if isinstance(result, dict) and "blocked" in (result.get("status"), result.get("kind")):
@@ -1124,9 +1132,7 @@ def main(argv: list[str] | None = None) -> int:
     except WorkflowError as exc:
         code = "error"
         result = _refusal(exc, parsed, argv)
-        serialized = json.dumps(result, separators=(",", ":"), ensure_ascii=False)
-        emitted_bytes = write_utf8(serialized + "\n")
-        _measure_cli(parsed, result, code, started, emitted_bytes, input_bytes)
+        _emit(parsed, result, code, started, input_bytes)
         return 2
     except (CliInputError, OSError, UnicodeDecodeError) as exc:
         # CLI JSON input that could not be read, decoded or parsed (raised at the cli_input boundary).
@@ -1136,21 +1142,15 @@ def main(argv: list[str] | None = None) -> int:
             from workflow_lib.cli_input import input_refusal, option_of
             message, details = input_refusal(exc, sys.argv[1:] if argv is None else argv, option_of(parser, parsed, exc))
             result = _refusal(WorkflowError("INVALID_INPUT", message, details), parsed, argv)
-        serialized = json.dumps(result, separators=(",", ":"), ensure_ascii=False)
-        emitted_bytes = write_utf8(serialized + "\n")
-        _measure_cli(parsed, result, code, started, emitted_bytes, input_bytes)
+        _emit(parsed, result, code, started, input_bytes)
         return 2
     except ValueError as exc:
         # Raised by command validation or runtime work (including a JSONDecodeError from stored data), not by CLI input.
         code = "error"
         result = {"error": "REQUEST_REJECTED", "exception": type(exc).__name__, "message": str(exc)}
-        serialized = json.dumps(result, separators=(",", ":"), ensure_ascii=False)
-        emitted_bytes = write_utf8(serialized + "\n")
-        _measure_cli(parsed, result, code, started, emitted_bytes, input_bytes)
+        _emit(parsed, result, code, started, input_bytes)
         return 2
-    serialized = json.dumps(result, separators=(",", ":"), ensure_ascii=False)
-    emitted_bytes = write_utf8(serialized + "\n")
-    _measure_cli(parsed, result, code, started, emitted_bytes, input_bytes)
+    _emit(parsed, result, code, started, input_bytes)
     return 0
 
 

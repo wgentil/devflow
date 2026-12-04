@@ -1064,6 +1064,24 @@ def _delivered(sequence: list) -> list:
     return records or [row for row in sequence if _succeeded(row) and _words(row.get('argv')) == ('pr', 'complete')]
 
 
+def _journal_delivery(root: Path, run_id: str):
+    """Task 27h (M4-F3): the operation id of the run's journaled delivery (``delivery.recorded``, else a recorded run
+    delivery), or None. Only a delivery the journal committed counts; nothing is inferred from other rows."""
+    try:
+        from .store import read_state
+        state = read_state(root)
+    except Exception:
+        return None
+    events = [e for e in (state.get('operations') or {}).values() if isinstance(e, dict)]
+    for event in sorted(events, key=lambda e: e.get('sequence') if isinstance(e.get('sequence'), int) else 0):
+        if event.get('kind') == 'delivery.recorded' and (event.get('payload') or {}).get('run_id') == run_id:
+            return event.get('operation_id') or 'delivery.recorded'
+    delivery = ((state.get('data') or {}).get('runs') or {}).get(run_id, {}).get('delivery')
+    if isinstance(delivery, dict) and isinstance(delivery.get('manifest_hash'), str):
+        return 'run-delivery:' + run_id
+    return None
+
+
 DELIVERY_NOTE = ('Delivery approvals are derived from each successful delivery record (else pr complete). Confirm in the '
                  'transcript that a person chose the delivery outcome before that call.')
 
@@ -1194,6 +1212,17 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
                       'reason_code': None, 'operation_id': found['op'], 'source': 'journal', 'work_item': found['item'], 'ts': found['at']})
         per_item[found['item']] = per_item.get(found['item'], 0) + 1
     delivered = _delivered(sequence)
+    if not delivered:  # task 27h (M4-F3): the journal's delivery record when its offload row was lost
+        journal = _journal_delivery(root, run_id)
+        if journal is not None:
+            stops.append({'class': 'human-approval', 'decision': 'delivery-approval', 'reason_code': 'DELIVERY_CONFIRMATION',
+                          'evidence': 'derived-from-journal', 'operation_id': journal, 'source': 'journal',
+                          'work_item': None, 'ts': stamps.get(journal),
+                          'note': 'The run journal records the delivery, but its offload row is missing (stdout closed '
+                                  'before the row was written, for example); the delivery approval is derived from the '
+                                  'journal.'})
+            per_item['(run)'] = per_item.get('(run)', 0) + 1
+            delivered = [journal]
     if not delivered:  # AP7: an AUT-10 pass means the run reached delivery; an undelivered run fails
         defects.append({'class': 'defect', 'defect_kind': 'run-undelivered', 'reason_code': 'RUN_UNDELIVERED', 'run_id': run_id})
     if delivered:  # a question nobody answered cannot be part of a delivered run
