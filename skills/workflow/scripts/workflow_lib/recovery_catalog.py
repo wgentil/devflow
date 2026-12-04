@@ -372,7 +372,7 @@ register({
     'INVALID_REPOSITORY_PATH': fix('Keep every untracked path inside the repository.'),
     'REPOSITORY_FINGERPRINT_FAILED': steps(step(['state', 'verify', '--root', '$root'], {}, 'The repository could not be fingerprinted. Check that git runs there and the checkout is readable, then verify again.', then=None),
                                            rerun({'repository': {'fix': 'a readable git checkout registered for this run'}})),
-    'VERIFY_RUNNER_CHANGED': steps(RED, rerun({'--argv-json': {'needs': 'the same runner executable as the RED proof, or capture RED again with this one'}})),
+    'VERIFY_RUNNER_CHANGED': steps(RED, rerun({'--argv-json': {'needs': 'the same runner executable and the same bytes of every file the argv names as the RED proof, or capture RED again with this argv'}})),
     'PROTECTION_CHANGED_DURING_VERIFICATION': steps(rerun({'--operation-id': {'needs': 'a new operation ID: the protected context changed while the tests ran, so the proof is captured again'}})),
     'SOURCE_BINDING_STALE': steps(step(['enforcement', 'observe-source', '--root', '$root', '--input', '<observe-source.json>', '--operation-id', '$op:observe-source'],
                                        {'--input': {'schema': 'observe-source', 'run_id': '$run_id'}},

@@ -268,11 +268,11 @@ def _chain(entry: dict) -> list:
 # -- AL1: the command a recovery names ---------------------------------------------------------------------------
 
 def _preflight_codes() -> frozenset:
-    from .run_preflight import PROBLEM_CODES
+    from .run_preflight import ARGV_PROBLEM_CODES, PROBLEM_CODES
     # AUT-4's run-start checks, plus the env_allow and effect-limit refusals the same checks stand for at the command
     # that meets them: an env_allow refused by a gate or verify command, and missing effect limits at dispatch.
     # EFFECT_BLOCKED is one of them only for a missing or exhausted limit (task 27c F7, ``always_defect``).
-    return frozenset(PROBLEM_CODES) | {'EFFECT_LIMITS_MISSING', 'INVALID_GATE_ENV_ALLOW', 'GATE_ENV_NOT_ALLOWED'}
+    return frozenset(PROBLEM_CODES) | ARGV_PROBLEM_CODES | {'EFFECT_LIMITS_MISSING', 'INVALID_GATE_ENV_ALLOW', 'GATE_ENV_NOT_ALLOWED'}
 
 
 PREFLIGHT_CODES = _preflight_codes()

@@ -324,7 +324,7 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
             contract = integrity.get('contract', {})
             expected = verification_integrity_contract(run, item, proof.get('test_hashes', {}),
                 contract.get('targets', []), proof.get('argv', []), contract.get('report_format'), contract.get('input_bindings'), proof.get('protection_receipts'),
-                recorded=contract)
+                recorded=contract, argv_files=contract.get('argv_file_hashes'))
             from .protection_receipts import validate_receipts
             validate_receipts(run, proof.get('protection_receipts'))
             observation = proof.get('source_observation', {})

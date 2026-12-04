@@ -127,6 +127,9 @@ def contract_additions(red_contract: dict, green_contract: dict) -> dict:
     """(c): what the GREEN contract adds to the RED's. Any other difference, a changed RED-bound hash or binding, or a
     removed target is refused."""
     for key in set(red_contract) | set(green_contract):
+        if key == 'argv_file_hashes' and red_contract.get(key) != green_contract.get(key):
+            blocked('A file the verify argv names changed since the prior RED (task 27h); the retry may only add files, '
+                    'so the ordinary RED-before-GREEN rules apply.', {'field': key})
         if key not in ADDITIVE_FIELDS and red_contract.get(key) != green_contract.get(key):
             blocked('Only reviewer-requested tests may differ from the prior RED contract.', {'field': key})
     red_inputs, green_inputs = red_contract.get('input_hashes') or {}, green_contract.get('input_hashes') or {}

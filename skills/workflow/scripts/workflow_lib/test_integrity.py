@@ -73,9 +73,13 @@ def _extension_field(extension: dict, recorded) -> dict:
     return {'test_extension_hash': extension_content_hash(extension)}
 
 
-def verification_integrity_contract(subject: dict, item: dict, input_hashes: dict, targets: list[str], argv: list[str], report_format: str, input_bindings: dict | None = None, protection_receipts: dict | None = None, *, recorded: dict | None = None) -> dict:
+def verification_integrity_contract(subject: dict, item: dict, input_hashes: dict, targets: list[str], argv: list[str], report_format: str, input_bindings: dict | None = None, protection_receipts: dict | None = None, *, recorded: dict | None = None, argv_files: dict | None = None) -> dict:
     """``recorded``: the contract of a proof being replayed. One recorded before AL3 (no ``clarification_binding_kind``) is
-    checked against the full question binding it was made with; every new contract binds the verification projection."""
+    checked against the full question binding it was made with; every new contract binds the verification projection.
+
+    ``argv_files`` (task 27h): the bytes of the files the argv names besides its declared inputs
+    (``evidence.argv_file_hashes``). Bound only when there are some, so a contract recorded before the binding, or with
+    none, keeps its shape; a replay passes the recorded value."""
     from .test_extensions import current_extension
     extension=current_extension(subject,item) if subject.get('test_extensions',{}).get(item['id']) else None
     declared = item.get('verification_inputs')
@@ -103,7 +107,8 @@ def verification_integrity_contract(subject: dict, item: dict, input_hashes: dic
     from .document_units import digest
     kind = CLARIFICATION_BINDING_KIND if recorded is None else (recorded or {}).get('clarification_binding_kind')
     return {**(_extension_field(extension, recorded) if extension else {}),'schema_version': 2, 'targets': sorted(set(targets)), 'input_hashes': input_hashes,
-            'tool': list(argv), 'report_format': report_format, 'input_bindings': input_bindings,
+            'tool': list(argv), **({'argv_file_hashes': dict(argv_files)} if argv_files else {}),
+            'report_format': report_format, 'input_bindings': input_bindings,
             'oracle_authority': [{'spec_hash': subject['plan']['spec_hash'], 'requirement_id': rid} for rid in authority],
             'clarification_binding': clarification_binding_for(subject, {'item_id': item['id']}, kind),
             **({'clarification_binding_kind': kind} if kind else {}),

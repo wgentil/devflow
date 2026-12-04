@@ -1398,6 +1398,43 @@ def _argv_unbound(details, context):
     return entries
 
 
+def _argv_outside_repository(details, context):
+    """Task 27h (ruling HA1): a file the verify argv names lies outside the repository. Commit it into the project and
+    name it by its repository path: in this --argv-json (a RED again when GREEN was refused), or in the declared
+    verification_command by an item amendment."""
+    paths = [str(p) for p in details.get('paths') or []] if isinstance(details.get('paths'), list) else []
+    why = ('Commit ' + (', '.join(paths) if paths else 'the runner') + ' into the project repository (a reviewed commit), '
+           'then name it by its repository-relative path. A file outside the repository cannot be bound or reviewed. '
+           'Never point the argv at a copy outside the project.')
+    if details.get('source') != 'argv-json':
+        return _amend_item({**details, 'code': 'argv-outside'}, context,
+                           why + ' The declared argv is part of the approved plan, so only an item amendment changes it.')
+    ctx = _Ctx(context)
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) else ctx.item_id or '<item-id>'
+    argv = list(ctx.argv) if ctx.argv and ctx.argv[:2] == ['build', 'verify'] else None
+    if argv is None:
+        argv = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id,
+                '--phase', 'red', '--argv-json', '<argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>']
+    else:
+        if '--argv-json' in argv[:-1]:
+            argv[argv.index('--argv-json') + 1] = '<argv.json>'
+        if '--phase' in argv[:-1] and argv[argv.index('--phase') + 1] == 'green':
+            argv[argv.index('--phase') + 1] = 'red'
+            for flag in ('--red-proof-id', '--red-run-id'):
+                while flag in argv[:-1]:
+                    at = argv.index(flag)
+                    del argv[at:at + 2]
+            why += ' A GREEN must use the argv of its RED, so record a new RED with this argv first.'
+    refused = argv[argv.index('--operation-id') + 1] if '--operation-id' in argv[:-1] else None
+    operation = ctx.op('verify-in-repo', refused or item)
+    if refused is not None:
+        argv[argv.index('--operation-id') + 1] = operation
+    else:
+        argv += ['--operation-id', operation]
+    return [command(argv, {'--argv-json': {'needs': 'the refused argv with each outside file replaced by its committed '
+                                                    'repository-relative path', 'outside_paths': paths}}, note=why)]
+
+
 def _interpreter_forbidden(details, context):
     return _amend_item({**details, 'code': 'interpreter'}, context,
                        'Run a script or module instead of an inline interpreter in verification_command.argv, or list '
@@ -1493,6 +1530,7 @@ RECOVERY = {
     'INVALID_GOVERNING_DOCS': _governing_docs,
     'NATIVE_CONTEXT_OVERFLOW': _limit_setting('review.reviewer_prompt_max_bytes'),
     'VERIFICATION_DECLARATION_MISSING': _declaration_missing, 'VERIFY_ARGV_UNBOUND': _argv_unbound,
+    'VERIFY_ARGV_OUTSIDE_REPOSITORY': _argv_outside_repository,
     'VERIFY_INTERPRETER_FORBIDDEN': _interpreter_forbidden, 'ENV_ALLOW_INVALID': _env_allow_invalid,
     'REUSE_RUN_CONFIG_UNAVAILABLE': _reuse_unavailable, 'ACTOR_REQUIRED': _actor_required,
     'GATE_RUNNER_UNRESOLVED': _gate_configure('Make the gate command resolvable (install it, fix the repository path, PATH or env_allow), then record it.'),
@@ -1538,6 +1576,7 @@ BLOCKER_FIELDS.update({
     'HOOK_OUTPUT_OVERFLOW': ('limit',),
     'GATE_RUNNER_UNRESOLVED': ('gate_id',), 'GATE_RUNNER_HASH_DIFFERS': ('gate_id',),
     'PROTECTED_PATHS_UNCOMMITTED': ('paths',), 'VERIFY_ARGV_UNBOUND': ('unbound_test_paths',),
+    'VERIFY_ARGV_OUTSIDE_REPOSITORY': ('paths',),
     'VERIFICATION_DECLARATION_MISSING': ('item_id',), 'ENV_ALLOW_INVALID': ('item_id',),
     'VERIFY_INTERPRETER_FORBIDDEN': ('item_id',), 'REUSE_RUN_CONFIG_UNAVAILABLE': ('run_id',), 'ACTOR_REQUIRED': ('run_id',),
     'WORKER_BACKEND_CHANGED': ('host',), 'BACKEND_PIN_SUPERSEDED': ('host',),

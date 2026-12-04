@@ -348,6 +348,63 @@ def bind_argv_inputs(command: list[str], test_paths: list[str], contents: dict[s
                             {'unbound_test_paths': unbound})
 
 
+def argv_file_hashes(command: list[str], repo, test_paths) -> dict[str, str]:
+    """Task 27h (rulings HA1, HA2): the sha256 of every existing regular file named in argv after argv[0] (a token, or
+    the value of an ``--option=value`` token) that is not a declared test input, keyed by its argv spelling.
+
+    The interpreter (argv[0]) is hashed as the runner already. A named file that resolves outside the repository is
+    refused: it cannot be declared or protected, and reviewers never see it."""
+    repo_real = Path(repo).resolve()
+    declared = set()
+    for name in test_paths or ():
+        try:
+            declared.add((repo_real / name).resolve())
+        except (OSError, ValueError):
+            continue
+    hashes, outside = {}, []
+    for token in command[1:]:
+        values = [token, token.split('=', 1)[1]] if token.startswith('-') and '=' in token else [token]
+        for value in values:
+            if not value:
+                continue
+            try:
+                real = (Path(value) if os.path.isabs(value) else repo_real / value).resolve()
+                if not real.is_file():
+                    continue
+                if not real.is_relative_to(repo_real):
+                    outside.append(value)
+                    continue
+                if real in declared:
+                    continue
+                hashes[value] = _sha(real.read_bytes())
+            except (OSError, ValueError):
+                continue
+    if outside:
+        raise WorkflowError('VERIFY_ARGV_OUTSIDE_REPOSITORY',
+                            'A file named in the verify argv lies outside the repository; commit the runner into the '
+                            'project and name it by its repository path.', {'paths': sorted(set(outside))})
+    return hashes
+
+
+def refuse_changed_argv_files(argv_files: dict, baselines: list[dict]) -> None:
+    """Task 27h: GREEN runs the argv files its RED ran, byte for byte. A RED recorded before the binding carries none,
+    so it pairs only with an argv that names no such file."""
+    recorded = [(proof.get('integrity') or {}).get('contract', {}).get('argv_file_hashes') or {}
+                for proof in baselines if isinstance(proof.get('integrity'), dict)]
+    if recorded and argv_files not in recorded:
+        changed = sorted({name for row in recorded for name in set(row) | set(argv_files)
+                          if row.get(name) != argv_files.get(name)})
+        raise WorkflowError('VERIFY_RUNNER_CHANGED', 'A file named in the verify argv differs from the RED proof.',
+                            {'argv_files_changed': changed})
+
+
+def _argv_files_now(command, repo, test_paths):
+    try:
+        return argv_file_hashes(command, repo, test_paths)
+    except WorkflowError:
+        return None
+
+
 def refuse_inline_interpreter(command: list[str], allowed, resolve=None) -> str | None:
     """The allow-list entry that permits this command's inline interpreter, or None when it runs none."""
     interpreter = forbidden_interpreter(command, resolve)
@@ -457,7 +514,12 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         input_bindings = capture_input_bindings(repo, test_paths)
         from .enforcement_live import assert_protection_current
         protection_before = assert_protection_current(run)
-        integrity_contract = verification_integrity_contract(run, work_item, before_tests, target_ids, command, report_format, input_bindings, protection_before)
+        try:
+            argv_files = argv_file_hashes(command, repo, test_paths)
+        except WorkflowError as exc:
+            raise WorkflowError(exc.code, exc.message, {**exc.details, 'source': 'argv-json', 'item_id': item_id}) from exc
+        integrity_contract = verification_integrity_contract(run, work_item, before_tests, target_ids, command, report_format,
+                                                             input_bindings, protection_before, argv_files=argv_files)
     from .red_reuse import verification_contract, select_red_source
     from .document_units import digest
     contract = verification_contract(run,work_item,repo_id,before_tests,target_ids,command,report_format)
@@ -480,6 +542,8 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         else:
             baselines = [proof for proof in red if proof.get("test_hashes") == before_tests]
         refuse_unpaired_interpreter(interpreter, baselines)
+        if integrity_contract is not None:
+            refuse_changed_argv_files(integrity_contract.get('argv_file_hashes') or {}, baselines)
     before_repo = repository_fingerprint(repo)
     before_observation = None
     if integrity_contract is not None:
@@ -531,7 +595,8 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
         return {"passed": False, "failure": "REPOSITORY_CHANGED_DURING_VERIFICATION", "exit_code": exit_code,
                 "started_at": started, "finished_at": finished,
                 "stdout_ref": _blob(root, stdout_raw), "stderr_ref": _blob(root, stderr_raw)}
-    if integrity_contract is not None and capture_input_bindings(repo, test_paths) != input_bindings:
+    if integrity_contract is not None and (capture_input_bindings(repo, test_paths) != input_bindings
+                                           or _argv_files_now(command, repo, test_paths) != argv_files):
         return {'passed': False, 'failure': 'TEST_INPUTS_CHANGED_DURING_VERIFICATION', 'exit_code': exit_code,
                 'stdout_ref': _blob(root, stdout_raw), 'stderr_ref': _blob(root, stderr_raw)}
     try:

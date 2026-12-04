@@ -18,6 +18,8 @@ from .store import WorkflowError, unresolved_gate_runner
 PROBLEM_CODES = frozenset({'VERIFICATION_DECLARATION_MISSING', 'VERIFY_ARGV_UNBOUND', 'VERIFY_INTERPRETER_FORBIDDEN',
                            'ENV_ALLOW_INVALID', 'GATE_RUNNER_UNRESOLVED', 'GATE_RUNNER_HASH_DIFFERS',
                            'PROTECTED_PATHS_UNCOMMITTED', 'RUNNER_REPORT_UNSTRUCTURED'})
+# Task 27h (ruling HA1): an enforced run's declared argv naming a file outside the repository; the capture refuses it too.
+ARGV_PROBLEM_CODES = frozenset({'VERIFY_ARGV_OUTSIDE_REPOSITORY'})
 WARNINGS = frozenset({'RUNNER_REPORT_UNSTRUCTURED'})
 REPORT_DOC = 'skills/build-work/GUIDE.md#runner-report-formats'
 RUNNER_DOC = 'skills/build-work/REFERENCE.md#runner-reports-and-executable-failures'
@@ -211,6 +213,14 @@ def item_problems(data: dict, run: dict, context: dict) -> list[dict]:
             faults += 1
             problems.append(_problem('VERIFY_ARGV_UNBOUND', ref, f"Work item {item['id']}: {exc.message}", context,
                                      unbound_test_paths=exc.details.get('unbound_test_paths', [])))
+        if location is not None and enforcement_version(run) is not None:
+            from .evidence import argv_file_hashes  # task 27h (HA1): the capture refuses the same argv
+            try:
+                argv_file_hashes(argv, location, inputs)
+            except WorkflowError as exc:
+                faults += 1
+                problems.append(_problem(exc.code, ref, f"Work item {item['id']}: {exc.message}", context,
+                                         paths=exc.details.get('paths', [])))
         if faults or location is None:
             continue
         key = (tuple(argv), tuple(env_allow), str(location))
