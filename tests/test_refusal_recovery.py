@@ -215,7 +215,10 @@ class RefusalRecoveryTests(RecoveryBase):
             self.assertIn('Run: devflow host check', result.stderr)
 
     def test_context_budget_recovery_is_a_settings_change(self):
-        entry = recovery_for('CONTEXT_BUDGET_EXCEEDED', SAMPLES['CONTEXT_BUDGET_EXCEEDED'], CTX)[0]
+        # Task 27h (W7-F3, M4-F1): with a run the person's run-scoped approval comes first; the setting is the last entry.
+        entries = recovery_for('CONTEXT_BUDGET_EXCEEDED', SAMPLES['CONTEXT_BUDGET_EXCEEDED'], CTX)
+        self.assertEqual((entries[0]['kind'], entries[0]['decision']), ('human-decision', 'limit-override-approval'))
+        entry = entries[-1]
         self.assertEqual(entry['kind'], 'settings-change')
         self.assertEqual(entry['file'], 'docs/devflow-settings.json')
         self.assertEqual(entry['key'], 'limits.context.brief_max_bytes')
@@ -292,8 +295,12 @@ class RefusalRecoveryTests(RecoveryBase):
         self.assertEqual(prompt[-1]['key'], 'limits.' + SAMPLES['NATIVE_PROMPT_OVER_LIMIT']['limit'])
         self.assertEqual(recovery_for('NATIVE_PROMPT_OVER_LIMIT', SAMPLES['NATIVE_PROMPT_OVER_LIMIT'],
                                       {**CTX, 'run_id': None})[0]['kind'], 'settings-change')
+        # Task 27h (W7-F3): NATIVE_CONTEXT_OVERFLOW, like the prompt limit, offers the run-scoped approval first.
+        overflow = recovery_for('NATIVE_CONTEXT_OVERFLOW', SAMPLES['NATIVE_CONTEXT_OVERFLOW'], CTX)
+        self.assertEqual([e['kind'] for e in overflow], ['human-decision', 'command', 'settings-change'])
+        self.assertEqual(overflow[-1]['key'], 'limits.' + SAMPLES['NATIVE_CONTEXT_OVERFLOW']['limit'])
         for code in ('SPEC_PAIR_OVER_LIMIT', 'CONTEXT_SOURCE_OVER_LIMIT',
-                     'INVALID_GOVERNING_DOCS', 'NATIVE_CONTEXT_OVERFLOW', 'HOOK_INPUT_OVER_LIMIT'):
+                     'INVALID_GOVERNING_DOCS', 'HOOK_INPUT_OVER_LIMIT'):
             entry = recovery_for(code, SAMPLES[code], CTX)[0]
             self.assertEqual(entry['kind'], 'settings-change', code)
             self.assertEqual(entry['key'], 'limits.' + SAMPLES[code]['limit'])
@@ -308,7 +315,7 @@ class RefusalRecoveryTests(RecoveryBase):
         self.assertNotIn('settings-change', [e['kind'] for e in above_hard])
         for value in (LIMITS['context.brief_max_bytes'].hard_max,):
             self.assertEqual(recovery_for('CONTEXT_BUDGET_EXCEEDED', {**SAMPLES['CONTEXT_BUDGET_EXCEEDED'],
-                             'required_bytes': value}, CTX)[0]['kind'], 'settings-change')
+                             'required_bytes': value}, CTX)[-1]['kind'], 'settings-change')  # task 27h: approval first
 
     def test_human_approval_invalid_names_the_reason(self):
         entry = recovery_for('HUMAN_APPROVAL_INVALID', SAMPLES['HUMAN_APPROVAL_INVALID'], CTX)[0]
