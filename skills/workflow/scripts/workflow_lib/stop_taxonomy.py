@@ -592,7 +592,10 @@ def _names_resolution(stop: dict, entries: list, later: list, flags=SUBJECT_IDEN
     subject.update({flag: value for flag, value in own.items() if flag in [str(t) for t in final]})
     phase = _flag(final, '--phase')  # AM2: the final step's own phase, never R's (a RED success never clears a GREEN step)
     review = path[:2] == ('review', 'record')
-    human_words = frozenset(_words(e.get('argv')) for e in entries if e.get('kind') == 'human-decision')
+    # Task 27h round 1 (I1): a decision whose argv is a read (`run status`: the person acts outside DevFlow) never makes
+    # a later read of that command a human decision.
+    human_words = frozenset(_words(e.get('argv')) for e in entries if e.get('kind') == 'human-decision'
+                            and not _read_only([str(a) for a in e.get('argv') or []]))
     related = _related_decisions(stop, entries) if related_only else None
     contract_side = path[:2] == ('review', 'contract') and _contract_side(stop) is not None
     for position, entry in enumerate(later):
