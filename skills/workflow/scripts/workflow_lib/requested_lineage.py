@@ -181,6 +181,11 @@ def lineage_source(subject: dict, item: dict, extension: dict, green_contract: d
         blocked('The retry may only add files since the prior passed GREEN; a modified, deleted or renamed file means the '
                 'implementation changed, so the ordinary RED-before-GREEN rules apply.',
                 {'changed_paths': sorted(p for p, status in (statuses or {}).items() if status not in ADD_STATUSES)})
+    # Task 27g round 1: every added file must show as added since the prior GREEN's commit (status A or untracked).
+    unseen = sorted(path for path in added['files'] if statuses.get(path) not in ADD_STATUSES)
+    if unseen:
+        blocked('Every reviewer-requested file must be added since the prior passed GREEN; these were not: '
+                + ', '.join(unseen) + '.', {'paths': unseen})
     extra = set(statuses) - set(added['files'])
     if any(statuses[path] != 'untracked' for path in extra):
         blocked('The implementation changed since the prior passed GREEN; the ordinary RED-before-GREEN rules apply.',
@@ -229,24 +234,21 @@ def absent_at(repo, base_head: str, paths) -> list:
     return present
 
 
-def carried_extension(subject: dict, item: dict):
-    """The item's extension a new one must carry forward (``record_extension``'s lock): the recorded one under the same
-    authority, or None."""
-    from .test_extensions import _binding
-    previous = (subject.get('test_extensions') or {}).get(item['id'])
-    if not isinstance(previous, dict) or previous.get('authority_hash') != _binding(subject, item)['authority_hash']:
-        return None
-    return previous
+def green_bound_inputs(green: dict) -> set:
+    """The inputs the prior passed GREEN bound (its integrity contract). Task 27g round 1: the carried set comes from this
+    recorded contract, never from the mutable extension row, which a plain `build extend-tests` can rewrite."""
+    contract = (green.get('integrity') or {}).get('contract') or {}
+    return set(contract.get('input_hashes') or {}) | set(contract.get('input_bindings') or {})
 
 
 def check_added_inputs(subject: dict, item: dict, repo, input_paths) -> None:
     """AP4, at extension time: every input the reviewer-requested extension adds is new since the prior passed GREEN.
 
-    Task 27g (ruling BX1): the inputs it carries from the item's current extension are not additions. ``record_extension``
-    holds them to that extension's inputs, byte-identical, so only the paths beyond it are checked here."""
+    Task 27g (ruling BX1): the inputs the prior passed GREEN bound are carried, not added (``record_extension`` and
+    ``contract_additions`` hold them byte-identical); every other input is checked. Round 1: the carried set is the prior
+    GREEN's contract, never the current extension row."""
     _, green = prior_passed_attempt(subject, item['id'])
-    previous = carried_extension(subject, item)
-    carried = set((previous or {}).get('input_bindings') or {})
+    carried = green_bound_inputs(green)
     present = absent_at(repo, green.get('repository_head'), [path for path in input_paths if path not in carried])
     if present:
         blocked('A reviewer-requested test adds files: these already existed at the prior passed GREEN.',
@@ -267,7 +269,9 @@ def implementation_unchanged(subject: dict, item: dict, extension, repo) -> bool
     except WorkflowError:
         return False
     inputs = set(extension.get('input_bindings') or {})
-    return all(status in ADD_STATUSES and path in inputs for path, status in statuses.items())
+    added = inputs - green_bound_inputs(green)  # round 1: each new input must itself show as added
+    return bool(added) and all(statuses.get(path) in ADD_STATUSES for path in added) and all(
+        status in ADD_STATUSES and path in inputs for path, status in statuses.items())
 
 
 def check_lineage_pair(red: dict, green: dict, source: dict) -> None:

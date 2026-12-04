@@ -274,6 +274,72 @@ class W6Lineage(unittest.TestCase):
         argv = result['recovery'][0]['argv']
         self.assertEqual(argv[argv.index('--phase') + 1], 'red')
 
+    # -- round 1, review finding 1: a plain extension cannot launder a pre-existing file into the lineage ------------
+    def pre_existing_digit_test(self):
+        h = self.h
+        (h.repo / 'test_digits.py').write_text(lineage.DIGITS % '30')
+        h.git('add', 'test_digits.py')
+        h.git('commit', '-qm', 'a test that predates the item')
+        h.observe()
+
+    def test_a_plain_extension_does_not_launder_a_pre_existing_file(self):
+        h = self.h
+        self.pre_existing_digit_test()
+        h.first_attempt()
+        h.raise_finding()
+        h.retry()
+        h.observe()
+        h.extend(finding=None, paths=CUMULATIVE, targets=CUMULATIVE_TARGETS)  # plain: no AP4 check
+        exc = self.refused(self.cumulative)
+        self.assertEqual((exc.code, exc.details.get('reason'), exc.details.get('paths')),
+                         ('TEST_EXTENSION_BLOCKED', 'INPUT_NOT_NEW', ['test_digits.py']))
+
+    def test_an_added_file_must_show_as_added_at_green(self):
+        """Defence in depth: even if an extension names a pre-existing file, the lineage refuses it at GREEN."""
+        from unittest import mock
+        from workflow_lib import requested_lineage
+        h = self.h
+        self.pre_existing_digit_test()
+        h.first_attempt()
+        h.raise_finding()
+        token = h.retry()
+        h.observe()
+        with mock.patch.object(requested_lineage, 'check_added_inputs', return_value=None):
+            self.cumulative()
+        result = h.retried_green(token)
+        self.assertFalse(result['passed'], result)
+        self.assertIn('added since the prior passed GREEN', result.get('lineage_refused', ''))
+        self.assertFalse([p for p in h.run_state()['verification_proofs'].values()
+                          if p.get('token') == token and p.get('phase') == 'GREEN'])
+        entries = result.get('recovery') or []
+        self.assertTrue(entries)
+        self.assertNotIn('red-evidence-decision', [e.get('decision') for e in entries],
+                         'a pre-existing file is not "targets already passing on an unchanged implementation"')
+
+
+class W2Laundering(unittest.TestCase):
+    """The walkthrough2 shape (plan verification_inputs, no E0): the same plain-extension route is refused."""
+    def setUp(self):
+        self.h = lineage.RequestedLineage('test_the_t1_shape_end_to_end')
+        self.h.setUp()
+        self.addCleanup(self.h.doCleanups)
+
+    def test_w2_shape_plain_extension_does_not_launder(self):
+        h = self.h
+        (h.repo / 'test_digits.py').write_text(lineage.DIGITS % '30')
+        h.git('add', 'test_digits.py')
+        h.git('commit', '-qm', 'a test that predates the item')
+        h.observe()
+        h.first_attempt()
+        h.raise_finding()
+        h.retry()
+        h.observe()
+        h.extend(finding=None)
+        with self.assertRaises(WorkflowError) as caught:
+            h.extend()
+        exc = caught.exception
+        self.assertEqual((exc.code, exc.details.get('reason'), exc.details.get('paths')),
+                         ('TEST_EXTENSION_BLOCKED', 'INPUT_NOT_NEW', ['test_digits.py']))
 
 if __name__ == '__main__':
     unittest.main()
