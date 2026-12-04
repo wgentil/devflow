@@ -470,6 +470,18 @@ def accept_requirements(run: dict, report: dict, repository_snapshots: dict, *, 
                    for repo_id, value in package.get("repositories", {}).items()}
     current_package = prepare_review(run, "acceptance", repo_inputs, package.get("prior_findings", []))
     changed = acceptance_package_changes(package, current_package)
+    if enforcement_version(run) is None and not changed:
+        # Task 27h round 1: an unenforced run has no gate_status check of open mandatory findings here, so a finding
+        # indexed after the package is an admissible output only when it is not an open mandatory one.
+        held = set(((package.get('finding_index') or {}).get('members') or {}))
+        opened = sorted(f['id'] for f in run.get('unresolved_findings', []) if isinstance(f, dict) and f.get('mandatory')
+                        and f.get('status') not in {'resolved', 'waived'} and f.get('id') not in held)
+        if opened and package.get('finding_index') is not None:
+            from .store import NamedRejection
+            raise NamedRejection('ACCEPTANCE_PACKAGE_STALE', 'open mandatory findings were raised after the acceptance '
+                                 'package was prepared: ' + ', '.join(opened),
+                                 {'package_hash': package_hash, 'changed': ['finding_index'],
+                                  'open_mandatory_findings': opened})
     if changed:
         from .store import NamedRejection
         raise NamedRejection('ACCEPTANCE_PACKAGE_STALE', 'acceptance review package is stale: ' + ', '.join(changed)
