@@ -40,10 +40,20 @@ def _read_gate_env(parsed):
 
 def dispatch(parsed):
     parsed.gate_env = _read_gate_env(parsed)
+    parsed.request_run_id = None
     result = _dispatch(parsed)
     if parsed.operation == 'gate':
         from workflow_lib.lifecycle_hooks import verification_projection
-        return verification_projection(Path(parsed.root), result)
+        result = verification_projection(Path(parsed.root), result)
+    return _with_run_id(parsed, result)
+
+
+def _with_run_id(parsed, result):
+    """Task 27g F3: a gate or configure result names the run of its request, so its measurement belongs to that run."""
+    run_id = getattr(parsed, 'request_run_id', None)
+    if (parsed.operation in ('configure', 'gate') and isinstance(result, dict) and isinstance(run_id, str) and run_id
+            and not result.get('run_id')):
+        return {**result, 'run_id': run_id}
     return result
 
 
@@ -258,6 +268,7 @@ def _dispatch(parsed):
     elif getattr(parsed, 'input', None) is None:
         raise WorkflowError('INVALID_ARGUMENTS', f'harden {parsed.operation} requires --input')
     request = _reuse_run_config_request(parsed) if parsed.reuse_run_config is not None else cli_json_file(parsed.input)
+    parsed.request_run_id = request.get('run_id') if isinstance(request, dict) else None
     if parsed.operation == 'schedule':
         return repository_schedule(request['plan'], request['repositories'])
     if parsed.operation == 'configure':

@@ -227,6 +227,8 @@ def _stop_facts(parsed, result) -> dict | None:
         code = result["reason_code"]
     elif result.get("status") == "block":  # a host check or hook decision that blocks exits 0 and still refused
         codes = result.get("reason_codes")
+        if isinstance(result.get("problems"), list) and not isinstance(result.get("reason_code"), str) and not codes:
+            return None  # task 27g F2: a `run preflight` report, each problem with its own recovery; not a stop
         code = (result["reason_code"] if isinstance(result.get("reason_code"), str)
                 else codes[0] if isinstance(codes, list) and codes and isinstance(codes[0], str) else "HOST_CHECK_FAILED")
     else:

@@ -49,7 +49,8 @@ def decorate(result: dict, root, run_id: str) -> dict:
         else:
             entries.append(command(['harden', 'gate', '--root', root, '--input', '<gate.json>', '--operation-id', f'gate-{check}'],
                                    {'--input': {'schema': 'harden-gate', 'run_id': run, 'identifier': str(check)}},
-                                   note=f'Run the configured pre-review check {check}, then check prerequisites again.'))
+                                   note=f'Run the configured pre-review check {check}, then check prerequisites again.',
+                                   then=['review', 'prerequisites', '--root', root, '--run-id', run, '--input', '<scope.json>']))
     if not entries:
         entries.append(command(['run', 'status', '--root', root, '--run-id', run], {}, note='Read the run state for the blocked scope.'))
     return {**result, 'reason_code': codes[0], 'checks': checks, 'blocker_ids': ids, 'recovery': entries}
