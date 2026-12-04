@@ -35,6 +35,7 @@ def _size_and_estimate(brief: dict, max_bytes: int, optional_omitted: list[str],
 
 
 def assemble_brief(run: dict, context: dict, stage: dict, selected_ids: list[str], max_bytes: int) -> dict:
+    from .runs import unavailable_gates  # task 27h (W7-F4)
     if not isinstance(max_bytes, int) or max_bytes <= 0:
         raise WorkflowError("INVALID_BRIEF_BUDGET", "max_bytes must be a positive integer")
     items = {item["id"]: item for item in run["plan"]["work_items"]}
@@ -83,7 +84,7 @@ def assemble_brief(run: dict, context: dict, stage: dict, selected_ids: list[str
         "instructions": instructions, "artifacts": artifacts,
         "authorization_scope": run.get("authorization_scope", {}),
         "unresolved_findings": run.get("unresolved_findings", []),
-        "unavailable_gates": list(run.get("unavailable_gates", [])),
+        "unavailable_gates": unavailable_gates(run),
     }
     omitted: list[str] = []
     _size_and_estimate(brief, max_bytes, omitted)

@@ -206,6 +206,15 @@ def abandon_attempt(run: dict, token: str) -> dict:
     return updated
 
 
+def unavailable_gates(run: dict) -> list:
+    """Task 27h (W7-F4): the run's unavailable gates as of now. The stored list is set at run start; a run whose
+    hardening gate is configured has it available, so it is not listed (the stored list is never rewritten)."""
+    gates = list(run.get("unavailable_gates", []))
+    if run.get("hardening_config"):
+        gates = [gate for gate in gates if gate != "hardening"]
+    return gates
+
+
 def run_summary(run: dict, *, control_root=None) -> dict:
     return _summary(run, control_root=control_root, live=True)
 
@@ -217,7 +226,7 @@ def _summary(run: dict, *, control_root=None, live: bool) -> dict:
     return {"run_id": run["id"], "status": run["status"], "state_version": run["state_version"],
             **resume_status(run),
             "completed_items": completed, "pending_items": pending,
-            "active_attempt": run["active_attempt"], "unavailable_gates": list(run["unavailable_gates"]),
+            "active_attempt": run["active_attempt"], "unavailable_gates": unavailable_gates(run),
             "gate_status": gate_status(run,control_root=control_root) if live else gate_status(run,live=False)}
 
 
