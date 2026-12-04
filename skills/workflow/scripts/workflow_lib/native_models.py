@@ -383,10 +383,9 @@ def protocol_error(error, stderr=None):
     """Task 27f G4 (CX-F3, ruling AX5): a JSON-RPC error the host's app-server returned, as a NativeError that keeps the
     server's own text (bounded, the home directory shown as ~) and says the executable resolved and spoke the protocol."""
     text = error.get('message') if isinstance(error, dict) else error
-    text = ' '.join(str(text if text is not None else error).split())[:500]
-    home = os.path.expanduser('~')
-    if home and home != '~':
-        text = text.replace(home, '~')
+    text = ' '.join(str(text if text is not None else error).split())[:4096]
+    # Task 27h round 1: the server's text is echoed into recovery notes, so it is redacted like the stderr tail.
+    text = redact_diagnostic(text, limit=len(text.encode('utf-8')) + 1)[:500]
     details = {'phase': 'protocol', 'server_error': text}
     if stderr:  # task 27h (ruling HA4): the app-server's own diagnostic, bounded and redacted
         details['server_stderr_tail'] = redact_diagnostic(stderr)
@@ -461,6 +460,7 @@ def run_bounded(argv, cwd, timeout=30, *, raw=False, env=None, input=None):
 
 
 STDERR_TAIL = 4096  # task 27h: bytes of app-server stderr kept for a protocol refusal
+STDERR_RAW = 16384  # round 1: raw bytes kept, so a secret is redacted whole before the tail is cut
 
 
 class RPC:
@@ -507,10 +507,15 @@ class RPC:
                 except (KeyError,ValueError):pass
                 return
             self.stderr_tail.extend(data)
-            del self.stderr_tail[:-STDERR_TAIL]
+            if len(self.stderr_tail) > STDERR_RAW:
+                del self.stderr_tail[:-STDERR_RAW]
+                self.stderr_cut = True
     def stderr_text(self):
         self.drain_stderr()
-        return bytes(getattr(self,'stderr_tail',b'')).decode('utf-8','replace')
+        text=bytes(getattr(self,'stderr_tail',b'')).decode('utf-8','replace')
+        if getattr(self,'stderr_cut',False) and '\n' in text:
+            text=text.split('\n',1)[1]  # a line cut by the raw bound may begin inside a secret: drop it
+        return text
     def send(self,value,deadline=None):
         deadline=deadline or time.monotonic()+20
         if self.transport is not None:
