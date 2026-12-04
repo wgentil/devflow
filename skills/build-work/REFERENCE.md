@@ -104,7 +104,7 @@ no reported result alone completes work. The stored proof schema is unchanged.
 
 ## Runner reports and executable failures
 
-JSON target IDs are exact strings. JUnit IDs use `classname.name`, or `name` when classname is absent. Format-only [JSON](../../docs/examples/target-test-report.json) and [JUnit](../../docs/examples/target-test-report.junit.xml) examples show the same non-Python target. A project-owned runner must execute real tests and translate their results; no Node, pytest or PHPUnit adapter is shipped. Lock project-owned runner scripts with `--test-path` to bind their bytes too.
+JSON target IDs are exact strings. JUnit IDs use `classname.name`, or `name` when classname is absent. Format-only [JSON](../../docs/examples/target-test-report.json) and [JUnit](../../docs/examples/target-test-report.junit.xml) examples show the same non-Python target. A project-owned runner must execute real tests and translate their results; no Node, pytest or PHPUnit adapter is shipped. Argv-named files bind by sha256 (`argv_file_hashes`); PATH lookup: argv[0] only.
 
 GREEN and reusable RED must report every requested target. A process/import failure alone is not RED: arrange the smallest executable interface so the intended assertion runs and fails. Preserve meaningful assertions; do not fabricate reports. Existing same-token RED behavior still accepts an observed declared-target failure without requiring all targets to appear.
 
