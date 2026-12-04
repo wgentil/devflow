@@ -51,8 +51,26 @@ class Admission(unittest.TestCase):
         self.assertEqual(caught.exception.code, 'REVIEW_AUTHORIZATION_BLOCKED')
         self.assertEqual(caught.exception.details['setting'], 'review.require_different_model')
 
+    def propose(self, selection):
+        """Task 27h round 3: the proposal `review model-proposal` issues. A hand-built schema-1 named proposal is refused
+        (REVIEW_PROPOSAL_NOT_ISSUED) once the run has an implementer binding on the reviewer's host."""
+        from commands import review as review_command
+        path = Path(self.walk['base']) / 'selection.json'
+        path.write_text(json.dumps(selection))
+        parsed = argparse.Namespace(review_command='model-proposal', root=str(self.walk['root']), run_id='run',
+                                    input=str(path), binding_id=None, implementer_model_unknown=False)
+        try:
+            with patch('workflow_lib.limits.settings_for', return_value={}):
+                return review_command.dispatch(parsed)
+        except WorkflowError as exc:
+            if exc.code != 'IMPLEMENTER_MODEL_UNDECLARED':
+                raise
+        parsed.implementer_model_unknown = True  # the fixture's implementer model is neither observed nor declared
+        with patch('workflow_lib.limits.settings_for', return_value={}):
+            return review_command.dispatch(parsed)
+
     def test_without_the_setting_it_is_admitted_and_a_recorded_one_still_replays(self):
-        proposal = auth.propose_authorization(self.run_state, named('claude-fixture-reviewer'))
+        proposal = self.propose(named('claude-fixture-reviewer'))
         first = self.authorize(proposal, 'm6-admitted', {})
         again = self.authorize(proposal, 'm6-admitted', REQUIRE)  # the setting changed later: replay is untouched
         self.assertTrue(again.get('replayed'), again)
