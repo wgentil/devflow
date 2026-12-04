@@ -330,6 +330,13 @@ def dispatch(parsed: argparse.Namespace) -> dict:
             verify_operation(previous, run_id=parsed.run_id, kind='review.package.prepared',
                              package_hash=package['package_hash'], operation_id=operation_id)
             return {"package": previous["payload"]["package"], "state_version": state["version"], "replayed": True}
+        stored = run.get("review_packages", {}).get(package["package_hash"])
+        if stored is not None:
+            # Task 27h (M4-F4): the same content under another operation ID is the package already recorded, not a
+            # duplicate event; nothing is committed. Content is bound by the hash, so a differing package is new.
+            from workflow_lib.stored_records import require_package
+            return {"package": require_package(stored), "existing": True, "state_version": state["version"],
+                    "replayed": False}
         response = transact(root, state["version"], operation_id,
             {"kind": "review.package.prepared", "payload": {"run_id": parsed.run_id, "package": package}})
         return {"package": package, "state_version": response["state"]["version"],
