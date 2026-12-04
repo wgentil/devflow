@@ -730,6 +730,38 @@ def _defect_kind(stop: dict, entries: list, later: list) -> str:
 SETTING_SCORED_CODES = frozenset({'CONTEXT_BUDGET_EXCEEDED', 'NATIVE_CONTEXT_OVERFLOW'})
 
 
+def _override_limit(entries: list):
+    for entry in entries:
+        if entry.get('kind') == 'human-decision' and entry.get('decision') == 'limit-override-approval':
+            subject = ((entry.get('inputs') or {}).get('--input') or {}).get('subject')
+            if isinstance(subject, dict) and isinstance(subject.get('limit'), str):
+                return subject['limit']
+    return None
+
+
+def _took_override_route(stop: dict, entries: list, later: list) -> bool:
+    """Task 27h round 1 (C1): before the refused command next succeeds, a successful `run set-limit` of the stop's
+    limit, or a successful `run approve` of a limit-override naming it, means the person's run-scoped route was taken."""
+    limit = _override_limit(entries)
+    if limit is None:
+        return False
+    words = _words(stop.get('argv'))
+    for row in later:
+        if not isinstance(row, dict) or not _succeeded(row):
+            continue
+        argv = row.get('argv')
+        if _words(argv) == ('run', 'set-limit') and _flag(argv, '--limit') == limit:
+            return True
+        if _words(argv) == ('run', 'approve'):
+            given = _attach_input(argv, row.get('cwd'), flag='--input')
+            subject = (given or {}).get('subject')
+            if (given or {}).get('kind') == 'limit-override' and isinstance(subject, dict) and subject.get('limit') == limit:
+                return True
+        if words and _words(argv) == words:
+            return False
+    return False
+
+
 def classify_stop(stop: dict, later: list, earlier=()) -> dict:
     """``{'class', 'decision'|'defect_kind', 'reason_code'}`` for one stop.
 
@@ -737,9 +769,10 @@ def classify_stop(stop: dict, later: list, earlier=()) -> dict:
     the run's telemetry before it; it only tells a human re-specification from a bare run restart (PLAN_STALE)."""
     code = stop.get('reason_code')
     entries = _entries(stop)
-    if code in SETTING_SCORED_CODES and any(e.get('kind') == 'settings-change' for e in entries):
-        # Task 27h (user decision M4-F1, keep the spec): the run-scoped approval these recoveries now offer first does
-        # not change scoring; the committed setting stays the agent's own recovery, classified as before.
+    if (code in SETTING_SCORED_CODES and any(e.get('kind') == 'settings-change' for e in entries)
+            and not _took_override_route(stop, entries, later or [])):
+        # Task 27h (user decision M4-F1, keep the spec): unless the person's run-scoped override was taken, the
+        # committed setting stays the agent's own recovery, classified as before (round 1 C1).
         entries = [e for e in entries if e.get('kind') == 'settings-change']
     human = _human(stop, entries)
     if human:
@@ -809,12 +842,12 @@ ATTACH_FILE_MAX_BYTES = 65536
 INPUT_FLAGS = {('host', 'attach'): '--file', ('review', 'dispatch'): '--input'}
 
 
-def _attach_input(argv, cwd=None):
+def _attach_input(argv, cwd=None, flag=None):
     """The input file of a `host attach` (--file) or `review dispatch` (--input) row, read only when that is safe: a
     regular file of at most 64 KiB holding a JSON object. Anything else (a placeholder, a missing file, a pipe, a large or
     malformed file, a relative path on a row that records no cwd) is None. The file is read as it is now, not as it was
     when the command ran."""
-    flag = INPUT_FLAGS.get(_path(argv)[:2])
+    flag = flag or INPUT_FLAGS.get(_path(argv)[:2])
     if flag is None:
         return None
     given = _flag(argv, flag)
