@@ -494,16 +494,27 @@ def execute(suite,loader,*,failfast=False):
         # search or a process group that might contain unrelated children.
         children=list((getattr(pool,'_processes',None) or {}).values())
         for future in futures:future.cancel()
+        # The executor's manager thread may reap a worker first; is_alive() then stays True (its poll gets ECHILD).
+        # A worker has exited once its sentinel is ready, whoever reaped it, and an exited worker is never signalled:
+        # its PID may already belong to another process.
+        from multiprocessing.connection import wait as ready
+        def exited(child):
+            return child.exitcode is not None or bool(ready([child.sentinel],0))
+        def settle(seconds):
+            deadline=time.monotonic()+seconds
+            while True:
+                waiting=[child.sentinel for child in children if not exited(child)]
+                remaining=deadline-time.monotonic()
+                if not waiting or remaining<=0:return
+                ready(waiting,remaining)
         for child in children:
-            if child.is_alive():child.terminate()
-        deadline=time.monotonic()+2
-        for child in children:child.join(max(0,deadline-time.monotonic()))
+            if not exited(child):child.terminate()
+        settle(2)
         for child in children:
-            if child.is_alive():child.kill()
-        deadline=time.monotonic()+1
+            if not exited(child):child.kill()
+        settle(1)
         for child in children:
-            child.join(max(0,deadline-time.monotonic()))
-            owned.append({'pid':child.pid,'exit_code':child.exitcode,'stopped':not child.is_alive()})
+            owned.append({'pid':child.pid,'exit_code':child.exitcode,'stopped':exited(child)})
         # Preserve results already available at cancellation; never wait for or
         # fabricate a missing occurrence, and never reinterpret cancellation.
         for future,index in futures.items():
