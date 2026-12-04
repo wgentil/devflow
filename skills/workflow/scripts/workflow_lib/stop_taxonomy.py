@@ -87,7 +87,10 @@ SPEC_FAMILY = {'document-approval': frozenset({'DOCUMENT_APPROVAL_REQUIRED'})}
 # Task 27g item 11(a): a person's attestation that an orphaned worker stopped (`host model-reconcile` with
 # worker_stop_confirmation) is a human decision outside the AUT-10 list; its receipt is NATIVE_ORPHAN_RECONCILED.
 OUTSIDE_SPEC_LIST = frozenset({'restore-release-files', 'release-refresh-approval', 'repair-limit-reached',
-                               'red-evidence-decision', 'worker-stop-attestation'})
+                               'red-evidence-decision', 'worker-stop-attestation', 'host-environment-decision'})
+# Task 27h (rulings HA4, HA5): the person's repair of the host's Codex environment is the stop's decision only when it is
+# the recovery's first entry (a protocol refusal's rerun comes first until the third refusal of the same review).
+FIRST_ENTRY_DECISIONS = frozenset({'host-environment-decision'})
 ATTESTED_CODES = {'NATIVE_ORPHAN_RECONCILED': 'worker-stop-attestation'}
 INPUT_DECISIONS = frozenset({'effect-limits-approval', 'effect-limits-extension-approval', 'protection-inventory-approval'})
 READ_ONLY = frozenset({'status', 'inspect', 'list', 'show', 'verify'})
@@ -653,6 +656,8 @@ def _human(stop: dict, entries: list):
         elif decision in SPEC_FAMILY and code in SPEC_FAMILY[decision]:
             return result
         elif decision in OUTSIDE_SPEC_LIST:
+            if decision in FIRST_ENTRY_DECISIONS and entry is not entries[0]:
+                continue
             return {**result, 'outside_spec_list': True}
     return None
 

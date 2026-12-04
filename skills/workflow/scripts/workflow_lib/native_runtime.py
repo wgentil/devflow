@@ -147,6 +147,20 @@ def pin_backend(backend,run,host,roots=()):
     return pinned if isinstance(pinned,dict) else None
 
 
+REVIEW_KEYS=('run_id','role','stage','package_hash','item_id','perspective')
+
+
+def protocol_refusals(run,scope):
+    """Task 27h (ruling HA5): which protocol refusal of this review in the run the current one is (1 for the first): the
+    run's NATIVE_UNAVAILABLE receipts at the protocol phase whose scope names the same role, stage, package, item and
+    perspective, whatever reviewer binding dispatched them, plus this one."""
+    key=tuple((scope or {}).get(k) for k in REVIEW_KEYS)
+    return 1+sum(1 for receipt in (run.get('model_receipts') or {}).values()
+                 if isinstance(receipt,dict) and receipt.get('reason_code')=='NATIVE_UNAVAILABLE'
+                 and receipt.get('phase')=='protocol' and isinstance(receipt.get('scope'),dict)
+                 and tuple(receipt['scope'].get(k) for k in REVIEW_KEYS)==key)
+
+
 def policy():return json.loads((PACKAGE_ROOT/'definitions/model-policy.json').read_text(encoding='utf-8'))
 
 
@@ -374,6 +388,9 @@ def invoke(root,request,operation_id):
     binding=validate_binding(data,request['binding_id'],request['revision'])
     parity=check_release(binding['release'],release_descriptor(),1,binding=binding)
     if parity['status']!='allow':raise WorkflowError('RELEASE_MISMATCH',parity['message'],parity)
+    if binding['host']=='codex':  # task 27h (HA3): DevFlow's launch environment, checked before any Codex process
+        from .native_models import refuse_codex_home
+        refuse_codex_home(data.get('host_bindings'),run,binding.get('project_dir'),protected_roots(root,data,run))
     if stage not in policy()['stages']:raise WorkflowError('PROFILE_UNAVAILABLE','Known native stage required.')
     if request.get('execution_path', 'isolated-native') != 'isolated-native':
         raise WorkflowError('NATIVE_PATH_INVALID', 'Use interactive delegation preparation for interactive paths.')
@@ -685,6 +702,9 @@ def invoke(root,request,operation_id):
             if context:invalidate(root,binding,context)
             if not started:
                 failure={'status':'block','reason_code':exc.code,'error_kind':exc.error_kind,'message':str(exc),**(exc.details or {})}
+                if controlled_review and failure.get('phase')=='protocol':
+                    try:failure['protocol_refusals']=protocol_refusals(run,invocation_scope(binding,run,stage,{}))
+                    except WorkflowError:pass
                 return abort_specialist(failure) if controlled_review else failure
             result={'status':'interrupted','error_kind':exc.error_kind,'reason_code':exc.code}
             _retain_agent_messages(root,binding,identifier,start['expected_scope'],backend,result)

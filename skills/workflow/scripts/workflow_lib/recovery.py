@@ -24,7 +24,7 @@ DECISIONS = frozenset({'specification-approval', 'reviewer-authorization', 'exte
                        'restore-release-files', 'release-refresh-approval', 'document-approval',
                        'protection-inventory-approval', 'effect-limits-approval', 'reviewer-question-answer',
                        'repair-limit-reached', 'gate-change-approval', 'effect-limits-extension-approval',
-                       'red-evidence-decision', 'worker-stop-attestation'})
+                       'red-evidence-decision', 'worker-stop-attestation', 'host-environment-decision'})
 APPROVAL_DECISIONS = {'limit-override': 'limit-override-approval', 'amend-item': 'amend-item-approval',
                       'gate-change': 'gate-change-approval'}
 ACTOR_NEEDS = ('your own actor id (the id this agent records for itself), for example the id this session '
@@ -1246,20 +1246,69 @@ def _oracle_review_required(details, context):
 _oracle_review_required.scope, _oracle_review_required.ids, _oracle_review_required.invariant = 'review', (), False
 
 
+HOST_HOME_BAN = ('Do not create, copy or edit a Codex home, auth.json or config.toml, and do not change CODEX_HOME: '
+                 'DevFlow launches reviewers only in the host\'s own Codex home.')
+
+
+def _host_environment(context, why):
+    """Task 27h (ruling HA4): the person repairs the host's own Codex login or environment, then the refused command
+    runs again under new operation and invocation ids."""
+    ctx = _Ctx(context)
+    return human('host-environment-decision', ['run', 'status', '--root', ctx.root, '--run-id', ctx.run_id],
+                 then=_fresh_dispatch(ctx)[0],
+                 note=why + ' The person repairs the host\'s own Codex login or environment (its network, its '
+                            'login), then the dispatch runs again under new operation and invocation ids. ' + HOST_HOME_BAN)
+
+
+def _fresh_dispatch(ctx):
+    """The refused command again under a new operation ID, and (for `review dispatch`) the note that its --input needs
+    a new invocation_id: the refused invocation is journaled."""
+    argv = ctx.rerun()
+    refused = argv[argv.index('--operation-id') + 1] if '--operation-id' in argv[:-1] else None
+    if refused is not None:
+        argv[argv.index('--operation-id') + 1] = ctx.op('rerun', refused)
+    inputs = {'--input': {'needs': 'the same request with a new invocation_id (the refused one is journaled)'}} \
+        if '--input' in argv[:-1] else {}
+    return argv, inputs
+
+
 def _native_unavailable(details, context):
-    """Task 27f G4 (CX-F3): when the executable resolved and its app-server refused at the protocol, the cause is the
-    host's environment (its network, a writable Codex home), named from the server's own text, never "install the CLI".
-    Every other NATIVE_UNAVAILABLE keeps the catalog."""
+    """Task 27f G4 (CX-F3), task 27h (rulings HA4, HA5): when the executable resolved and its app-server refused at the
+    protocol, the cause is the host's environment, named from the server's own text, never "install the CLI". The
+    recovery is one rerun under new operation and invocation ids (a protocol refusal can be transient), then the person's
+    `host-environment-decision`; the third protocol refusal of the same review in a run offers the person's decision
+    only. It never invites building or copying a Codex home or its credentials. Every other NATIVE_UNAVAILABLE keeps the
+    catalog."""
     if details.get('phase') != 'protocol':
         return recovery_catalog.CATALOG['NATIVE_UNAVAILABLE'](details, context)
     ctx = _Ctx(context)
     server = str(details.get('server_error') or 'no message')[:500]
-    do = ('give the host its network (DevFlow runs with CODEX_SANDBOX_NETWORK_DISABLED set)'
-          if details.get('sandbox_network_disabled') else
-          "fix the environment the server names (for example a writable, signed-in Codex home; never a fresh directory "
-          "under the control root)")
-    return [command(ctx.rerun(), {'environment': {'do': do, 'server_error': server}},
-                    note='The host CLI resolved and answered, then refused: ' + server + '. Fix that, then run again.')]
+    why = 'The host CLI resolved and answered, then refused: ' + server + '.'
+    if details.get('sandbox_network_disabled'):
+        why += ' DevFlow runs with CODEX_SANDBOX_NETWORK_DISABLED set: the host needs its network.'
+    count = details.get('protocol_refusals')
+    if type(count) is int and count >= 3:
+        return [_host_environment(context, why + f' This review was refused at the protocol {count} times in this run.')]
+    argv, inputs = _fresh_dispatch(ctx)
+    rerun = command(argv, {**inputs, 'environment': {'server_error': server, 'keep': 'the host\'s own environment, unchanged'}},
+                    note=why + ' Run it once more under a new operation ID and a new invocation_id: a protocol refusal can be '
+                               'transient. If it is refused again, the person decides (next entry). ' + HOST_HOME_BAN)
+    return [rerun, _host_environment(context, why)]
+
+
+def _native_home_changed(details, context):
+    """Task 27h (ruling HA3): the effective Codex home is not the one pinned at host attach, or lies in the project, the
+    control root, a registered repository or a temporary directory. Only the person repairs the host environment."""
+    reason = details.get('reason')
+    why = ('The Codex home for this launch (' + str(details.get('effective_home') or 'unknown') + ') '
+           + ('differs from the home pinned at host attach (' + str(details.get('pinned_home')) + ')'
+              if reason == 'changed' else 'lies inside the project, the control root or a registered repository'
+              if reason == 'inside-protected-tree' else 'lies in a temporary directory') + '.')
+    return [_host_environment(context, why + ' Run the dispatch from the host process that attached, with its own '
+                                             'Codex home.')]
+
+
+_native_home_changed.scope, _native_home_changed.ids, _native_home_changed.invariant = 'native', ('reason',), False
 
 
 _native_unavailable.scope, _native_unavailable.ids, _native_unavailable.invariant = 'native', (), False  # the catalog entry's
@@ -1530,7 +1579,7 @@ RECOVERY = {
     'INVALID_GOVERNING_DOCS': _governing_docs,
     'NATIVE_CONTEXT_OVERFLOW': _limit_setting('review.reviewer_prompt_max_bytes'),
     'VERIFICATION_DECLARATION_MISSING': _declaration_missing, 'VERIFY_ARGV_UNBOUND': _argv_unbound,
-    'VERIFY_ARGV_OUTSIDE_REPOSITORY': _argv_outside_repository,
+    'VERIFY_ARGV_OUTSIDE_REPOSITORY': _argv_outside_repository, 'NATIVE_HOME_CHANGED': _native_home_changed,
     'VERIFY_INTERPRETER_FORBIDDEN': _interpreter_forbidden, 'ENV_ALLOW_INVALID': _env_allow_invalid,
     'REUSE_RUN_CONFIG_UNAVAILABLE': _reuse_unavailable, 'ACTOR_REQUIRED': _actor_required,
     'GATE_RUNNER_UNRESOLVED': _gate_configure('Make the gate command resolvable (install it, fix the repository path, PATH or env_allow), then record it.'),

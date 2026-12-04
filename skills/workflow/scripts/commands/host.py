@@ -249,6 +249,9 @@ def _dispatch(parsed):
                                       note='Add project_dir to the file, then run this command again.')]}
             raise WorkflowError('INVALID_INPUT', message, details)
         target['project_dir'] = str(discover_project(Path(target['project_dir'])))
+        # Task 27h (ruling HA3): the Codex home this host process uses is pinned at attach, from the environment only.
+        from workflow_lib.native_models import effective_codex_home
+        target['codex_home'] = effective_codex_home()
         target['release'] = installed
         from workflow_lib.releases import PACKAGE_ROOT, release_manifest
         target['package_root'] = str(PACKAGE_ROOT)

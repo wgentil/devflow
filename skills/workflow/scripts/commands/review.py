@@ -255,7 +255,9 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         request={**request,'run_id':parsed.run_id}
         before=_run_view(root,parsed.run_id)
         # The agent-facing output names a block's blockers and recovery; the library result and journal stay undecorated.
-        result=decorate_dispatch_block(dispatch_workflow_review(root,request,parsed.operation_id),root,request)
+        # Task 27h: the refused command itself, so a recovery reruns it (under a new operation ID) rather than a read.
+        refused=['review','dispatch','--root',parsed.root,'--run-id',parsed.run_id,'--input',parsed.input,'--operation-id',parsed.operation_id]
+        result=decorate_dispatch_block(dispatch_workflow_review(root,request,parsed.operation_id),root,request,argv=refused)
         return _announce_questions(result,before,_run_view(root,parsed.run_id),root,parsed.run_id)
     if parsed.review_command in {'adopt','assess-risk','contract','rationale','prerequisites'}:
         from .journal import commit

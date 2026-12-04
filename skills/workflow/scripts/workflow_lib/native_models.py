@@ -230,6 +230,75 @@ def refuse_project_supplied(host,launch,roots):
                               'control root or a registered repository; the backend must be installed outside the project.')
 
 
+def effective_codex_home(environment=None):
+    """Task 27h (ruling HA3): the realpath of the Codex home the app-server would use (CODEX_HOME, else ~/.codex)."""
+    environment=os.environ if environment is None else environment
+    chosen=environment.get('CODEX_HOME') or os.path.join(os.path.expanduser('~'),'.codex')
+    return os.path.realpath(os.path.expanduser(chosen))
+
+
+def _shown(path):
+    home=os.path.expanduser('~')
+    if home and home!='~' and isinstance(path,str):
+        real=os.path.realpath(home)
+        for prefix in sorted({home,real},key=len,reverse=True):
+            if path==prefix or path.startswith(prefix+os.sep):return '~'+path[len(prefix):]
+    return path
+
+
+def _temporary_roots():
+    import tempfile
+    roots={tempfile.gettempdir(),'/tmp','/var/tmp'} if os.name!='nt' else {tempfile.gettempdir()}
+    return {_file_identity(path) for path in roots}-{None}
+
+
+def refuse_codex_home(bindings,run,project,roots,environment=None):
+    """Task 27h (rulings HA3, CX3-F2): before any Codex process starts, the effective Codex home must be the one pinned at
+    `host attach` for this run (when one was pinned) and must not lie under the project, its .git, the control root, a
+    registered repository or the temporary directory. A home the host built for the run is never DevFlow's launch
+    environment, so its reviewer could be routed or configured anywhere."""
+    home=effective_codex_home(environment)
+    pins=sorted({b['codex_home'] for b in (bindings or {}).values() if isinstance(b,dict) and b.get('run_id')==run.get('id')
+                 and b.get('status','active')=='active' and isinstance(b.get('codex_home'),str)})
+    details={'effective_home':_shown(home)}
+    if pins:details['pinned_home']=_shown(pins[0]) if len(pins)==1 else [_shown(p) for p in pins]
+    protected={_file_identity(path) for path in [project,*roots] if path}-{None}
+    if _within(home,protected):
+        reason='inside-protected-tree'
+    elif _within(home,_temporary_roots()):
+        reason='temporary-directory'
+    elif pins and home not in pins:
+        reason='changed'
+    else:
+        return home
+    raise WorkflowError('NATIVE_HOME_CHANGED','The Codex home for this launch is not the one pinned at host attach, or lies '
+                        'in the project, the control root, a registered repository or a temporary directory ('+reason+'); '
+                        'DevFlow launches reviewers only in the host\'s own Codex home.',{**details,'reason':reason})
+
+
+_SECRET_PATTERNS=(re.compile(r'(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+'),
+                  re.compile(r'(?i)\b([A-Za-z_]*(?:token|secret|password|passwd|api[_-]?key|auth[A-Za-z_]*|key))(\s*[=:]\s*)("[^"]*"|\'[^\']*\'|\S+)'),
+                  re.compile(r'\b(?:sk|pk|rk|ghp|gho|ghs|xox[abp])[-_][A-Za-z0-9_-]{8,}'),
+                  re.compile(r'\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)*'),
+                  re.compile(r'[A-Za-z0-9+/_=-]{32,}'))
+
+
+def redact_diagnostic(text,limit=4096):
+    """Task 27h (ruling HA4): the tail of a host process's diagnostic output, at most ``limit`` UTF-8 bytes, with the
+    home directory shown as ~ and token-like strings (bearer values, key=value secrets, sk-/ghp- style keys, JWTs and
+    long base64 or hex runs) replaced, so a refusal never echoes credentials."""
+    text=str(text or '')
+    for pattern in _SECRET_PATTERNS:
+        if pattern.groups>=3:text=pattern.sub(lambda m:m.group(1)+m.group(2)+'[redacted]',text)
+        elif pattern.groups==1:text=pattern.sub(lambda m:m.group(1)+' [redacted]',text)
+        else:text=pattern.sub('[redacted]',text)
+    home=os.path.expanduser('~')
+    if home and home!='~':
+        for prefix in sorted({home,os.path.realpath(home)},key=len,reverse=True):text=text.replace(prefix,'~')
+    data=text.encode('utf-8')[-limit:]
+    return data.decode('utf-8','ignore')
+
+
 def _host_version(launch,project,host='claude'):
     key=('version',host,json.dumps(launch['identity'],sort_keys=True),tuple(launch['argv']))
     if key not in _BACKEND_CACHE:_BACKEND_CACHE[key]=_cli_version(launch['argv'],project,host)
@@ -310,7 +379,7 @@ class NativeError(WorkflowError):
         self.error_kind=kind
 
 
-def protocol_error(error):
+def protocol_error(error, stderr=None):
     """Task 27f G4 (CX-F3, ruling AX5): a JSON-RPC error the host's app-server returned, as a NativeError that keeps the
     server's own text (bounded, the home directory shown as ~) and says the executable resolved and spoke the protocol."""
     text = error.get('message') if isinstance(error, dict) else error
@@ -319,6 +388,8 @@ def protocol_error(error):
     if home and home != '~':
         text = text.replace(home, '~')
     details = {'phase': 'protocol', 'server_error': text}
+    if stderr:  # task 27h (ruling HA4): the app-server's own diagnostic, bounded and redacted
+        details['server_stderr_tail'] = redact_diagnostic(stderr)
     if os.environ.get('CODEX_SANDBOX_NETWORK_DISABLED'):
         details['sandbox_network_disabled'] = True
     return NativeError(error_kind(error), 'The host app-server refused the request: ' + text, details)
@@ -389,6 +460,9 @@ def run_bounded(argv, cwd, timeout=30, *, raw=False, env=None, input=None):
         finally:process.stdout.close();process.stderr.close()
 
 
+STDERR_TAIL = 4096  # task 27h: bytes of app-server stderr kept for a protocol refusal
+
+
 class RPC:
     """JSON Lines Codex app-server transport; reject unsupported server requests."""
     def __init__(self,cwd,argv):
@@ -407,16 +481,36 @@ class RPC:
                 self.send({'method':'initialized','params':{}})
             except BaseException:self.close();raise
             return
-        try:self.process=subprocess.Popen(list(argv),cwd=cwd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,env=codex_environment())
+        # Task 27h (ruling HA4): stderr is drained into a bounded tail, never left to fill its pipe, and never DEVNULL.
+        try:self.process=subprocess.Popen(list(argv),cwd=cwd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True,env=codex_environment())
         except OSError as exc:raise NativeError('unavailable','Codex app-server is unavailable.') from exc
-        os.set_blocking(self.process.stdin.fileno(),False)
+        os.set_blocking(self.process.stdin.fileno(),False);os.set_blocking(self.process.stderr.fileno(),False)
+        self.stderr_tail=bytearray();self.stderr_open=True
         self.selector=selectors.DefaultSelector();self.selector.register(self.process.stdout,selectors.EVENT_READ)
+        self.selector.register(self.process.stderr,selectors.EVENT_READ)
         self.buffer=bytearray();self.sequence=0;self.notifications=[];self.total=0
         try:
             version=json.loads((PACKAGE_ROOT/'plugin.json').read_text(encoding='utf-8'))['version']
             self.request('initialize',{'clientInfo':{'name':'devflow','title':'DevFlow','version':version}})
             self.send({'method':'initialized','params':{}})
         except BaseException:self.close();raise
+    def drain_stderr(self):
+        """Read whatever stderr holds now into the last STDERR_TAIL bytes."""
+        if self.transport is not None or not getattr(self,'stderr_open',False):return
+        while True:
+            try:data=os.read(self.process.stderr.fileno(),65536)
+            except BlockingIOError:return
+            except OSError:data=b''
+            if not data:
+                self.stderr_open=False
+                try:self.selector.unregister(self.process.stderr)
+                except (KeyError,ValueError):pass
+                return
+            self.stderr_tail.extend(data)
+            del self.stderr_tail[:-STDERR_TAIL]
+    def stderr_text(self):
+        self.drain_stderr()
+        return bytes(getattr(self,'stderr_tail',b'')).decode('utf-8','replace')
     def send(self,value,deadline=None):
         deadline=deadline or time.monotonic()+20
         if self.transport is not None:
@@ -433,6 +527,7 @@ class RPC:
             while pending:
                 remaining=deadline-time.monotonic()
                 if remaining<=0:raise NativeError('timeout','Codex request write timed out.')
+                self.drain_stderr()
                 if not writer.select(min(remaining,1)):continue
                 try:count=os.write(self.process.stdin.fileno(),pending[:65536])
                 except BlockingIOError:continue
@@ -450,7 +545,9 @@ class RPC:
         while b'\n' not in self.buffer:
             remaining=deadline-time.monotonic()
             if remaining<=0:raise NativeError('timeout','Codex app-server timed out.')
-            if not self.selector.select(min(remaining,1)):continue
+            events=self.selector.select(min(remaining,1))
+            if any(key.fileobj is self.process.stderr for key,_ in events):self.drain_stderr()
+            if not any(key.fileobj is self.process.stdout for key,_ in events):continue
             data=os.read(self.process.stdout.fileno(),65536)
             if not data:raise NativeError('network','Codex app-server closed before a result.')
             self.total+=len(data)
@@ -468,7 +565,7 @@ class RPC:
         while True:
             value=self.next(deadline)
             if value.get('id')==identifier and not value.get('method'):
-                if value.get('error'):raise protocol_error(value['error'])
+                if value.get('error'):raise protocol_error(value['error'],self.stderr_text() if self.transport is None else None)
                 result=value.get('result')
                 if not isinstance(result,dict):raise NativeError('unavailable','Codex response requires an object result.')
                 return result
@@ -483,7 +580,7 @@ class RPC:
             return
         self.selector.close()
         try:_stop(self.process)
-        finally:self.process.stdin.close();self.process.stdout.close()
+        finally:self.process.stdin.close();self.process.stdout.close();self.process.stderr.close()
 
 
 def select_agent_message_output(items):

@@ -151,7 +151,7 @@ def unregistered_block(result,context):
     return {**result,'blocker_ids':['review-dispatch:'+code],'recovery':fill([entry],context)}
 
 
-def decorate_dispatch_block(result,root,request):
+def decorate_dispatch_block(result,root,request,argv=None):
     """The agent-facing view of a dispatch block (AUT-9): its blocker ids and its own recovery, for the output
     boundary only. The library result and the journaled receipt are never decorated, and a block is never raised:
     a block can record a real, journaled invocation. A block that already names its recovery is passed on as is."""
@@ -159,7 +159,8 @@ def decorate_dispatch_block(result,root,request):
         return result
     from .recovery import attach
     request=request if isinstance(request,dict) else {}
-    context={'root':str(root),'run_id':request.get('run_id'),'binding_id':request.get('binding_id'),'revision':request.get('revision')}
+    context={'root':str(root),'run_id':request.get('run_id'),'binding_id':request.get('binding_id'),'revision':request.get('revision'),
+             **({'argv':[str(a) for a in argv]} if isinstance(argv,list) and all(a is not None for a in argv) else {})}
     decorated={}
     if isinstance(result.get('prerequisites'),dict):  # the failing checks themselves, with their own recovery
         try:
