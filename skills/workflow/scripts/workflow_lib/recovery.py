@@ -440,6 +440,15 @@ def _test_integrity(details, context):
             '--phase', 'red', '--argv-json', '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>',
             '--operation-id', ctx.op('red')]
     refused = details.get('lineage_refused')
+    if details.get('requested_targets_passing') is True and isinstance(refused, str) and refused:
+        # Task 27g (ruling BX2, amends N1): the requested targets already pass on the unchanged implementation, so no RED
+        # of this attempt can fail honestly. The person decides; never a RED step.
+        return [human('red-evidence-decision', ['run', 'status', '--root', ctx.root, '--run-id', ctx.run_id],
+                      note='The reviewer-requested lineage does not apply: ' + refused + ' The GREEN capture shows every '
+                           'requested target already passing on an implementation unchanged since the prior passed GREEN, so '
+                           'no RED of this attempt can fail first. The person decides how to continue (for example redoing the '
+                           'item in a new run whose regression test is proved RED before the fix, or stopping). Never remove '
+                           'or change implementation to manufacture a RED.')]
     return [command(argv, {'--argv-json': {'schema': 'verify-argv', 'item_id': ctx.item_id},
                            '--test-path': {'from': 'the approved item contract'},
                            '--target-id': {'from': 'the approved item contract'}},

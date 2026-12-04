@@ -220,6 +220,60 @@ class W6Lineage(unittest.TestCase):
                 exc = self.refused(lambda: self._prior_red_case(**changes))
                 self.assertEqual(exc.code, 'TEST_EXTENSION_BLOCKED')
 
+    # -- item 2 (ruling BX2): a lineage refused at GREEN with the requested targets already passing ----------------------
+    def chained_retry(self, expected='30'):
+        """A lineage GREEN with a passing result and a recorded review, then a second test-review finding, a retry and a
+        third test file: the prior GREEN is now itself a lineage GREEN (a chained lineage, refused in 0.3.21)."""
+        h = self.h
+        h.first_attempt()
+        token = self.retried_with_digit_test()
+        self.cumulative()
+        green = h.retried_green(token)
+        self.assertTrue(green['passed'], green)
+        h.result(token, green['id'])
+        package = h.package(green['id'])
+        h.review = h.record(package, h.report(package, h.red['id'], green['id'], list(CUMULATIVE_TARGETS)))
+        h.raise_finding()
+        token = self.second_retry()
+        (h.repo / 'test_more.py').write_text(lineage.DIGITS.replace('test_digits', 'test_more') % expected)
+        h.git('add', 'test_more.py')
+        h.git('commit', '-qm', 'test: more digits')
+        h.observe()
+        h.extend(paths=CUMULATIVE + ('test_more.py',), targets=CUMULATIVE_TARGETS + ('test_more',))
+        return token
+
+    def second_retry(self):
+        from workflow_lib.runs import issue_attempt
+        h = self.h
+        state = read_state(h.root)
+        updated = issue_attempt(state['data']['runs']['run-1'], 'W1')
+        transact(h.root, state['version'], 'retry-2', {'kind': 'run.attempt.issued',
+                                                      'payload': {'run_id': 'run-1', 'attempt': updated['active_attempt']}})
+        return updated['active_attempt']['token']
+
+    def chained_green(self, token):
+        return self.h.capture(token, 'GREEN', CUMULATIVE + ('test_more.py',), CUMULATIVE_TARGETS + ('test_more',))
+
+    def test_a_refused_lineage_with_targets_already_passing_is_the_persons_decision(self):
+        token = self.chained_retry()
+        result = self.chained_green(token)
+        self.assertEqual((result['passed'], result['failure']), (False, 'RED_PROOF_REQUIRED'), result)
+        self.assertIn('another RED lineage', result['lineage_refused'])
+        entries = result['recovery']
+        self.assertEqual([(e['kind'], e.get('decision')) for e in entries], [('human-decision', 'red-evidence-decision')], entries)
+        self.assertNotIn('--phase', entries[0]['argv'])
+        self.assertIn('another RED lineage', entries[0]['note'])
+        self.assertIn('manufacture', entries[0]['note'])
+        import run as devflow_run
+        devflow_run.build_parser().parse_args(entries[0]['argv'])
+
+    def test_a_refused_lineage_with_a_failing_target_keeps_the_ordinary_path(self):
+        token = self.chained_retry(expected='31')
+        result = self.chained_green(token)
+        self.assertEqual(result['failure'], 'RED_PROOF_REQUIRED', result)
+        argv = result['recovery'][0]['argv']
+        self.assertEqual(argv[argv.index('--phase') + 1], 'red')
+
 
 if __name__ == '__main__':
     unittest.main()

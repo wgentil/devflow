@@ -118,12 +118,26 @@ def _requested_lineage(run: dict, item: dict, integrity_contract: dict, repo: Pa
         return None, exc.message
 
 
-def _ordinary_path(root, run_id: str, item_id: str, token: str, refused: str) -> dict:
+def _targets_already_passing(run: dict, item: dict, repo: Path, exit_code, target_ids, target_outcomes) -> bool:
+    """Task 27g (ruling BX2): this GREEN capture shows every target passing, on an implementation unchanged since the prior
+    passed GREEN (only the extension's new files added). No RED of this attempt can then fail honestly."""
+    if exit_code != 0 or not target_ids or any(target_outcomes.get(t) != 'passed' for t in target_ids):
+        return False
+    from .requested_lineage import implementation_unchanged
+    extension = (run.get('test_extensions') or {}).get(item['id'])
+    if not isinstance(extension, dict) or extension.get('token') != (run.get('active_attempt') or {}).get('token'):
+        return False
+    return implementation_unchanged(run, item, extension, repo)
+
+
+def _ordinary_path(root, run_id: str, item_id: str, token: str, refused: str, already_passing: bool = False) -> dict:
     """Review N1: a GREEN the reviewer-requested lineage no longer covers names the ordinary path (a RED of this attempt
-    first) in its recovery, instead of leaving the agent to infer it."""
+    first) in its recovery, instead of leaving the agent to infer it. Ruling BX2: when the requested targets already pass
+    on the unchanged implementation, no honest RED exists, so the recovery is the person's red-evidence-decision."""
     from .recovery import attach
     from .test_integrity import LINKED_RED_MISSING_BLOCKER
     stop = attach('TEST_INTEGRITY_BLOCKED', {'item_id': item_id, 'lineage_refused': refused,
+                                              **({'requested_targets_passing': True} if already_passing else {}),
                                               'blocker_ids': [LINKED_RED_MISSING_BLOCKER, 'item:' + item_id]},
                   {'root': str(root), 'run_id': run_id, 'item_id': item_id, 'attempt_id': token})
     return {'recovery': stop['recovery']} if stop.get('recovery') else {}
@@ -547,7 +561,8 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
                 'stdout_ref':_blob(root,stdout_raw),'stderr_ref':_blob(root,stderr_raw)}
         return {"passed": False, "failure": failure, "exit_code": exit_code,'phase':phase,
                 **({'lineage_refused': lineage_refused} if lineage_refused else {}),
-                **(_ordinary_path(root, run_id, item_id, token, lineage_refused)
+                **(_ordinary_path(root, run_id, item_id, token, lineage_refused,
+                                  _targets_already_passing(run, work_item, repo, exit_code, target_ids, target_outcomes))
                    if lineage_refused and failure == 'RED_PROOF_REQUIRED' else {}),
                 **({'integrity':failed_integrity} if failed_integrity else {}),
                 "target_outcomes": target_outcomes, "test_counts": test_counts, "started_at": started, "finished_at": finished,

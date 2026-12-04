@@ -254,6 +254,22 @@ def check_added_inputs(subject: dict, item: dict, repo, input_paths) -> None:
                  **({'carried_paths': sorted(carried)} if carried else {})})
 
 
+def implementation_unchanged(subject: dict, item: dict, extension, repo) -> bool:
+    """Task 27g (ruling BX2): since the prior passed GREEN's clean commit, the retry only added files, and each is an input
+    of the active reviewer-requested extension. False whenever that cannot be shown."""
+    if not isinstance(extension, dict) or not extension.get('requested_by_finding'):
+        return False
+    try:
+        _, green = prior_passed_attempt(subject, item['id'])
+        if green.get('worktree_digest') != CLEAN_WORKTREE:
+            return False
+        statuses = changed_since(repo, green.get('repository_head'))
+    except WorkflowError:
+        return False
+    inputs = set(extension.get('input_bindings') or {})
+    return all(status in ADD_STATUSES and path in inputs for path, status in statuses.items())
+
+
 def check_lineage_pair(red: dict, green: dict, source: dict) -> None:
     """The RED/GREEN pair of a reviewer-requested GREEN: the ordinary pair check over the RED's contract and targets, then
     every requested target passing on the current source."""
