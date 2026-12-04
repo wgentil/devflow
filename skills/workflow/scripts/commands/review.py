@@ -385,7 +385,7 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         if review.get('schema_version') == 2 and review.get('verdict') == 'request-changes':
             recovery = {'item_status':'pending','next_action':{'command':'run retry','item_id':review['item_id']}}
         return _announce_questions({**review, **recovery, "state_version": response["state"]["version"], "replayed": response["replayed"]},
-                                   run, (response["state"].get("data") or {}).get("runs", {}).get(parsed.run_id), root, parsed.run_id)
+                                   run, _run_view(root, parsed.run_id), root, parsed.run_id)
     if parsed.review_command == 'pr-human-decision':
         package = run.get('review_packages', {}).get(parsed.package_hash)
         from workflow_lib.host_completion import package_current

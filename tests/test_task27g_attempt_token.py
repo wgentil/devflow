@@ -73,6 +73,12 @@ class Prerequisites(unittest.TestCase):
         self.assertEqual(argv[:2], ['build', 'verify'])
         self.assertEqual(argv[argv.index('--attempt-id') + 1], LATER)
 
+    def test_a_pending_item_is_not_sent_to_reverify(self):
+        state = run_state()
+        state['items']['W1']['status'] = 'pending'
+        argv = self.blocked(state)[0]['argv']
+        self.assertEqual(argv[:2], ['build', 'verify'])
+
     def test_without_the_run_the_entry_is_unchanged(self):
         from workflow_lib.prerequisite_recovery import decorate
         argv = decorate({'status': 'block', 'reason_codes': ['PRE_REVIEW_CHECKS_REQUIRED'], 'missing_checks': ['focused-test:W1']},

@@ -212,6 +212,12 @@ def _native_timeout(details, context):
     failure. The person may approve a longer run-scoped limit (`run approve`, kind limit-override, then `run set-limit`),
     then the command runs again; a running worker left behind is reconciled first (`host model-reconcile`)."""
     ctx = _Ctx(context)
+    words = [str(a) for a in ctx.argv] if ctx.argv else []
+    if words[:2] != ['review', 'dispatch']:  # a discovery probe or another host call: its own deadline, not the review limit
+        seconds = f" within {details['timeout_seconds']}s" if type(details.get('timeout_seconds')) is int else ' in time'
+        return [command(ctx.rerun(), {'host-response': {'do': 'make sure the host answers: its service reachable, not overloaded'}},
+                        note='The host did not answer' + seconds + '; run the command again once it '
+                                              'responds (check that it can reach its service).')]
     name = 'review.invoke_timeout_seconds'
     from .limits import LIMITS
     limit = LIMITS[name]
@@ -230,8 +236,12 @@ def _native_timeout(details, context):
     set_limit = ['run', 'set-limit', '--root', ctx.root, '--run-id', ctx.run_id, '--limit', name,
                  '--value', value, '--operation-id', ctx.op('limit', name)]
     approval['then'] = [str(a) for a in set_limit]
-    return [approval, command(set_limit, {'--value': {'from': 'the approved value, if the person chose another'}}, then=ctx.rerun(),
-                              note='Record the approved limit, then dispatch again. If `run status` still shows the '
+    again = list(words)
+    if '--operation-id' in again[:-1]:  # the refused dispatch is journaled; the same id would replay its interruption
+        again[again.index('--operation-id') + 1] = ctx.op('redispatch')
+    return [approval, command(set_limit, {'--value': {'from': 'the approved value, if the person chose another'},
+                                          '--input': {'needs': 'the same dispatch request under a new invocation_id'}}, then=again,
+                              note='Record the approved limit, then dispatch again under a new operation id and invocation_id. If `run status` still shows the '
                                    'worker running, reconcile it first (`host model-reconcile`).')]
 
 

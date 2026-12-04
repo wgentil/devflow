@@ -37,7 +37,8 @@ def _focused_test(root: str, run: str, check: str, state) -> dict:
     verify = ['build', 'verify', '--root', root, '--run-id', run, '--attempt-id', token, '--phase', 'green',
               '--argv-json', '<argv-json>', '--test-path', '<test-path>', '--target-id', '<target-id>']
     inputs = {'--argv-json': {'needs': 'the item\'s focused test command as a JSON array'}}
-    if state is not None and active is None and attempts and isinstance(attempts[-1], dict) and attempts[-1].get('status') != 'active':
+    complete = ((state or {}).get('items', {}).get(item) or {}).get('status') == 'complete'  # `run reverify` needs it
+    if state is not None and active is None and complete and attempts and isinstance(attempts[-1], dict) and attempts[-1].get('status') != 'active':
         return command(['run', 'reverify', '--root', root, '--run-id', run, '--item', item, '--operation-id', f'reverify-{item}'], {},
                        then=verify, note=f'{item} has no active attempt and its last attempt is settled: `run reverify` issues '
                                          f'one; then record a current passing GREEN proof ({check}) with that attempt id, and '

@@ -44,7 +44,10 @@ class NativeTimeout(unittest.TestCase):
         set_limit = entries[1]['argv']
         self.assertEqual(set_limit[:2], ['run', 'set-limit'])
         self.assertEqual(set_limit[set_limit.index('--limit') + 1], 'review.invoke_timeout_seconds')
-        self.assertEqual(entries[1]['then'], DISPATCH)
+        then = entries[1]['then']
+        self.assertEqual(then[:2], ['review', 'dispatch'])
+        self.assertNotEqual(then[then.index('--operation-id') + 1], 'dispatch-W3-test-7', 'a new dispatch, not a replay')
+        devflow_run.build_parser().parse_args(then)
         self.assertNotIn('network', ' '.join(e.get('note', '') for e in entries).lower())
         for entry in entries:
             devflow_run.build_parser().parse_args(entry['argv'])
@@ -59,6 +62,14 @@ class NativeTimeout(unittest.TestCase):
         stop = {'source': 'cli', 'operation_id': 'op-1', 'run_id': RUN, 'argv': DISPATCH, 'reason_code': 'NATIVE_TIMEOUT',
                 'result': 'ok', **attach('NATIVE_TIMEOUT', {}, {'root': '/control', 'run_id': RUN, 'argv': DISPATCH})}
         self.assertEqual(classify_stop(stop, [])['decision'], 'limit-override-approval')
+
+    def test_a_probe_timeout_is_not_the_review_limit(self):
+        from workflow_lib.recovery import attach
+        probe = ['host', 'model-discover', '--root', '/control', '--binding-id', 'b1', '--revision', '1', '--refresh']
+        entries = attach('NATIVE_TIMEOUT', {'timeout_seconds': 30}, {'root': '/control', 'run_id': RUN, 'argv': probe})['recovery']
+        self.assertEqual([e['kind'] for e in entries], ['command'])
+        self.assertEqual(entries[0]['argv'], probe)
+        self.assertIn('30s', entries[0]['note'])
 
 
 if __name__ == '__main__':
