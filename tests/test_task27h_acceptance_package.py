@@ -160,7 +160,7 @@ class NamedRefusals(Fixture):
                 '--invocation-ref', 'ref', '--report-from-receipt', '--model-invocation-id', 'inv',
                 '--operation-id', 'rec-1']
         recovery = attach(error.code, error.details, {'root': '/control', 'run_id': 'r1', 'argv': argv})['recovery']
-        self.assertIn('--tool-available', recovery[0]['argv'])
+        self.assertIn('--tool-available', recovery[0]['inputs'])  # round 1: named as an input, never added to the argv
         parses(self, recovery)
 
     def test_a_package_whose_head_was_not_verified_is_named(self):

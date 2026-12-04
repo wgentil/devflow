@@ -1566,12 +1566,11 @@ def _review_repository_incomplete(details, context):
 
 def _review_tool_unconfirmed(details, context):
     ctx = _Ctx(context)
-    argv = ctx.rerun()
-    if argv[:2] == ['review', 'record'] and '--tool-available' not in argv:
-        argv = argv + ['--tool-available']
-    return [command(argv, {'--tool-available': {'needs': 'the reviewer confirms it had its independent review tooling'}},
-                    note='Record the review again with --tool-available, which confirms the reviewer had its independent '
-                         'review tooling. Never add it for a reviewer that did not.')]
+    # Round 1 (minor 8): the attestation is never handed out in the argv; the reviewer's confirmation supplies it.
+    return [command(ctx.rerun(), {'--tool-available': {'needs': 'add this flag only when the reviewer confirms it had its '
+                                                                'independent review tooling'}},
+                    note='Record the review again adding --tool-available, which attests that the reviewer had its '
+                         'independent review tooling. Never add it for a reviewer that did not.')]
 
 
 def _implementer_model_undeclared(details, context):
