@@ -192,11 +192,20 @@ def context_for(code, context):
     return {**context, 'argv': ARGV_FOR[code]} if code in ARGV_FOR and context.get('argv') else context
 
 
+# Task 27g round 1: further details a refusal can carry, so every recovery branch is parsed (the declared-paths
+# fallback, reached without a `build verify` argv, once printed `--phase <phase>`).
+EXTRA_VARIANTS = {
+    'TEST_INTEGRITY_BLOCKED': [{'item_id': 'W1', 'contract': 'declaration', 'declared': ['t.py'],
+                                'undeclared': ['other.py'], 'missing': ['t.py']}],
+}
+
+
 def variants(code):
-    """Details a refusal of this code can carry: none at all, and the sample of its builder test."""
+    """Details a refusal of this code can carry: none at all, the sample of its builder test, and any extra variants."""
     out = [{}]
     if code in SAMPLES:
         out.append(dict(SAMPLES[code]))
+    out.extend(dict(extra) for extra in EXTRA_VARIANTS.get(code, ()))
     return out
 
 

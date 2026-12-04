@@ -893,8 +893,12 @@ def _declared_paths(details, context):
                 continue
             argv.append(word)
     else:
+        # Task 27g round 1: a concrete phase (the refusal's, else RED, where a declaration is first checked), never a
+        # placeholder argparse refuses.
+        phase = str(details.get('phase') or '').lower()
         argv = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', ctx.attempt_id,
-                '--phase', '<phase>', '--argv-json', '<test-argv.json>', '--target-id', '<target-id>']
+                '--phase', phase if phase in ('red', 'green') else 'red', '--argv-json', '<test-argv.json>',
+                '--target-id', '<target-id>']
     tail = argv.index('--operation-id') if '--operation-id' in argv else len(argv)
     argv = argv[:tail] + [w for path in declared for w in ('--test-path', path)] + argv[tail:]
     differs = '; '.join(part for part in ('not declared: ' + ', '.join(undeclared) if undeclared else '',
