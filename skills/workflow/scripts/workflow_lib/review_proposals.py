@@ -65,6 +65,29 @@ def implementer_evidence(run, binding):
     return None, 'unknown'
 
 
+OPT_OUT_NOTE = ('The host declared its implementer model unknown (explicit opt-out at review model-proposal), so the '
+                'reviewer\'s independence of model rests on that statement.')
+
+
+def require_implementer_model(run, binding, reviewer_host, opt_out: bool):
+    """Task 27h (CX2-F2, ruling HB5): a reviewer on the implementer's own host is compared with the implementer model.
+    When no receipt of the implementer binding ever observed a model and its host attach declared none, the proposal
+    needs that declaration (the AU4 `declared_model` route) or the explicit opt-out, which the proposal then states.
+    Returns the note the proposal's rationale carries, or None."""
+    if not isinstance(binding, dict) or binding.get('host') != reviewer_host:
+        return None
+    if _observed_models(run, binding.get('binding_id')) or isinstance(binding.get('declared_model'), str) and binding['declared_model']:
+        return None
+    if opt_out:
+        return OPT_OUT_NOTE
+    raise WorkflowError('IMPLEMENTER_MODEL_UNDECLARED',
+                        'No receipt of implementer binding ' + str(binding.get('binding_id')) + ' observed its model and its '
+                        'host attach declared none: refresh the attachment with declared_model, or state explicitly that '
+                        'the model is unknown.',
+                        {'binding_id': binding.get('binding_id'), 'revision': binding.get('revision'),
+                         'host': binding.get('host'), 'run_id': run.get('id')})
+
+
 def _implementer_binding(data, run, binding_id, *, required):
     bindings = data.get('host_bindings', {})
     if binding_id or required:

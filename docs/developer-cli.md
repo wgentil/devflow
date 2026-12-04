@@ -509,7 +509,10 @@ records an explicit attachment. Request fields: binding_id, host (claude/codex),
 session_id, actor_id, role, run_id, project_dir; reviewers also package_hash and
 item reviewers item_id. An implementer should also give declared_model, its own host's
 model ID: reviewer proposals use it, labelled declared, when no receipt observed a
-model. It can be added once on a later refresh or resume and never changed. When the skill instructions load, save the version output to a file (`run.py version > release.json`) and pass that path as `--loaded-release`; the release_id hash is not accepted.
+model. It can be added once on a later refresh or resume and never changed. Without it, and with no observed model,
+`review model-proposal` for a reviewer on the implementer's host refuses `IMPLEMENTER_MODEL_UNDECLARED`; a host that
+cannot know its model passes `--implementer-model-unknown`, which the proposal then states. Attach also pins the
+effective Codex home (`CODEX_HOME`, else `~/.codex`); a Codex dispatch from another home refuses `NATIVE_HOME_CHANGED`. When the skill instructions load, save the version output to a file (`run.py version > release.json`) and pass that path as `--loaded-release`; the release_id hash is not accepted.
 `host status --root <control> --host <host> --session-id <session>` is read-only.
 For a new run in the same session after delivery or discard, use `host attach`
 with a new binding ID and the new active run ID. It retires the terminal binding

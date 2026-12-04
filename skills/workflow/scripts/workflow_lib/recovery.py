@@ -1574,6 +1574,29 @@ def _review_tool_unconfirmed(details, context):
                          'review tooling. Never add it for a reviewer that did not.')]
 
 
+def _implementer_model_undeclared(details, context):
+    """Task 27h (CX2-F2, ruling HB5): the implementer binding's host attach is refreshed with declared_model (the AU4
+    route, added once), then the proposal is prepared again; or, only when the host cannot know its own model, the
+    proposal is prepared with the explicit opt-out it then states."""
+    ctx = _Ctx(context)
+    binding = details.get('binding_id') if isinstance(details.get('binding_id'), str) else '<binding-id>'
+    attach_entry = command(['host', 'attach', '--root', ctx.root, '--file', '<attachment.json>', '--loaded-release', '<release>',
+                            '--operation-id', ctx.op('declare-model', binding)],
+                           {'--file': {'schema': 'host-attachment', 'binding_id': binding, 'refresh': True,
+                                       **({'revision': details['revision']} if type(details.get('revision')) is int else {}),
+                                       'declared_model': "the implementer host's own model ID (it is labeled declared, "
+                                                         'never observed, and cannot change later)'}},
+                           then=ctx.rerun(),
+                           note='Refresh the implementer attachment with declared_model, then prepare the proposal again.')
+    argv = ctx.rerun()
+    if argv[:2] == ['review', 'model-proposal'] and '--implementer-model-unknown' not in argv:
+        argv = argv + ['--implementer-model-unknown']
+    opt_out = command(argv, {'--implementer-model-unknown': {'needs': 'the host genuinely cannot know its own model'}},
+                      note='Only when the host cannot know its own model: the proposal the person approves then says the '
+                           'implementer model is unknown by the host\'s own statement.')
+    return [attach_entry, opt_out]
+
+
 def _interpreter_forbidden(details, context):
     return _amend_item({**details, 'code': 'interpreter'}, context,
                        'Run a script or module instead of an inline interpreter in verification_command.argv, or list '
@@ -1672,7 +1695,7 @@ RECOVERY = {
     'VERIFY_ARGV_OUTSIDE_REPOSITORY': _argv_outside_repository, 'NATIVE_HOME_CHANGED': _native_home_changed,
     'ACCEPTANCE_PACKAGE_STALE': _acceptance_package_stale, 'REVIEW_HEAD_NOT_VERIFIED': _review_head_not_verified,
     'REVIEW_REVISION_ABBREVIATED': _review_revision_abbreviated, 'REVIEW_REPOSITORY_INCOMPLETE': _review_repository_incomplete,
-    'REVIEW_TOOL_UNCONFIRMED': _review_tool_unconfirmed,
+    'REVIEW_TOOL_UNCONFIRMED': _review_tool_unconfirmed, 'IMPLEMENTER_MODEL_UNDECLARED': _implementer_model_undeclared,
     'VERIFY_INTERPRETER_FORBIDDEN': _interpreter_forbidden, 'ENV_ALLOW_INVALID': _env_allow_invalid,
     'REUSE_RUN_CONFIG_UNAVAILABLE': _reuse_unavailable, 'ACTOR_REQUIRED': _actor_required,
     'GATE_RUNNER_UNRESOLVED': _gate_configure('Make the gate command resolvable (install it, fix the repository path, PATH or env_allow), then record it.'),
@@ -1721,6 +1744,7 @@ BLOCKER_FIELDS.update({
     'VERIFY_ARGV_OUTSIDE_REPOSITORY': ('paths',), 'ACCEPTANCE_PACKAGE_STALE': ('package_hash', 'changed'),
     'REVIEW_HEAD_NOT_VERIFIED': ('repo_id',), 'REVIEW_REVISION_ABBREVIATED': ('repo_id', 'field'),
     'REVIEW_REPOSITORY_INCOMPLETE': ('repo_id', 'missing'), 'REVIEW_TOOL_UNCONFIRMED': ('flag',),
+    'IMPLEMENTER_MODEL_UNDECLARED': ('binding_id', 'host', 'run_id'),
     'VERIFICATION_DECLARATION_MISSING': ('item_id',), 'ENV_ALLOW_INVALID': ('item_id',),
     'VERIFY_INTERPRETER_FORBIDDEN': ('item_id',), 'REUSE_RUN_CONFIG_UNAVAILABLE': ('run_id',), 'ACTOR_REQUIRED': ('run_id',),
     'WORKER_BACKEND_CHANGED': ('host',), 'BACKEND_PIN_SUPERSEDED': ('host',),

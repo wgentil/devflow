@@ -27,6 +27,8 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
             action.add_argument('--input', required=True)
         if name == 'model-proposal':
             action.add_argument('--binding-id')  # the implementer's binding; required for a shipped-mapping input
+            # Task 27h (HB5): the host states it cannot know its implementer model; the proposal then says so.
+            action.add_argument('--implementer-model-unknown', action='store_true')
         if name in {'authorize-model', 'revoke-model'}:
             action.add_argument('--operation-id', required=True)
             action.add_argument('--expected-version', type=int)
@@ -179,16 +181,27 @@ def dispatch(parsed: argparse.Namespace) -> dict:
             raise WorkflowError('RUN_NOT_FOUND', 'Select an actual workflow run.')
         if parsed.review_command == 'model-proposal':
             selection = cli_json_file(parsed.input)
+            from workflow_lib.review_proposals import _implementer_binding, require_implementer_model
             if shipped:
                 from workflow_lib.review_proposals import shipped_reviewer
-                return propose_authorization(run, selection, reviewer=shipped_reviewer(
-                    Path(parsed.root), state['data'], run, selection, getattr(parsed, 'binding_id', None)))
+                implementer = _implementer_binding(state['data'], run, getattr(parsed, 'binding_id', None), required=True)
+                note = require_implementer_model(run, implementer, selection.get('host', implementer.get('host')),
+                                                 getattr(parsed, 'implementer_model_unknown', False))
+                reviewer = shipped_reviewer(Path(parsed.root), state['data'], run, selection, getattr(parsed, 'binding_id', None))
+                if note:
+                    reviewer = {**reviewer, 'rationale': reviewer['rationale'] + ' ' + note}
+                return propose_authorization(run, selection, reviewer=reviewer)
             # Task 27d W4-F2: a named model records its independence from the implementer, as a shipped one does.
             from workflow_lib.review_proposals import named_reviewer
             from workflow_lib.review_authorizations import need
             need(isinstance(selection, dict), 'Declare the exact host/provider/model, deep profile/high effort and review scopes only.')
-            return propose_authorization(run, selection, independence=named_reviewer(
-                Path(parsed.root), state['data'], run, selection, getattr(parsed, 'binding_id', None)))
+            implementer = _implementer_binding(state['data'], run, getattr(parsed, 'binding_id', None), required=False)
+            note = require_implementer_model(run, implementer, selection.get('host'),
+                                             getattr(parsed, 'implementer_model_unknown', False))
+            independence = named_reviewer(Path(parsed.root), state['data'], run, selection, getattr(parsed, 'binding_id', None))
+            if note:
+                independence = {**independence, 'rationale': independence['rationale'] + ' ' + note}
+            return propose_authorization(run, selection, independence=independence)
         return {'run_id': parsed.run_id, 'authorizations': run.get('review_model_authorizations', {}),
                 'revocations': run.get('review_model_revocations', {})}
     if parsed.review_command in {'summary','escaped-defect','reuse'}:
