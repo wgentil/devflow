@@ -248,8 +248,10 @@ def _shown(path):
 
 def _temporary_roots():
     import tempfile
-    roots={tempfile.gettempdir(),'/tmp','/var/tmp'} if os.name!='nt' else {tempfile.gettempdir()}
-    return {_file_identity(path) for path in roots}-{None}
+    # Round 1 (ruling HC3): the resolved temp directory and $TMPDIR only, not /tmp broadly; the attach pin is the main
+    # protection (any other home is refused as changed).
+    roots={tempfile.gettempdir(),os.environ.get('TMPDIR')}
+    return {_file_identity(os.path.realpath(path)) for path in roots if path}-{None}
 
 
 def refuse_codex_home(bindings,run,project,roots,environment=None):
