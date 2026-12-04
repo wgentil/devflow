@@ -1601,8 +1601,8 @@ def _proposal_not_issued(details, context):
     ctx = _Ctx(context)
     return [command(['review', 'model-proposal', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<selection.json>'],
                     {'--input': {'schema': 'review-model-selection',
-                                 'needs': 'the same selection (or shipped mapping input) as before, with --binding-id for a '
-                                          'shipped mapping'}},
+                                 'needs': 'the same selection (or shipped mapping input) as before, with --binding-id '
+                                          "naming the run's active implementer binding"}},
                     note='Prepare the proposal again and show it, unchanged, to the person; record their approval of that '
                          'exact proposal with review authorize-model. Never edit a proposal\'s rationale or independence.')]
 
