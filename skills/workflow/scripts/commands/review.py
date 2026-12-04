@@ -104,6 +104,23 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
     impact.add_argument("--changed-inputs-json", required=True)
 
 
+def _refuse_unissued(parsed, record) -> None:
+    """Task 27h round 1 (HC1): the independence and rationale the person approves are re-derived from the selection and
+    the run's implementer evidence; a proposal claiming anything else is refused. An authorization already recorded is
+    not checked again, so its retry replays as before."""
+    proposal = record.get('proposal') if isinstance(record, dict) else None
+    if not (isinstance(proposal, dict) and 'rationale' in proposal):
+        return
+    from workflow_lib.storage_scopes import EntityQuery
+    state = read_current(Path(parsed.root), run_id=parsed.run_id,
+                         queries=(EntityQuery('host_bindings', (('run_id', parsed.run_id),)),))
+    run = state['data'].get('runs', {}).get(parsed.run_id) or {}
+    if proposal.get('proposal_hash') in (run.get('review_model_authorizations') or {}):
+        return
+    from workflow_lib.review_proposals import require_issued_claims
+    require_issued_claims(Path(parsed.root), state['data'], {**run, 'id': run.get('id', parsed.run_id)}, proposal)
+
+
 def _refuse_unclaimed_named(parsed, record) -> None:
     """Review M6 (task 27d): a new schema-1 named proposal carries no independence claim, so it cannot be admitted for
     a run whose settings require a different reviewer model. An authorization already recorded is not checked again,
@@ -167,6 +184,7 @@ def dispatch(parsed: argparse.Namespace) -> dict:
             action = 'review-model-authorize' if parsed.review_command == 'authorize-model' else 'review-model-revoke'
             if parsed.review_command == 'authorize-model':
                 _refuse_unclaimed_named(parsed, record)
+                _refuse_unissued(parsed, record)
             return commit(parsed, 'domain.enforcement.' + action, {'run_id': parsed.run_id, 'record': record})
         proposing = parsed.review_command == 'model-proposal'
         shipped = proposing and _shipped_input(parsed)
@@ -190,7 +208,7 @@ def dispatch(parsed: argparse.Namespace) -> dict:
                 reviewer = shipped_reviewer(Path(parsed.root), state['data'], run, selection, getattr(parsed, 'binding_id', None))
                 if note:
                     reviewer = {**reviewer, 'rationale': reviewer['rationale'] + ' ' + note}
-                return propose_authorization(run, selection, reviewer=reviewer)
+                return propose_authorization(run, selection, reviewer=reviewer, implementer_model_unknown=bool(note))
             # Task 27d W4-F2: a named model records its independence from the implementer, as a shipped one does.
             from workflow_lib.review_proposals import named_reviewer
             from workflow_lib.review_authorizations import need
@@ -201,7 +219,7 @@ def dispatch(parsed: argparse.Namespace) -> dict:
             independence = named_reviewer(Path(parsed.root), state['data'], run, selection, getattr(parsed, 'binding_id', None))
             if note:
                 independence = {**independence, 'rationale': independence['rationale'] + ' ' + note}
-            return propose_authorization(run, selection, independence=independence)
+            return propose_authorization(run, selection, independence=independence, implementer_model_unknown=bool(note))
         return {'run_id': parsed.run_id, 'authorizations': run.get('review_model_authorizations', {}),
                 'revocations': run.get('review_model_revocations', {})}
     if parsed.review_command in {'summary','escaped-defect','reuse'}:

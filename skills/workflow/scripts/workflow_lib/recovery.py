@@ -1597,6 +1597,17 @@ def _implementer_model_undeclared(details, context):
     return [attach_entry, opt_out]
 
 
+def _proposal_not_issued(details, context):
+    """Task 27h round 1 (HC1): prepare the proposal again; the person approves that one, then it is authorized."""
+    ctx = _Ctx(context)
+    return [command(['review', 'model-proposal', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<selection.json>'],
+                    {'--input': {'schema': 'review-model-selection',
+                                 'needs': 'the same selection (or shipped mapping input) as before, with --binding-id for a '
+                                          'shipped mapping'}},
+                    note='Prepare the proposal again and show it, unchanged, to the person; record their approval of that '
+                         'exact proposal with review authorize-model. Never edit a proposal\'s rationale or independence.')]
+
+
 def _interpreter_forbidden(details, context):
     return _amend_item({**details, 'code': 'interpreter'}, context,
                        'Run a script or module instead of an inline interpreter in verification_command.argv, or list '
@@ -1696,6 +1707,7 @@ RECOVERY = {
     'ACCEPTANCE_PACKAGE_STALE': _acceptance_package_stale, 'REVIEW_HEAD_NOT_VERIFIED': _review_head_not_verified,
     'REVIEW_REVISION_ABBREVIATED': _review_revision_abbreviated, 'REVIEW_REPOSITORY_INCOMPLETE': _review_repository_incomplete,
     'REVIEW_TOOL_UNCONFIRMED': _review_tool_unconfirmed, 'IMPLEMENTER_MODEL_UNDECLARED': _implementer_model_undeclared,
+    'REVIEW_PROPOSAL_NOT_ISSUED': _proposal_not_issued,
     'VERIFY_INTERPRETER_FORBIDDEN': _interpreter_forbidden, 'ENV_ALLOW_INVALID': _env_allow_invalid,
     'REUSE_RUN_CONFIG_UNAVAILABLE': _reuse_unavailable, 'ACTOR_REQUIRED': _actor_required,
     'GATE_RUNNER_UNRESOLVED': _gate_configure('Make the gate command resolvable (install it, fix the repository path, PATH or env_allow), then record it.'),
@@ -1744,7 +1756,7 @@ BLOCKER_FIELDS.update({
     'VERIFY_ARGV_OUTSIDE_REPOSITORY': ('paths',), 'ACCEPTANCE_PACKAGE_STALE': ('package_hash', 'changed'),
     'REVIEW_HEAD_NOT_VERIFIED': ('repo_id',), 'REVIEW_REVISION_ABBREVIATED': ('repo_id', 'field'),
     'REVIEW_REPOSITORY_INCOMPLETE': ('repo_id', 'missing'), 'REVIEW_TOOL_UNCONFIRMED': ('flag',),
-    'IMPLEMENTER_MODEL_UNDECLARED': ('binding_id', 'host', 'run_id'),
+    'IMPLEMENTER_MODEL_UNDECLARED': ('binding_id', 'host', 'run_id'), 'REVIEW_PROPOSAL_NOT_ISSUED': ('run_id', 'proposal_hash'),
     'VERIFICATION_DECLARATION_MISSING': ('item_id',), 'ENV_ALLOW_INVALID': ('item_id',),
     'VERIFY_INTERPRETER_FORBIDDEN': ('item_id',), 'REUSE_RUN_CONFIG_UNAVAILABLE': ('run_id',), 'ACTOR_REQUIRED': ('run_id',),
     'WORKER_BACKEND_CHANGED': ('host',), 'BACKEND_PIN_SUPERSEDED': ('host',),

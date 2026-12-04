@@ -88,6 +88,52 @@ def require_implementer_model(run, binding, reviewer_host, opt_out: bool):
                          'host': binding.get('host'), 'run_id': run.get('id')})
 
 
+def issued_claims(root, data, run, proposal) -> list:
+    """Task 27h round 1 (HC1, the re-derive route of HB6): the (independence, rationale) pairs DevFlow issues for this
+    proposal's selection now, from the run's active implementer binding and the proposal's explicit opt-out. A shipped
+    selection is re-derived with the selected model as the only listed one, and with none (an empty discovery), so no
+    discovery is read; a named selection exactly as `review model-proposal` derives it."""
+    from .review_authorizations import NAMED_SCHEMA
+    from .reviewer_selection import DECLARED_NOTE, select_reviewer
+    selection = proposal['selection']
+    binding = _implementer_binding(data, run, None, required=False)
+    note = require_implementer_model(run, binding, selection.get('host'), proposal.get('implementer_model_unknown') is True)
+    suffix = (' ' + note) if note else ''
+    if proposal.get('schema_version') == NAMED_SCHEMA:
+        named = named_reviewer(root, data, run, selection, None)
+        return [(named['independence'], named['rationale'] + suffix)]
+    if binding is None:
+        return []
+    model, evidence = implementer_evidence(run, binding)
+    claims = []
+    for available in ([selection.get('model')], []):
+        try:
+            chosen = select_reviewer(run, selection.get('host'), model, available, require_different=_require_different(data),
+                                     implementer_host=binding.get('host'))
+        except WorkflowError:
+            continue
+        if chosen.get('model') != selection.get('model'):
+            continue
+        rationale = chosen['rationale'] + (f' Implementer model {model} {DECLARED_NOTE}.' if evidence == 'declared' else '')
+        claims.append((chosen['independence'], rationale + suffix))
+    return claims
+
+
+def require_issued_claims(root, data, run, proposal) -> None:
+    """Refuse REVIEW_PROPOSAL_NOT_ISSUED when a proposal that records a reviewer independence and rationale claims
+    anything DevFlow would not issue for it now (a host-edited, re-digested rationale, say). Nothing is stored at
+    proposal time: the claim is re-derived."""
+    if not (isinstance(proposal, dict) and 'rationale' in proposal and isinstance(proposal.get('selection'), dict)):
+        return
+    claims = issued_claims(root, data, run, proposal)
+    if (proposal.get('reviewer_independence'), proposal.get('rationale')) not in claims:
+        raise WorkflowError('REVIEW_PROPOSAL_NOT_ISSUED',
+                            'The proposal\'s reviewer independence or rationale is not what DevFlow issues for its '
+                            'selection now: prepare the proposal again with review model-proposal and show that to the '
+                            'person.', {'run_id': run.get('id'), 'proposal_hash': proposal.get('proposal_hash'),
+                                        'issued': [{'independence': i, 'rationale': r} for i, r in claims]})
+
+
 def _implementer_binding(data, run, binding_id, *, required):
     bindings = data.get('host_bindings', {})
     if binding_id or required:

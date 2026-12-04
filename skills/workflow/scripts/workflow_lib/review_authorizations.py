@@ -56,7 +56,7 @@ INDEPENDENCE = ('different-model', 'same-model', 'cross-harness')
 
 
 def propose_authorization(subject: dict, selection: dict, *, reviewer: dict | None = None,
-                          independence: dict | None = None) -> dict:
+                          independence: dict | None = None, implementer_model_unknown: bool = False) -> dict:
     """``reviewer``: the shipped mapping's selection. ``independence``: a human-named model's comparison with the
     implementer (task 27d W4-F2), which makes a schema_version 2 proposal carrying the same two fields."""
     _subject(subject)
@@ -101,6 +101,10 @@ def propose_authorization(subject: dict, selection: dict, *, reviewer: dict | No
     if independence is not None:
         body.update(schema_version=NAMED_SCHEMA, reviewer_independence=independence['independence'],
                     rationale=independence['rationale'])
+    if implementer_model_unknown:
+        # Task 27h round 1 (HB5, HC1): the host's explicit statement that it cannot know its implementer model, so
+        # authorize-model can re-derive the rationale that states it.
+        body['implementer_model_unknown'] = True
     return {**body, 'proposal_hash': digest(body)}
 
 
@@ -112,6 +116,10 @@ def _proposal_current(subject, proposal):
     # 0.3.20 recorded Claude proposals without the disclosure; they still replay but never admit.
     shipped = isinstance(proposal, dict) and any(k in proposal for k in SHIPPED_FIELDS)
     extra = set(SHIPPED_FIELDS) if shipped else set()
+    if isinstance(proposal, dict) and 'implementer_model_unknown' in proposal:  # task 27h round 1: only ever true
+        need(shipped and proposal['implementer_model_unknown'] is True,
+             'implementer_model_unknown is true on a proposal that records its rationale, or absent.')
+        extra.add('implementer_model_unknown')
     version = proposal.get('schema_version') if isinstance(proposal, dict) else None
     # Version 2 is a named proposal that must carry both fields; version 1 keeps its original shapes.
     need(type(version) is int and (version == 1 or version == NAMED_SCHEMA and shipped),
