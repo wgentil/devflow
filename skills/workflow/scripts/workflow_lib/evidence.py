@@ -348,6 +348,15 @@ def bind_argv_inputs(command: list[str], test_paths: list[str], contents: dict[s
                             {'unbound_test_paths': unbound})
 
 
+def _file_sha(path: Path) -> str:
+    """The sha256 of a file read in 1 MiB chunks (task 27h round 1: an argv-named file can be large)."""
+    digest = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def argv_file_hashes(command: list[str], repo, test_paths) -> dict[str, str]:
     """Task 27h (rulings HA1, HA2): the sha256 of every existing regular file named in argv after argv[0] (a token, or
     the value of an ``--option=value`` token) that is not a declared test input, keyed by its argv spelling.
@@ -376,7 +385,7 @@ def argv_file_hashes(command: list[str], repo, test_paths) -> dict[str, str]:
                     continue
                 if real in declared:
                     continue
-                hashes[value] = _sha(real.read_bytes())
+                hashes[value] = _file_sha(real)
             except (OSError, ValueError):
                 continue
     if outside:
