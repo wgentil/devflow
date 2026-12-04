@@ -472,11 +472,11 @@ def _context(parsed, argv) -> dict:
 
 
 def _emit(parsed, result, code, started, input_bytes) -> None:
-    """Task 27h (M4-F3): the offload row first, then stdout. A command whose journal commit already happened keeps its
-    row (the stop taxonomy reads delivery and decisions from it) even when the write to a closed stdout then fails."""
-    text = json.dumps(result, separators=(",", ":"), ensure_ascii=False) + "\n"
-    _measure_cli(parsed, result, code, started, len(text.encode("utf-8")), input_bytes)
-    write_utf8(text)
+    """Stdout, then the offload row of the output actually emitted. Ruling HC5 (task 27h round 3): failed output is not
+    counted as emitted, so a closed stdout leaves no row; the acceptance report falls back to the journal's delivery
+    record instead (M4-F3)."""
+    emitted_bytes = write_utf8(json.dumps(result, separators=(",", ":"), ensure_ascii=False) + "\n")
+    _measure_cli(parsed, result, code, started, emitted_bytes, input_bytes)
 
 
 def _decorate_blocked(result, parsed, argv):

@@ -2,8 +2,9 @@
 
 multi-item4's `delivery record` committed delivery.recorded (store seq 398), then wrote its JSON to a closed stdout; the
 BrokenPipeError propagated before the offload row was appended, so the report found no delivery row and failed the run
-RUN_UNDELIVERED. The offload row is now written before stdout, and the report falls back to the journal's delivery
-record (evidence `derived-from-journal`, with a note). A run with neither is still RUN_UNDELIVERED."""
+RUN_UNDELIVERED. The report now falls back to the journal's delivery record (evidence `derived-from-journal`, with a
+note). Ruling HC5: the row is still written only after a successful stdout write. A run with neither is still
+RUN_UNDELIVERED."""
 import json
 import os
 from pathlib import Path
@@ -22,8 +23,11 @@ ENTRY = ROOT / 'skills/workflow/scripts/run.py'
 RUN = 'run-m4f3'
 
 
-class RowBeforeStdout(unittest.TestCase):
-    def test_a_closed_stdout_still_leaves_the_offload_row(self):
+class FailedOutputIsNotARow(unittest.TestCase):
+    """Ruling HC5 (round 3): failed output is not counted as emitted, so a closed stdout leaves no offload row; the
+    report's journal fallback (below) is what keeps a delivered run delivered."""
+
+    def test_a_closed_stdout_leaves_no_offload_row(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name) / 'control'
@@ -35,9 +39,10 @@ class RowBeforeStdout(unittest.TestCase):
                                   stdout=write, stderr=subprocess.PIPE, timeout=120)
         finally:
             os.close(write)
-        self.assertNotEqual(done.returncode, 0)  # the write itself still failed
-        rows = [json.loads(line) for line in (root / 'offload.jsonl').read_text(encoding='utf-8').splitlines() if line]
-        self.assertTrue(any(row.get('argv', [])[:2] == ['state', 'verify'] for row in rows), rows)
+        self.assertNotEqual(done.returncode, 0)
+        path = root / 'offload.jsonl'
+        rows = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line] if path.exists() else []
+        self.assertFalse(any(row.get('argv', [])[:2] == ['state', 'verify'] for row in rows), rows)
 
 
 class JournalFallback(unittest.TestCase):
