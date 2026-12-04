@@ -426,7 +426,8 @@ class RecoverySequenceTests(LargeProject, unittest.TestCase):
         context, decision = self.prompt(repo, root)
         self.assertTrue(context.startswith('DevFlow advisory: CONTEXT_BUDGET_EXCEEDED.'), context)
         self.assertNotIn('PLAN_STALE', context)
-        entry = decision['recovery'][0]
+        # Task 27h: the run-scoped approval comes first; the committed setting is the settings-change entry.
+        entry = next(e for e in decision['recovery'] if e['kind'] == 'settings-change')
         self.assertEqual(entry['kind'], 'settings-change')
         commit_settings(repo, {entry['key'].removeprefix('limits.'): entry['value']})
         result = self.raw_prompt(repo)
@@ -475,7 +476,7 @@ class RecoverySequenceTests(LargeProject, unittest.TestCase):
         decision = self.prompt(repo, root)[1]
         self.assertEqual(decision['reason_code'], 'CONTEXT_BUDGET_EXCEEDED')
         self.assertGreaterEqual(decision['required_setting_bytes'], decision['required_bytes'])
-        entry = decision['recovery'][0]
+        entry = next(e for e in decision['recovery'] if e['kind'] == 'settings-change')  # task 27h: approval first
         self.assertEqual(entry['value'], decision['required_setting_bytes'])
         commit_settings(repo, {entry['key'].removeprefix('limits.'): entry['value']})
         self.assertEqual(self.raw_prompt(repo).returncode, 0)
