@@ -136,6 +136,16 @@ def require_issued_claims(root, data, run, proposal) -> None:
             refuse('This proposal records no reviewer independence or rationale, but DevFlow issues one for its '
                    'selection: prepare the proposal again with review model-proposal and show that to the person.')
         return
+    if proposal.get('implementer_model_unknown') is True:
+        # Round 2 (R1-m1): the opt-out is admitted only while no implementer model is observed or declared.
+        binding = _implementer_binding(data, run, None, required=False)
+        try:
+            known = require_implementer_model(run, binding, proposal['selection'].get('host'), False) is None
+        except WorkflowError:
+            known = False
+        if known:
+            refuse('The proposal says the implementer model is unknown, but it is observed or declared: prepare the '
+                   'proposal again without --implementer-model-unknown.')
     claims = issued_claims(root, data, run, proposal)
     if (proposal.get('reviewer_independence'), proposal.get('rationale')) not in claims:
         raise WorkflowError('REVIEW_PROPOSAL_NOT_ISSUED',

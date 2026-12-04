@@ -1,6 +1,7 @@
-"""Task 27h round 2, R1-I1: a schema-1 named proposal (a downgrade of an issued schema-2 one, or hand-built)
+"""Task 27h round 2, R1-I1 and R1-m1: a schema-1 named proposal (a downgrade of an issued schema-2 one, or hand-built)
 carries no independence claim and no opt-out, so it cannot slip past re-derivation: authorize-model refuses a new one
-with REVIEW_PROPOSAL_NOT_ISSUED when the run has an active implementer binding on the selection's host."""
+with REVIEW_PROPOSAL_NOT_ISSUED when the run has an active implementer binding on the selection's host. A proposal
+claiming `implementer_model_unknown: true` while the implementer model is declared or observed is refused too."""
 import copy
 from pathlib import Path
 import sys
@@ -22,6 +23,15 @@ class Downgrade(Rederive):
             downgraded.pop(key)
         downgraded['schema_version'] = 1
         code, error = self.authorize(root, redigest(downgraded))
+        self.assertNotEqual(code, 0, error)
+        self.assertEqual(error['error'], 'REVIEW_PROPOSAL_NOT_ISSUED', error)
+
+    def test_a_false_opt_out_is_refused(self):
+        root = self.seed(declared_model='gpt-6.2-sol')
+        code, proposal = self.cli(root, 'model-proposal', __import__('test_review_authorizations').selection())
+        self.assertEqual(code, 0, proposal)
+        claimed = redigest({**copy.deepcopy(proposal), 'implementer_model_unknown': True})
+        code, error = self.authorize(root, claimed)
         self.assertNotEqual(code, 0, error)
         self.assertEqual(error['error'], 'REVIEW_PROPOSAL_NOT_ISSUED', error)
 
