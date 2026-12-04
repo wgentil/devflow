@@ -85,7 +85,8 @@ DECLARED_NOTE = 'declared at host attach, not observed'
 
 def named_independence(model: str, host: str, implementer_model: str | None, *, require_different: bool,
                        implementer_host: str | None = None, evidence: str = 'observed') -> dict:
-    """Task 27d W4-F2: the independence of a human-named reviewer model, by the comparison ``select_reviewer`` uses
+    """Task 27d W4-F2: the independence of a named reviewer model (task 27h, ruling HB6: the rationale never says a person
+    named it; that attribution comes only from the authorization's provenance), by the comparison ``select_reviewer`` uses
     (exact model equality, cross-harness when the hosts differ) and the same ``review.require_different_model`` rule.
 
     ``evidence`` is how the implementer model is known: 'observed' (its latest receipt) or 'declared' (host attach)."""
@@ -95,19 +96,19 @@ def named_independence(model: str, host: str, implementer_model: str | None, *, 
         return {'independence': independence, 'rationale': rationale}
     if implementer_host is not None and implementer_host != host:
         return result('cross-harness', f'Reviewer host {host} differs from implementer host {implementer_host}; '
-                                       f'human-named model {model}.')
+                                       f'reviewer {model} named in the proposal input.')
     if implementer_model is None:
         if require_different:
             _refuse('The implementer model is unknown, so a different reviewer model cannot be established and '
                     + SETTING + ' requires one.', setting=SETTING, host=host, blocker_ids=['setting:' + SETTING])
-        return result('same-model', f'Human-named reviewer {model} with implementer model unknown, so independence of '
+        return result('same-model', f'Reviewer {model} (named in the proposal input) with implementer model unknown, so independence of '
                                     'model is not established.')
     if model == implementer_model:
         if require_different:
-            _refuse('The human-named reviewer model ' + model + ' is the implementer model and ' + SETTING
+            _refuse('The named reviewer model ' + model + ' is the implementer model and ' + SETTING
                     + ' requires a different one.', setting=SETTING, host=host, blocker_ids=['setting:' + SETTING])
-        return result('same-model', f'Human-named reviewer {model} is the implementer model ({source}).')
-    return result('different-model', f'Human-named reviewer {model} differs from implementer model {implementer_model} '
+        return result('same-model', f'Reviewer {model} (named in the proposal input) is the implementer model ({source}).')
+    return result('different-model', f'Reviewer {model} (named in the proposal input) differs from implementer model {implementer_model} '
                                      f'({source}).')
 
 
