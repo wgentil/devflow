@@ -71,6 +71,14 @@ class NativeTimeout(unittest.TestCase):
         self.assertEqual(entries[0]['argv'], probe)
         self.assertIn('30s', entries[0]['note'])
 
+    def test_a_host_reported_timeout_names_both_causes(self):
+        """Round 1 minor 5: a host that reports its own timeout is still NATIVE_NETWORK (it may be the connection), and the
+        recovery says it may also be a slow service, so the person can raise the limit instead."""
+        from workflow_lib.recovery import attach
+        entries = attach('NATIVE_NETWORK', {}, {'root': '/control', 'run_id': RUN, 'argv': DISPATCH})['recovery']
+        note = ' '.join(e.get('note', '') for e in entries)
+        self.assertIn('review.invoke_timeout_seconds', note)
+
 
 if __name__ == '__main__':
     unittest.main()

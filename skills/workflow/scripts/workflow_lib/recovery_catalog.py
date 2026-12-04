@@ -906,7 +906,10 @@ register({
     'NATIVE_QUOTA': steps(rerun({'host-quota': {'do': 'restore the host account\'s quota or credit balance'}}, 'The host account is out of quota or credit.'), OVERRIDE),
     'NATIVE_RATE_LIMIT': steps(rerun({'host-rate-limit': {'do': 'wait until the host\'s rate limit window passes'}}, 'The host rate-limited the request.'), OVERRIDE),
     'NATIVE_CONTEXT': steps(rerun({'--max-bytes': {'needs': 'a smaller context budget; the request exceeded the model\'s context window'}})),
-    'NATIVE_NETWORK': steps(rerun({'network': {'do': 'restore the connection to the host service'}}, 'The host could not reach its service.')),
+    'NATIVE_NETWORK': steps(rerun({'network': {'do': 'restore the connection to the host service'}},
+                                  'The host could not reach its service. If the host reported a timeout of its own and the '
+                                  'connection is fine, the service may be slow: DevFlow\'s own deadline is NATIVE_TIMEOUT, and '
+                                  'a longer review.invoke_timeout_seconds needs the person\'s run-scoped approval.')),
     'NATIVE_RETIRED': steps(OVERRIDE, step(DISCOVER, {}, 'The model was retired: refresh discovery to see what replaces it.', then='rerun')),
 }, scope='native')
 

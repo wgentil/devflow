@@ -88,6 +88,20 @@ class HardenAttribution(unittest.TestCase):
                  {'operation_id': 'op-38', 'run_id': run, 'result': 'ok', 'argv': prereq}]
         self.assertEqual(classify_stop(stop, later)['class'], 'agent-recovered')
 
+    def test_harden_gate_result_carries_the_request_run_id_after_its_projection(self):
+        """Round 1 minor 8: the gate path projects the verification digest first, then adds run_id."""
+        from commands import harden
+
+        def gate(parsed):
+            parsed.request_run_id = 'run-1'
+            return {'operation_id': 'gate-1', 'proof': {'passed': True}}
+        parsed = SimpleNamespace(operation='gate', root='/control', gate_env_stdin=False)
+        with mock.patch.object(harden, '_dispatch', side_effect=gate), \
+                mock.patch('workflow_lib.lifecycle_hooks.verification_projection',
+                           side_effect=lambda root, result: {**result, 'failure_digest': {}}):
+            result = harden.dispatch(parsed)
+        self.assertEqual((result['run_id'], 'failure_digest' in result), ('run-1', True))
+
 
 if __name__ == '__main__':
     unittest.main()
