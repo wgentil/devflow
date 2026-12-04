@@ -260,6 +260,40 @@ def _prompt_over_limit(details, context):
     return override + setting_route
 
 
+SETTING_REVIEWED = ('Or raise the project setting for every run: commit it to docs/devflow-settings.json, where it is '
+                    'reviewed as an ordinary commit.')
+
+
+def _limit_with_approval(default, *, shorten=False):
+    """Task 27h (W7-F3, M4-F1; user decision: keep the spec): a brief or review-prompt limit refusal offers, with a run,
+    the person's run-scoped limit-override approval and `run set-limit` first (as ``_prompt_over_limit``), then the
+    committed settings change, which is reviewed as an ordinary commit. ``shorten``: the refused text includes the
+    host's own task prompt, so it can be shortened instead. Without a run, the setting only."""
+    def build(details, context):
+        ctx = _Ctx(context)
+        name = _limit_name(details, default)
+        setting_route = _limit_setting(default)(details, context)
+        for entry in setting_route:
+            if entry.get('kind') == 'settings-change':
+                entry['note'] = SETTING_REVIEWED
+        if (ctx.run_id.startswith('<') or _needed(details) is None
+                or setting_route and setting_route[0].get('kind') != 'settings-change'):
+            entries = setting_route
+        else:
+            entries = _limit_override({**details, 'limit': name}, context) + setting_route
+        measured, effective = details.get('measured'), details.get('effective')
+        over = measured - effective if type(measured) is int and type(effective) is int and measured > effective else None
+        why = f'The text is over {name}' + (f' by {over} bytes ({measured} > {effective})' if over else '') + '.'
+        if shorten:
+            why += (' The task prompt in the dispatch --input is the host\'s own text: shortening it'
+                    + (f' by at least {over} bytes' if over else '') + ' and dispatching again needs no approval.')
+        if entries:
+            entries[0]['note'] = why + (' ' + entries[0]['note'] if entries[0].get('note') else '')
+        return entries
+    build.scope, build.ids, build.invariant = 'refusal', (), False
+    return build
+
+
 def _nested_sandbox(details, context):
     """Task 27f G4-a: the inline review input of a nested Codex reviewer is over its own budget. The person may approve
     a run-scoped review.reviewer_prompt_max_bytes (up to its hard bound), or the host runs the review unsandboxed."""
@@ -1611,7 +1645,7 @@ RECOVERY = {
     'SPEC_NOT_APPROVED': _spec_approval,
     'SPEC_APPROVAL_STALE': _spec_approval,
     'PLAN_STALE': _plan_stale,
-    'CONTEXT_BUDGET_EXCEEDED': _limit_setting('context.brief_max_bytes'),
+    'CONTEXT_BUDGET_EXCEEDED': _limit_with_approval('context.brief_max_bytes'),
     'BINDING_DETACHED': _attach_binding,
     'HOOK_OUTPUT_OVERFLOW': _limit_setting('hook.wire_max_bytes'),
     'HOOK_INPUT_OVER_LIMIT': _limit_setting('claude_adapter.io_max_bytes'),
@@ -1633,7 +1667,7 @@ RECOVERY = {
     'SPEC_PAIR_OVER_LIMIT': _limit_setting('repository.read_max_bytes'),
     'CONTEXT_SOURCE_OVER_LIMIT': _limit_setting('repository.read_max_bytes'),
     'INVALID_GOVERNING_DOCS': _governing_docs,
-    'NATIVE_CONTEXT_OVERFLOW': _limit_setting('review.reviewer_prompt_max_bytes'),
+    'NATIVE_CONTEXT_OVERFLOW': _limit_with_approval('review.reviewer_prompt_max_bytes', shorten=True),
     'VERIFICATION_DECLARATION_MISSING': _declaration_missing, 'VERIFY_ARGV_UNBOUND': _argv_unbound,
     'VERIFY_ARGV_OUTSIDE_REPOSITORY': _argv_outside_repository, 'NATIVE_HOME_CHANGED': _native_home_changed,
     'ACCEPTANCE_PACKAGE_STALE': _acceptance_package_stale, 'REVIEW_HEAD_NOT_VERIFIED': _review_head_not_verified,
