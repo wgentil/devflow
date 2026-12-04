@@ -89,8 +89,10 @@ def propose_authorization(subject: dict, selection: dict, *, reviewer: dict | No
     body = {'schema_version': 1, 'run_id': subject['id'], 'spec_hash': subject['plan']['spec_hash'],
             'sequence': len(subject.get('review_model_authorizations', {})) + 1,
             'review_policy_hash': digest(subject['review_policy']), 'selection': deepcopy(selection),
+            # Task 27h (ruling HB1): effect limits are approved on their own, so recording them never changes the hash
+            # the person approves. A proposal recorded with the earlier digest still verifies (a self-digest).
             'suitability': 'unvalidated', 'restrictions_hash': digest({
-                'model_overrides': subject.get('model_overrides', []), 'effect_policy': subject.get('effect_policy')})}
+                'model_overrides': subject.get('model_overrides', [])})}
     if declared_effort(selection):
         # Disclosed to the approving human: effort is declared, never observed; no released mapping exists.
         body.update(DISCLOSURE)
