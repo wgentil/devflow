@@ -108,7 +108,7 @@ def _measure_cli(parsed, result: dict, result_code: str, started: float, stdout_
             command_parts.append(value)
     operation = ".".join(command_parts)
     attempt_id = getattr(parsed, "attempt_id", None) or result.get("attempt_id")
-    work_item = getattr(parsed, "item", None)
+    work_item = getattr(parsed, "item", None) or getattr(parsed, "item_id", None)  # task 27h: `run amend-item --item-id`
     if not work_item and result.get("work_items") and len(result["work_items"]) == 1:
         work_item = result["work_items"][0].get("id")
     measurement = {

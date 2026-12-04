@@ -561,6 +561,24 @@ def _breaks_hook_chain(entry: dict, kinds: set, words: set) -> bool:
     return plain[:2] in words or plain[:3] in words
 
 
+# Task 27h: the report's human-decision rows (by operation id) that resolve a refused stop, mapped to that stop's
+# operation id. Such a decision belongs to its own stop, so it does not break another stop's resolution chain.
+import contextvars  # noqa: E402
+FOREIGN_DECISIONS = contextvars.ContextVar('devflow_foreign_decisions', default={})
+
+
+def _decided_elsewhere(stop: dict, entry: dict) -> bool:
+    owners = FOREIGN_DECISIONS.get()
+    ops = [entry.get('operation_id'), *(entry.get('journal_operation_ids') or [])]
+    mine = {owners[op] for op in ops if isinstance(op, str) and op in owners}
+    return bool(mine) and _stop_key(stop) not in mine
+
+
+def _stop_key(row: dict) -> tuple:
+    """A refused row's identity: a refused input and the refusal of its corrected call may share an operation id."""
+    return (row.get('operation_id'), row.get('reason_code'), row.get('ts'))
+
+
 def _names_resolution(stop: dict, entries: list, later: list, flags=SUBJECT_IDENTITY_FLAGS, related_only=False):
     """AL1 condition 2: the earliest later success that is the command the recovery names, as ``resolved_by``."""
     final = _final_step(entries)
@@ -581,6 +599,8 @@ def _names_resolution(stop: dict, entries: list, later: list, flags=SUBJECT_IDEN
         if not isinstance(entry, dict):
             continue
         if (_breaks_hook_chain(entry, *related) if related_only else _is_human_decision(entry, human_words)):
+            if not related_only and _decided_elsewhere(stop, entry):
+                continue  # another refused stop's own decision
             return None
         argv = entry.get('argv')
         if not isinstance(argv, list) or not _succeeded(entry) or _path(argv) != path:
@@ -1043,8 +1063,8 @@ def digest_of(value) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode('utf-8')).hexdigest()[:16]
 
 
-IDENTITY_FLAGS = ('--run-id', '--item', '--attempt-id', '--binding-id', '--phase', '--target-id', '--perspective', '--package-hash',
-                  '--finding-id', '--proposal-id', '--limit')
+IDENTITY_FLAGS = ('--run-id', '--item', '--item-id', '--attempt-id', '--binding-id', '--phase', '--target-id', '--perspective',
+                  '--package-hash', '--finding-id', '--proposal-id', '--limit')
 
 
 def _same_action_succeeded(row: dict, later: list) -> bool:
@@ -1128,6 +1148,9 @@ def _refusal_subject(row: dict, decision: str):
             for key in ('id', 'finding_id', 'repo_id'):
                 if isinstance(given.get(key), str) and given[key]:
                     return given[key]
+            if isinstance(given.get('subject'), dict) and given['subject']:
+                # Task 27h (CX3-F3): a `run approve` names its subject; the journal record names it the same way.
+                return given['subject'].get('limit') or digest_of(given['subject'])
     return None
 
 
@@ -1202,11 +1225,23 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
             defects.append({**entry, 'class': 'defect', 'defect_kind': 'opaque-error', 'unattributed': True})
         (stops if attributed else unattributed).append(entry)
 
+    foreign = {}  # task 27h: the decision record each human refusal is resolved by, so no other chain breaks at it
     for index, row in enumerate(sequence):
-        if row.get('kind') == 'advisory':
-            advisories.append({key: row.get(key) for key in ('reason_code', 'ts', 'source')})
-        elif _is_stop(row):
-            record(row, classify_stop(row, sequence[index + 1:], sequence[:index]), places[index], True)
+        if _is_stop(row) and row.get('kind') != 'advisory':
+            first = classify_stop(row, sequence[index + 1:], sequence[:index])
+            if first['class'] == 'human-approval' and not first.get('outside_spec_list') and not first.get('deviation'):
+                found = _resolving_record(first.get('decision'), row, records)
+                if found is not None:
+                    foreign.setdefault(found['op'], _stop_key(row))
+    token = FOREIGN_DECISIONS.set(foreign)
+    try:
+        for index, row in enumerate(sequence):
+            if row.get('kind') == 'advisory':
+                advisories.append({key: row.get(key) for key in ('reason_code', 'ts', 'source')})
+            elif _is_stop(row):
+                record(row, classify_stop(row, sequence[index + 1:], sequence[:index]), places[index], True)
+    finally:
+        FOREIGN_DECISIONS.reset(token)
     start = _sole_run_start(root, rows, run_id)
     for position, row in enumerate(rows):
         if _is_stop(row) and row.get('kind') != 'advisory' and not row.get('run_id'):
