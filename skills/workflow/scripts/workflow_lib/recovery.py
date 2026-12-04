@@ -1734,6 +1734,26 @@ def _brief(value):
 
 # -- action policy blockers ---------------------------------------------------------------------------------------
 
+def native_reservation_recovery(effect_id: str, binding_id, revision, context) -> dict:
+    """Task 27g round 1: a native-dispatch reservation moves only through host native events, so the action it blocks is
+    cleared by `host model-reconcile` with the person's attestation that the worker and its children stopped (never
+    `enforcement effect-transition`); then the refused command runs again."""
+    ctx = _Ctx(context)
+    given = {'schema': 'model-reconciliation', 'invocation_id': effect_id,
+             'needs': ["worker_stop_confirmation {approved: true, actor_id, reason, provenance {kind: 'user-message', ref}} "
+                       'from the person who checked the worker and its children stopped']}
+    if isinstance(binding_id, str) and binding_id:
+        given['binding_id'] = binding_id
+    if type(revision) is int:
+        given['revision'] = revision
+    return human('worker-stop-attestation',
+                 ['host', 'model-reconcile', '--root', ctx.root, '--operation-id', ctx.op('reconcile', effect_id),
+                  '--file', '<reconcile.json>'],
+                 inputs={'--file': given}, then=ctx.rerun(),
+                 note=f'The native dispatch {effect_id} still holds its reservation. Only the person attests that its worker '
+                      'stopped; record the reconciliation, then run the refused command again.')
+
+
 def action_recovery(blocker_ids, reasons, context):
     """Recovery entries for an action-policy denial, one per blocker ID (placeholders are filled at the writer)."""
     ctx = _Ctx(context)

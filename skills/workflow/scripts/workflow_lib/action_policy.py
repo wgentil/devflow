@@ -171,7 +171,29 @@ def subject_decision(subject: dict, action: str, scope: dict) -> dict:
         **({'review_contract_hash': subject['review_contract_hash']} if subject.get('review_contract_hash') else {}),
         'required_evidence': [row['id'] for row in blockers], 'evidence': {}}, run_id=subject.get('id'))
     if implementation and implementation['status']=='block':decision['implementation_prerequisites']=implementation
+    if decision.get('status')=='block' and action in {'completion','delivery','finding'}:
+        _native_reservations(subject, decision)
     return decision
+
+
+def _native_reservations(subject: dict, decision: dict) -> None:
+    """Task 27g round 1: a blocker that is a native-dispatch reservation (its effect names an owner_binding, or the run's
+    native_invocations hold it) recovers with `host model-reconcile` under the person's attestation. Blocker ids stay."""
+    from .recovery import native_reservation_recovery
+    effects, invocations = subject.get('effects') or {}, subject.get('native_invocations') or {}
+    context = {'run_id': subject.get('id')}
+    entries = []
+    for entry in decision.get('recovery') or []:
+        argv, given = entry.get('argv') or [], ((entry.get('inputs') or {}).get('--input') or {})
+        identifier = given.get('effect_id') if argv[:2] == ['enforcement', 'effect-transition'] else None
+        effect = effects.get(identifier) if isinstance(identifier, str) else None
+        if isinstance(effect, dict) and (effect.get('owner_binding') or identifier in invocations):
+            owner = effect.get('owner_binding') if isinstance(effect.get('owner_binding'), dict) else {}
+            scope = (invocations.get(identifier) or {}).get('scope') or {}
+            entry = native_reservation_recovery(identifier, owner.get('binding_id') or scope.get('binding_id'),
+                                                owner.get('revision'), context)
+        entries.append(entry)
+    decision['recovery'] = entries
 
 
 def validate_authority_patch(data: dict, kind: str, payload: dict) -> None:
