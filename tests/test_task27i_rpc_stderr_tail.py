@@ -42,7 +42,7 @@ class PosixTail(unittest.TestCase):
         server = ('import sys,json,time\n'
                   'v=json.loads(sys.stdin.readline())\n'
                   'print(json.dumps({"id":v["id"],"error":{"code":-32000,"message":"failed"}}),flush=True)\n'
-                  'time.sleep(0.3)\n'
+                  'time.sleep(0.05)\n'
                   f'sys.stderr.write("late diagnostic: workspace routing failed " + {SECRET!r} + "\\n")\n'
                   'sys.stderr.flush()\n'
                   'sys.stdin.read()\n')

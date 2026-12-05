@@ -4,7 +4,9 @@ setUpClass HOOK_DEADLINE_EXCEEDED) both fit the hook worker missing its 5 s dead
 non-allow worker body without raising. These tests run the real transport and the real hook worker near the deadline
 and under concurrent load, and pin that the transport itself (27h round 4's stderr drain and bounded close joins) adds no
 latency that eats into the deadline. They pass on the code as it is: the cause found is runner load, not a product
-defect (see task-27i2-fix-report.md)."""
+defect. Measured locally (18 cores): a real prepare-context worker takes about 0.09 s idle; with 54 busy processes and
+four concurrent hooks its median was 2.2 to 3.5 s and its maximum 6.0 to 7.5 s over two runs, past the 5 s
+default."""
 import json
 import sys
 import tempfile
@@ -59,6 +61,35 @@ class NearTheDeadline(unittest.TestCase):
         result, elapsed = self.dispatch(worker, 1)
         self.assertEqual(result['reason_code'], 'HOOK_DEADLINE_EXCEEDED', result)
         self.assertLess(elapsed, 10, 'the refusal waited for the worker')
+
+
+class RealPreparationUnderLoad(unittest.TestCase):
+    """The path both flakes ran: `_prepared_response` composing a real brief in the real worker. Four hooks compose at
+    once; the deadline is wide, so only a transport hang (never a slow runner) could fail this."""
+
+    def test_concurrent_real_preparations_all_compose(self):
+        from test_hook_body_refs import _Project
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        fixtures = [_Project(Path(temp.name) / str(n), targets=1) for n in range(4)]
+        results, errors = [], []
+
+        def hook(fixture):
+            for _ in range(2):
+                prepared = fixture.prepare(style='run')
+                try:
+                    results.append(lifecycle_hooks._prepared_response(fixture.root, prepared, deadline_seconds=60))
+                except Exception as exc:  # noqa: BLE001 - reported below
+                    errors.append(repr(exc))
+                finally:
+                    prepared.release()
+        threads = [threading.Thread(target=hook, args=(fixture,)) for fixture in fixtures]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(300)
+        self.assertEqual(errors, [])
+        self.assertEqual([(r['status'], r['reason_code']) for r in results], [('allow', 'HOOK_COMPLETE')] * 8)
 
 
 class RealWorkerUnderLoad(unittest.TestCase):
