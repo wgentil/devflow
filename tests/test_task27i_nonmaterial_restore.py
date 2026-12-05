@@ -222,6 +222,30 @@ class ProjectedBindings(unittest.TestCase):
 
 
 
+class LegacyAdversarialReplay(unittest.TestCase):
+    """Replay: adversarial bindings computed before 27i (the full question binding) with a settled non-material answer
+    and no stored risk assessment still equal their recomputation with like=, assessment_hash included."""
+
+    def test_legacy_adversarial_bindings_compare_in_their_recorded_form(self):
+        from unittest import mock
+        from workflow_lib import review_policy
+        from workflow_lib.adversarial_reviews import adversarial_bindings
+        from workflow_lib.clarifications import clarification_binding
+        from workflow_lib.review_policy import new_review_policy
+        case = ProjectedBindings()
+        subject = case.subject()
+        subject['review_policy'] = new_review_policy()
+        subject['enforcement'] = {'protocol': 'devflow.python-enforcement/v1', 'policy_version': 1}
+        answered = case.answer(case.ask(subject), False)
+        scope = {'role': 'item', 'item_id': 'W1'}
+        with mock.patch('workflow_lib.clarifications.verification_clarification_binding', clarification_binding):
+            legacy = adversarial_bindings(answered, scope)
+        current = adversarial_bindings(answered, scope)
+        self.assertNotEqual(current['inputs']['questions_hash'], legacy['inputs']['questions_hash'])
+        self.assertEqual(adversarial_bindings(answered, scope, like=legacy), legacy)
+        self.assertIsNotNone(review_policy)
+
+
 class EveryOtherInvalidationClearsTheMarker(unittest.TestCase):
     """Structural: a function that makes a review stale or a gate proof not passed, other than
     invalidate_question_evidence, also clears the question-staleness marker, so no later answer undoes it."""
