@@ -802,6 +802,10 @@ def main(argv: list[str] | None = None) -> int:
                 if pending:
                     result["effect_limits_pending"] = pending
                 result.update(_early_prerequisites(root, data, run_state))
+                from workflow_lib.run_preflight import governing_inputs_advisory  # task 27i-2 (IB4): no new stop
+                governing = governing_inputs_advisory(run_state)
+                if governing:
+                    result["governing_inputs_advisory"] = governing
         elif parsed.command == "run" and parsed.run_command in {"next", "retry"}:
             root = Path(parsed.root).expanduser().resolve()
             from workflow_lib.context_preparation import read_context_state,prepare_context,commit_prepared_attempt

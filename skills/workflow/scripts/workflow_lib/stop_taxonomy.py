@@ -1110,6 +1110,20 @@ def _pending_questions(root: Path, run_id: str) -> list:
         return []
 
 
+def _governing_notes(root: Path, run_id: str) -> list:
+    """Task 27i-2 (CX4-O1, ruling IB4): a run started with no governing inputs (its stored governing digest is null) is
+    noted; it is allowed, so it is never a stop or a defect."""
+    try:
+        from .store import read_state
+        from .run_preflight import GOVERNING_NOTE
+        run = read_state(root).get('data', {}).get('runs', {}).get(run_id) or {}
+        if 'governing_digest' in run and run['governing_digest'] is None:
+            return ['The run had ' + GOVERNING_NOTE + ': no governing documents applied to it.']
+    except Exception:
+        pass
+    return []
+
+
 def digest_of(value) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode('utf-8')).hexdigest()[:16]
 
@@ -1337,5 +1351,5 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
     limits = approval_limits if isinstance(approval_limits, dict) else {}
     excess = {item: count for item, count in per_item.items() if count > limits.get(item, limits.get('*', 0))}
     return {'run_id': run_id, 'stops': stops, 'unattributed': unattributed, 'human_approvals_per_item': per_item,
-            'defects': defects, 'notes': [DELIVERY_NOTE], 'outside_spec_list': outside, 'deviations': deviations, 'advisories': advisories,
+            'defects': defects, 'notes': [DELIVERY_NOTE, *_governing_notes(root, run_id)], 'outside_spec_list': outside, 'deviations': deviations, 'advisories': advisories,
             'approvals_over_limit': excess, 'passed': not defects and not outside and not excess}

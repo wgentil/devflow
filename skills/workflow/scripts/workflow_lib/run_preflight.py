@@ -406,6 +406,21 @@ def verification_command_advisories(root: Path, run: dict) -> list[dict]:
             if isinstance(item, dict) and item.get('kind') == 'code' and item.get('verification_command') is None]
 
 
+GOVERNING_NOTE = 'no governing inputs (project-only)'
+
+
+def governing_inputs_advisory(run: dict) -> dict | None:
+    """Task 27i-2 (CX4-O1, ruling IB4): a run started with no governing inputs (its governing digest is null) applies no
+    organization or project policy documents. That is allowed; the run start says so, and nothing refuses."""
+    if not isinstance(run, dict) or 'governing_digest' not in run or run['governing_digest'] is not None:
+        return None
+    return {'code': 'GOVERNING_INPUTS_ABSENT', 'severity': 'info', 'run_id': run.get('id'),
+            'detail': 'This run has ' + GOVERNING_NOTE + ': no governing documents apply to it. That is allowed. To apply '
+                      'organization or project policy, resolve and approve governing documents (project-context), '
+                      'validate the plan again and start a new run.',
+            'doc': 'skills/project-context/GUIDE.md#git-backed-governing-documents'}
+
+
 def report(problems: list[dict]) -> dict:
     blocking = any(p['severity'] == 'block' for p in problems)
     return {'status': 'block' if blocking else 'warn' if problems else 'ok', 'problems': problems}
