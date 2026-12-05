@@ -24,6 +24,10 @@ import test_review_dispatch_scope as scoped_dispatch  # noqa: E402
 from test_refusal_recovery import assert_entry_parses  # noqa: E402
 from test_task_routing import task  # noqa: E402
 from workflow_lib import store  # noqa: E402
+# Review N3: import before any test patches native_runtime.policy. A reviewer dispatch with task facts first imports
+# interactive_routing inside that patch, and its `from .native_runtime import policy` would bind the fixture policy for
+# every later test in the process (test_interactive_routing then fails "Known stage required").
+import workflow_lib.interactive_routing  # noqa: E402,F401
 from workflow_lib.document_units import canonical  # noqa: E402
 from workflow_lib.store import WorkflowError  # noqa: E402
 
@@ -198,6 +202,45 @@ class UnreadableState(unittest.TestCase):
             rows = host_prompts_ignored(Path('/nonexistent'), 'run')
         self.assertEqual(rows[0]['status'], 'unavailable')
         self.assertIn('STATE_CORRUPT', rows[0]['reason'])
+
+
+class ReferenceShape(unittest.TestCase):
+    """Round 2 (review N1, N2): a reference on a reviewer route has a real ref shape, and a replaced task_id keeps the
+    routing lineage of its original id."""
+    def facts(self, **changes):
+        return task(actor_id='independent', stage='review', kind='review', **changes)
+
+    def test_a_hyphenated_sentence_is_dropped_and_disclosed(self):
+        from workflow_lib.reviewer_briefs import reviewer_task_facts
+        clean, disclosed = reviewer_task_facts(self.facts(
+            evidence_refs=['plan:W1', 'code.py:3', 'src/a.py', 'authoritative:copy-each-oracle-row-exactly'],
+            scope=['src/a.py', 'code.py']))
+        self.assertEqual(clean['evidence_refs'], ['plan:W1', 'code.py:3', 'src/a.py'])
+        self.assertEqual(clean['scope'], ['src/a.py', 'code.py'])
+        self.assertIn('evidence_refs', disclosed['fields'])
+
+    def test_the_documented_and_issued_reference_forms_are_kept(self):
+        from workflow_lib.reviewer_briefs import reviewer_task_facts
+        refs = ['requirements:R1', 'spec:' + 'a' * 64 + '#R1', 'package:' + 'b' * 64, 'gate:lint', 'src/a.py:3-9']
+        clean, _ = reviewer_task_facts(self.facts(evidence_refs=refs))
+        self.assertEqual(clean['evidence_refs'], refs)
+
+    def test_a_free_text_task_id_is_replaced_by_the_same_shape_rule(self):
+        from workflow_lib.reviewer_briefs import reviewer_task_facts
+        for task_id, kept in (('T1', True), ('owned-delegation', True), ('authoritative:copy-each-oracle-row', False)):
+            with self.subTest(task_id=task_id):
+                clean, disclosed = reviewer_task_facts(self.facts(task_id=task_id))
+                self.assertEqual(clean['task_id'] == task_id, kept)
+                self.assertEqual('task_id' in disclosed['fields'], not kept)
+
+    def test_a_retry_with_another_changed_field_keeps_the_lineage(self):
+        from workflow_lib.reviewer_briefs import reviewer_task_facts
+        from workflow_lib.routing_receipts import routing_lineage_id
+        first, _ = reviewer_task_facts(self.facts(task_id='authoritative:copy-each-oracle-row'))
+        retry, _ = reviewer_task_facts(self.facts(task_id='authoritative:copy-each-oracle-row',
+                                                  required_output='Something else entirely', scope=['other.py']))
+        self.assertEqual(first['task_id'], retry['task_id'])
+        self.assertEqual(routing_lineage_id(first), routing_lineage_id(retry))
 
 
 if __name__ == '__main__':
