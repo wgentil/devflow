@@ -1195,6 +1195,32 @@ def _item_ineligible(details, context):
 _item_ineligible.scope, _item_ineligible.ids, _item_ineligible.invariant = 'run', ('run_id', 'item_id'), False
 
 
+def _no_eligible_work(details, context):
+    """Task 27i-2 (M5-F1, ruling IB3): every item is complete. Each blocking question is the person's answer; then the
+    next review phase's package. An item waiting on a dependency keeps the catalog recovery."""
+    if details.get('reason') != 'ITEMS_COMPLETE':
+        return recovery_catalog.CATALOG['NO_ELIGIBLE_WORK'](details, context)
+    ctx = _Ctx(context)
+    from .prerequisite_recovery import question_answer
+    out = [question_answer(ctx.root, ctx.run_id, str(q['id']), q.get('version'))
+           for q in details.get('questions') or [] if isinstance(q, dict) and q.get('id')]
+    scope = details.get('next_scope') if isinstance(details.get('next_scope'), dict) else {'role': 'branch'}
+    role = scope.get('role') if scope.get('role') in ('item', 'branch', 'acceptance') else 'branch'
+    item = scope.get('item_id') if role == 'item' and isinstance(scope.get('item_id'), str) else None
+    argv = (['review', 'package', '--root', ctx.root, '--run-id', ctx.run_id, '--role', role]
+            + (['--item', item] if item else []) + ['--repositories-json', '<repositories.json>',
+                                                     '--operation-id', ctx.op('package', item or role)])
+    phase = details.get('next_phase') or role
+    out.append(command(argv, {'--repositories-json': {'needs': 'the repositories file for the current heads'}},
+                       note='Every work item is complete, so nothing is left to implement. The next phase is '
+                            + str(phase).replace('-', ' ') + ': prepare its package, then dispatch each required '
+                            'perspective' + (' once the pending question is answered.' if len(out) else '.')))
+    return out
+
+
+_no_eligible_work.scope, _no_eligible_work.ids, _no_eligible_work.invariant = 'run', ('run_id',), False
+
+
 def _item_review_superseded(details, context):
     """Task 27f G1-a (ruling AX1, #16): a report on a superseded item package cannot count. Reopened: fix the findings in
     a new attempt, then review the new package from every required perspective. A new attempt or changed governing
@@ -1820,6 +1846,7 @@ RECOVERY = {
     'FINDING_INDEX_BLOCKED': _finding_index_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status, 'ATTEMPT_ACTIVE': _attempt_active, 'ITEM_INELIGIBLE': _item_ineligible,
+    'NO_ELIGIBLE_WORK': _no_eligible_work,
     'ATTEMPT_TOKEN_INVALID': _attempt_token_invalid, 'INVALID_EVENT': _invalid_event,
     'NATIVE_UNAVAILABLE': _native_unavailable, 'NESTED_SANDBOX_UNAVAILABLE': _nested_sandbox,
     'ITEM_REVIEW_SUPERSEDED': _item_review_superseded, 'REVIEW_INPUT_PATHS_INVALID': _review_input_paths, 'FINDING_CLOSURE_BLOCKED': _finding_closure_blocked, 'ORACLE_REVIEW_REQUIRED': _oracle_review_required, 'PATH_ACCESS_DENIED': _path_access, 'PATH_UNAVAILABLE': _path_access,

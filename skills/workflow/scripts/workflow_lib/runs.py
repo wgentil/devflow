@@ -63,6 +63,51 @@ def historical_run_base(state: dict, run_id: str, plan: dict) -> dict:
     }
 
 
+def _next_review_scope(run: dict) -> dict:
+    """The first review scope still to be done once every item is complete: an item without a complete review, else the
+    branch, else acceptance. Read-only; a run without review policy is judged by its recorded passing reviews."""
+    items = [row.get("id") for row in run.get("plan", {}).get("work_items", []) if isinstance(row, dict)]
+    try:
+        from .review_policy import review_version
+        if review_version(run) is not None:
+            from .adversarial_reviews import review_coverage
+            for item in items:
+                if not review_coverage(run, "item", item)["complete"]:
+                    return {"role": "item", "item_id": item}
+            return {"role": "branch"} if not review_coverage(run, "branch")["complete"] else {"role": "acceptance"}
+    except (WorkflowError, ValueError, TypeError, KeyError):
+        return {"role": "branch"}
+    reviews = run.get("reviews", {}) if isinstance(run.get("reviews"), dict) else {}
+    passed = lambda row: isinstance(row, dict) and row.get("verdict") == "pass" and row.get("fresh") is not False
+    for item in items:
+        if not any(passed(row) and row.get("item_id") == item for row in reviews.get("item", []) or []):
+            return {"role": "item", "item_id": item}
+    return {"role": "branch"} if not any(passed(row) for row in reviews.get("branch", []) or []) else {"role": "acceptance"}
+
+
+def no_eligible_work(run: dict) -> WorkflowError:
+    """Task 27i-2 (M5-F1, ruling IB3): the NO_ELIGIBLE_WORK refusal of `run next`. When every item is complete, nothing is
+    left to implement: it names each blocking question (the person answers it) and the next review phase (its package
+    command), never only `run status`. Otherwise an item waits on an incomplete dependency, as before."""
+    statuses = [entry.get("status") for entry in (run.get("items") or {}).values() if isinstance(entry, dict)]
+    if not statuses or any(status != "complete" for status in statuses):
+        return WorkflowError("NO_ELIGIBLE_WORK", "no work items are currently eligible")
+    from .clarifications import clarification_blockers
+    questions = []
+    for row in clarification_blockers(run, {}):
+        record = (run.get("clarifications") or {}).get(row["id"], {})
+        questions.append({"id": row["id"], "version": row.get("version"),
+                          "item_ids": list(record["scope"]) if isinstance(record.get("scope"), list) else None})
+    scope = _next_review_scope(run)
+    phase = {"item": "item-review", "branch": "branch-review", "acceptance": "acceptance"}[scope["role"]]
+    blockers = ["question:" + q["id"] for q in questions] + ["phase:" + phase]
+    message = "every work item is complete; next: " + phase.replace("-", " ") + (
+        " (" + ", ".join("question " + q["id"] for q in questions) + " pending: the person answers it first)" if questions else "")
+    details = {"reason": "ITEMS_COMPLETE", "questions": questions, "next_phase": phase, "next_scope": scope,
+               "blocker_ids": blockers}
+    return WorkflowError("NO_ELIGIBLE_WORK", message, details)
+
+
 def attempt_active_refusal(run: dict, message: str, **extra) -> WorkflowError:
     """Task 27e M1-F2: an ATTEMPT_ACTIVE refusal names the run's active attempt (token, item, mode), so its recovery can
     finish that attempt rather than discard it. A run has one active attempt; the rule itself is unchanged."""

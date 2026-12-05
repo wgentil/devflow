@@ -407,6 +407,9 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict, *,
         raise report_invalid("review report must bind the package and use a supported verdict", field=failed,
                              expected={name: package_hash if name == 'package_hash' else list(REVIEW_VERDICTS) for name in failed},
                              package_hash=package_hash, reviewer_blockers=_stated_blockers(report))
+    from .adversarial_reviews import refuse_deferred_question  # task 27i-2 (IB3): fresh records only
+    refuse_deferred_question({**report, 'role': role, 'package_hash': package_hash,
+                              'perspective': report.get('perspective') or reviewer.get('perspective')})
     if package.get('schema_version') == 2:
         validate_item_review_scope(run,package,report)
     reviews = run.get("reviews", {}).get(role, [])

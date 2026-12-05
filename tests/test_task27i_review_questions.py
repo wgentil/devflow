@@ -71,8 +71,11 @@ class DeferredQuestion(unittest.TestCase):
         recovery = attach(error.code, error.details, {'root': '/control', 'run_id': 'run', 'argv': argv})['recovery']
         from workflow_lib.stop_taxonomy import classify_stop
         stop = {'source': 'cli', 'run_id': 'run', 'argv': argv, 'reason_code': error.code, 'recovery': recovery,
-                'result': 'error', 'operation_id': 'rec-1'}
-        later = [{'source': 'cli', 'run_id': 'run', 'argv': recovery[0]['argv'], 'result': 'ok', 'operation_id': 'd-2'}]
+                'result': 'error', 'operation_id': 'rec-1', 'perspective': 'code'}
+        record = [token if token != '<package-hash>' else 'p' for token in recovery[0]['then']]
+        later = [{'source': 'cli', 'run_id': 'run', 'argv': recovery[0]['argv'], 'result': 'ok', 'operation_id': 'd-2'},
+                 {'source': 'cli', 'run_id': 'run', 'argv': record, 'result': 'ok', 'operation_id': 'rec-2',
+                  'perspective': 'code'}]
         self.assertEqual(classify_stop(stop, later)['class'], 'agent-recovered')
 
     def test_a_deferred_finding_without_a_question_is_not_this_refusal(self):

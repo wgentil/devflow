@@ -35,6 +35,9 @@ df review record --root "$CONTROL" --run-id greeting-run --package-hash "$PACKAG
 
 Never edit reviewer output. For a review DevFlow dispatched, pass `--report-from-receipt --model-invocation-id ID`
 instead of `--report-json`: DevFlow reads the receipt's output and removes one code fence, as its seal did.
+A passing review's deferred minor or info finding carries no `question`: `review record` refuses it
+(`REVIEW_FINDING_QUESTION_DEFERRED`) and the recovery dispatches the perspective again. Missing business intent
+belongs on a blocking finding with the question; a tooling fact belongs in a limitation or a `requested_correction`.
 
 ## Branch review and acceptance
 

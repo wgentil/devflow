@@ -69,6 +69,28 @@ def _named(review,field,rule):
     return {'field':field,'rule':rule,'perspective':review.get('perspective') or review.get('role'),'package_hash':review.get('package_hash')}
 
 
+DEFERRED_QUESTION_RULE=('a deferred minor/info finding of a passing review carries no question: when business intent is '
+                        'missing, raise a blocking finding with the question; otherwise keep the finding deferred with a '
+                        'requested_correction, or state the fact in test_quality.limitations')
+
+
+def refuse_deferred_question(review):
+    """Task 27i-2 (M5-F1, ruling IB3): a passing review's deferred finding that also asks a question contradicts the report
+    contract (a deferred finding does not block; a question says business intent is missing). `review record` refuses it
+    before anything is recorded, so a reviewer's aside never opens a run-wide clarification. Fresh calls only: the reducer
+    and replay never call this."""
+    if review.get('verdict')!='pass' or not isinstance(review.get('findings'),list):return
+    for number,raw in enumerate(review['findings']):
+        if (isinstance(raw,dict) and raw.get('question') and raw.get('severity') in {'minor','info'}
+                and raw.get('mandatory') is not True and isinstance(raw.get('disposition'),dict)
+                and raw['disposition'].get('status')=='deferred'):
+            identifier=str(raw.get('id') or number)
+            details={**_named(review,'findings['+str(number)+'].question',DEFERRED_QUESTION_RULE),
+                     'reason':'REVIEW_FINDING_QUESTION_DEFERRED','finding_id':identifier,'blocker_ids':['finding:'+identifier]}
+            need(False,'Finding '+identifier+' is deferred on a passing review and also asks a question; a question '
+                 'means business intent is missing, which a deferred finding cannot carry.',details)
+
+
 def normalized_findings(review):
     findings=review.get('findings');need(isinstance(findings,list),'Explicit structured findings required.',_named(review,'findings','a JSON array'))
     seen=set();result=[]

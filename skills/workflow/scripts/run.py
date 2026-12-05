@@ -846,7 +846,8 @@ def main(argv: list[str] | None = None) -> int:
                         completed = {key for key, value in run["items"].items() if value["status"] == "complete"}
                         candidates = ready_items(run["plan"], completed)
                         if not candidates:
-                            raise WorkflowError("NO_ELIGIBLE_WORK", "no work items are currently eligible")
+                            from workflow_lib.runs import no_eligible_work  # task 27i-2 (IB3): name what is pending
+                            raise no_eligible_work(run)
                         item_id = candidates[0]["id"]
                 if not run.get("active_attempt"):
                     if not any(entry.get("attempts") for entry in run["items"].values()):
