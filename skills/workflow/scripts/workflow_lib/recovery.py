@@ -1197,6 +1197,26 @@ def _item_ineligible(details, context):
 _item_ineligible.scope, _item_ineligible.ids, _item_ineligible.invariant = 'run', ('run_id', 'item_id'), False
 
 
+def _native_evidence_invalid(details, context):
+    """Task 27i-2 (CX4, ruling IB6): a `review record` whose --invocation-ref is not its receipt's reference is cured by
+    the same command with the receipt's reference. Any other case (a missing, ambiguous or corrupt receipt) is an internal
+    invariant, read first."""
+    ctx = _Ctx(context)
+    argv = [a for a in (ctx.argv or []) if isinstance(a, str)]
+    expected = details.get('expected_invocation_ref')
+    if (details.get('reason') == 'invocation-ref-mismatch' and isinstance(expected, str) and expected
+            and strip_global_options(argv)[:2] == ['review', 'record'] and '--invocation-ref' in argv[:-1]):
+        again = list(argv)
+        again[again.index('--invocation-ref') + 1] = expected
+        return [command(again, {}, note='--invocation-ref names the receipt\'s reference (' + expected + '), not the '
+                                        'invocation id: run the same record with it. The dispatch result prints it as '
+                                        'invocation_ref.')]
+    return recovery_catalog.CATALOG['NATIVE_MESSAGE_EVIDENCE_INVALID'](details, context)
+
+
+_native_evidence_invalid.scope, _native_evidence_invalid.ids, _native_evidence_invalid.invariant = 'host', (), True
+
+
 def _no_eligible_work(details, context):
     """Task 27i-2 (M5-F1, ruling IB3): every item is complete. Each blocking question is the person's answer; then the
     next review phase's package. An item waiting on a dependency keeps the catalog recovery."""
@@ -1848,7 +1868,7 @@ RECOVERY = {
     'FINDING_INDEX_BLOCKED': _finding_index_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status, 'ATTEMPT_ACTIVE': _attempt_active, 'ITEM_INELIGIBLE': _item_ineligible,
-    'NO_ELIGIBLE_WORK': _no_eligible_work,
+    'NO_ELIGIBLE_WORK': _no_eligible_work, 'NATIVE_MESSAGE_EVIDENCE_INVALID': _native_evidence_invalid,
     'ATTEMPT_TOKEN_INVALID': _attempt_token_invalid, 'INVALID_EVENT': _invalid_event,
     'NATIVE_UNAVAILABLE': _native_unavailable, 'NESTED_SANDBOX_UNAVAILABLE': _nested_sandbox,
     'ITEM_REVIEW_SUPERSEDED': _item_review_superseded, 'REVIEW_INPUT_PATHS_INVALID': _review_input_paths, 'FINDING_CLOSURE_BLOCKED': _finding_closure_blocked, 'ORACLE_REVIEW_REQUIRED': _oracle_review_required, 'PATH_ACCESS_DENIED': _path_access, 'PATH_UNAVAILABLE': _path_access,

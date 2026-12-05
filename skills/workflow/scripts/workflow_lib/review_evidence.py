@@ -23,7 +23,18 @@ def resolve_review_receipt(subject, review):
     identifier, reference = review.get('model_invocation_id'), review.get('invocation_ref')
     if identifier:
         receipt = receipts.get(identifier)
-        if receipt is None or reference and receipt.get('invocation_ref') != reference:
+        if receipt is not None and reference and receipt.get('invocation_ref') != reference:
+            # Task 27i-2 (ruling IB6): the code and the check are unchanged; the refusal names the mismatch, so its
+            # recovery is the same record with the receipt's reference (codex4 passed the invocation id as the ref).
+            expected = receipt.get('invocation_ref')
+            details = {'reason': 'invocation-ref-mismatch', 'model_invocation_id': identifier,
+                       'given_invocation_ref': reference, 'blocker_ids': ['input:--invocation-ref']}
+            if isinstance(expected, str) and expected:
+                details['expected_invocation_ref'] = expected
+            raise WorkflowError('NATIVE_MESSAGE_EVIDENCE_INVALID', '--invocation-ref ' + str(reference) + ' is not the '
+                                'reference of receipt ' + str(identifier) + (' (' + expected + ')' if 'expected_invocation_ref'
+                                in details else '') + '; pass the dispatch result\'s invocation_ref.', details)
+        if receipt is None:
             raise WorkflowError('NATIVE_MESSAGE_EVIDENCE_INVALID', 'Journal-held receipt ID/reference is missing or conflicting.')
         return receipt
     matches = [row for row in receipts.values() if reference and row.get('invocation_ref') == reference]
