@@ -48,6 +48,7 @@ df run result --root "$CONTROL" --run-id greeting-run --attempt-id "$ATTEMPT" --
 The proof captures IDs, repository fingerprint, test hashes, command, timestamps
 and log references. A nonzero exit by itself is not RED; declared targets must
 actually fail. GREEN requires every declared target to pass and a stable repo.
+Commit the item's work before GREEN: GREEN binds the exact HEAD, so a commit after GREEN stales it.
 The argv names each test path; see [verification](REFERENCE.md#verification-and-rework) for argv binding; a runner the argv reaches only through a configuration it names (a script listed in `jest.config.js`, say) is bound only when declared, so lock it with `--test-path`.
 The bundled runner executes real unittest cases and emits portable JSON; `-B`
 avoids bytecode changes during fingerprint checks. Its JSON has no `failure_phase`, so
