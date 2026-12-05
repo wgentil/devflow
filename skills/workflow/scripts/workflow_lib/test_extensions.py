@@ -1,7 +1,7 @@
 """Additive regression inputs, locked across baseline/correction and current intent."""
 from copy import deepcopy
 from .document_units import digest
-from .clarifications import clarification_binding
+from .clarifications import clarification_binding, verification_clarification_binding
 from .review_policy import bounded,require_review_policy
 from .store import WorkflowError
 
@@ -19,11 +19,11 @@ def session_item(subject):
 def _binding(subject,item):
     if subject.get('review_contract_hash'):
         return {'item_id':'session','token':subject['review_contract_hash'],'item_contract_hash':digest(item),
-            'clarification_binding':clarification_binding(subject,{}),'authority_hash':subject['review_contract_hash']}
+            'clarification_binding':verification_clarification_binding(subject,{}),'authority_hash':subject['review_contract_hash']}
     attempts=subject.get('items',{}).get(item['id'],{}).get('attempts',[])
     need(attempts,'An actual current item attempt is required.')
     return {'item_id':item['id'],'token':attempts[-1]['token'],'item_contract_hash':digest(item),
-        'clarification_binding':clarification_binding(subject,{'item_id':item['id']}),
+        'clarification_binding':verification_clarification_binding(subject,{'item_id':item['id']}),
         'authority_hash':subject.get('review_contract_hash') or subject.get('plan',{}).get('spec_hash')}
 
 
@@ -39,6 +39,11 @@ def current_extension(subject,item):
     row=subject.get('test_extensions',{}).get(item['id'])
     if row is None:return None
     expected=_binding(subject,item)
+    if row.get('clarification_binding')!=expected['clarification_binding']:
+        # Task 27i (concern 5): a row bound before 27i carries the full question binding; it stays current while that
+        # binding is unchanged, so its journal replays.
+        full=clarification_binding(subject,{} if subject.get('review_contract_hash') else {'item_id':item['id']})
+        if row.get('clarification_binding')==full:expected={**expected,'clarification_binding':full}
     if not (row.get('schema_version')==1 and all(row.get(k)==v for k,v in expected.items()) and
             row.get('extension_hash')==digest({k:v for k,v in row.items() if k!='extension_hash'})):
         # Task 27c F3: named, so the recovery renews it (`build extend-tests` with the same content) for this attempt.
@@ -59,6 +64,8 @@ def record_extension(subject,record):
     item=(session_item(subject) if record['item_id']=='session' and subject.get('review_contract_hash') else next((i for i in subject.get('plan',{}).get('work_items',[]) if i['id']==record['item_id']),None))
     need(item and item.get('kind')=='code','Use an actual approved code item.')
     binding=_binding(subject,item)
+    full=clarification_binding(subject,{} if subject.get('review_contract_hash') else {'item_id':item['id']})
+    if record.get('clarification_binding')==full:binding={**binding,'clarification_binding':full}  # task 27i: a pre-27i record replays
     need(all(record.get(k)==v for k,v in binding.items() if k!='authority_hash') and record['source_identity']==subject.get('source_identity'),
          'Current item attempt, authority/answers and observed source required.')
     inputs=record['input_bindings'];targets=record['target_ids']
