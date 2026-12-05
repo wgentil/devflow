@@ -175,6 +175,18 @@ def _announce_questions(result, before, after, root, run_id):
     return {**result, 'questions_opened': opened} if opened else result
 
 
+def _host_prompt_advisory(result):
+    """Task 27i-3 (AUT-8, CX4-F1): a dispatch whose --input carried a `prompt` says that DevFlow ignored it. The reviewer got
+    DevFlow's fixed brief only; the receipt keeps the prompt's sha256, never its text."""
+    ignored = result.get('host_prompt_ignored') if isinstance(result, dict) else None
+    if not isinstance(ignored, dict):
+        return result
+    advisory = {'reason_code': 'HOST_PROMPT_IGNORED', 'sha256': ignored.get('sha256'),
+                'message': 'The dispatch input named a prompt. DevFlow ignored it: the reviewer received only DevFlow\'s '
+                           'fixed brief for its role and perspective. Leave prompt out of review dispatch input.'}
+    return {**result, 'advisories': [*(result.get('advisories') or []), advisory]}
+
+
 def dispatch(parsed: argparse.Namespace) -> dict:
     if parsed.review_command in {'model-proposal', 'authorize-model', 'revoke-model', 'model-authorizations'}:
         from workflow_lib.review_authorizations import propose_authorization
@@ -289,7 +301,7 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         # Task 27h: the refused command itself, so a recovery reruns it (under a new operation ID) rather than a read.
         refused=['review','dispatch','--root',parsed.root,'--run-id',parsed.run_id,'--input',parsed.input,'--operation-id',parsed.operation_id]
         result=decorate_dispatch_block(dispatch_workflow_review(root,request,parsed.operation_id),root,request,argv=refused)
-        return _announce_questions(result,before,_run_view(root,parsed.run_id),root,parsed.run_id)
+        return _host_prompt_advisory(_announce_questions(result,before,_run_view(root,parsed.run_id),root,parsed.run_id))
     if parsed.review_command in {'adopt','assess-risk','contract','rationale','prerequisites'}:
         from .journal import commit
         record=cli_json_file(parsed.input)

@@ -119,7 +119,10 @@ python3 <workflow-skill>/scripts/run.py host model-reconcile --root <control> --
 See [worker request](examples/native-worker.json) and
 [stopped-worker reconciliation](examples/native-reconcile.json). Replace fixture
 identities with the active binding. `model-run` fields: binding_id, revision,
-invocation_id, stage, prompt; optional access (`read-only`, default, or
+invocation_id, stage, prompt (on a reviewer binding at the review or acceptance
+stage `prompt` is optional and ignored: DevFlow sends its
+[fixed reviewer brief](reference/adversarial-review.md#fixed-reviewer-briefs) and
+records `host_prompt_ignored` with the prompt's sha256); optional access (`read-only`, default, or
 `workspace-write` for implementation owner), timeout_seconds (1–3600), refresh,
 task_id, replace/previous_mapping_hash, replacement_of and replacement_authorization
 (`approved: true`, actor_id). Output includes status/reason, scoped decision,

@@ -248,16 +248,17 @@ class Budget(unittest.TestCase):
         self.addCleanup(execution.doCleanups)
         root, repo, request, backend, policy = execution.fixture()
         state = store.read_state(root)
-        state['data']['runs']['run']['limit_overrides'] = {'review.reviewer_prompt_max_bytes': 1500}
+        state['data']['runs']['run']['limit_overrides'] = {'review.reviewer_prompt_max_bytes': 600}
         store.transact(root, state['version'], 'tiny-reviewer-setting', {'kind': 'fixture', 'payload': state['data']})
         with self.assertRaises(WorkflowError) as caught:
             execution.call(root, request, backend, policy)
         error = caught.exception
         self.assertEqual(error.code, 'REVIEWER_BRIEF_OVER_LIMIT')
         self.assertEqual((error.details['limit'], error.details['setting'], error.details['effective']),
-                         ('review.reviewer_prompt_max_bytes', 'review.reviewer_prompt_max_bytes', 1500))
+                         ('review.reviewer_prompt_max_bytes', 'review.reviewer_prompt_max_bytes', 600))
         fixed = len(specialist_prompt(brief('branch/security')).encode('utf-8'))
-        self.assertGreaterEqual(error.details['needed'], fixed + request['context_max_bytes'])
+        self.assertGreater(error.details['needed'], fixed)
+        self.assertEqual(error.details['fixed_bytes'], fixed)
         backend.invoke.assert_not_called()
         run = store.read_state(root)['data']['runs']['run']
         self.assertFalse(run.get('effects'), 'refused before any reservation')

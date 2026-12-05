@@ -37,9 +37,19 @@ def prepare_delegation(root: Path, request: dict, host_context: dict | None = No
     stage = request.get('stage')
     if stage not in policy()['stages']: raise WorkflowError('PROFILE_UNAVAILABLE', 'Known stage required.')
     identifier, prompt = request.get('invocation_id'), request.get('prompt')
-    if not isinstance(identifier, str) or not identifier or not isinstance(prompt, str) or not prompt.strip():
+    # Task 27i-3 (AUT-8): a reviewer's instructions are DevFlow's fixed brief, never host text. DevFlow cannot control what
+    # a host-spawned subagent is told, so the host passes worker_input verbatim (a documented known limit).
+    from .reviewer_briefs import reviewer_route, binding_brief, host_prompt_disclosure, receipt_fields
+    reviewer = reviewer_route(binding, stage)
+    if not isinstance(identifier, str) or not identifier or not reviewer and (not isinstance(prompt, str) or not prompt.strip()):
         raise WorkflowError('NATIVE_INPUT_REQUIRED', 'Invocation identity and bounded prompt required.')
-    native_prompt_check(len(prompt.encode()), settings=settings_for(data), run=data['runs'].get(binding['run_id']))
+    disclosed = {}
+    if reviewer:
+        brief = binding_brief(binding)
+        disclosed = receipt_fields(brief, host_prompt_disclosure(request))
+        prompt = brief['text']
+    else:
+        native_prompt_check(len(prompt.encode()), settings=settings_for(data), run=data['runs'].get(binding['run_id']))
     access = request.get('access', 'read-only')
     if access not in {'read-only', 'workspace-write'} or access == 'workspace-write' and (binding['role'] != 'implementer' or stage != 'implementation'):
         raise WorkflowError('NATIVE_ACCESS_DENIED', 'Write access is restricted to authorized implementation work.')
@@ -131,7 +141,7 @@ def prepare_delegation(root: Path, request: dict, host_context: dict | None = No
             'snapshot_hash': digest(context), 'scope': scope, 'policy_revision': len(run.get('model_overrides', [])), 'decision': decision,
             'worker_input': worker_input, 'launch': launch, 'access': access,
             'context_coverage': deepcopy(full_view.get('task_view', {}).get('coverage', {})),
-            'context_artifact_id': full_view.get('task_view', {}).get('artifact_id'),
+            'context_artifact_id': full_view.get('task_view', {}).get('artifact_id'), **disclosed,
             'limitations': ['Preparation is not execution or trusted observation. Hidden host context is outside measured coverage.']}
 
 
@@ -199,6 +209,7 @@ def dispatch_delegation(root: Path, request: dict, operation_id: str, bridge=Non
                 'launcher_pid': os.getpid(), 'replacement_of': request.get('replacement_of'),
                 'replacement_authorization': request.get('replacement_authorization')}
             if fresh['scope'].get('perspective'):start['diagnostic']=request.get('diagnostic') is True
+            start.update({k: fresh[k] for k in ('reviewer_brief', 'host_prompt_ignored') if k in fresh})  # task 27i-3
             if fresh['decision']['routing'].get('escalation_index') and not fresh['decision']['routing'].get('retry_of'):
                 predecessor=request['predecessor_invocation_id']
                 if request.get('replacement_of',predecessor)!=predecessor:

@@ -730,7 +730,8 @@ def _defect_kind(stop: dict, entries: list, later: list) -> str:
     return 'late-prerequisite'
 
 
-SETTING_SCORED_CODES = frozenset({'CONTEXT_BUDGET_EXCEEDED', 'NATIVE_CONTEXT_OVERFLOW'})
+# Task 27i-3: REVIEWER_BRIEF_OVER_LIMIT is the same reviewer-prompt setting, refused for DevFlow's fixed brief.
+SETTING_SCORED_CODES = frozenset({'CONTEXT_BUDGET_EXCEEDED', 'NATIVE_CONTEXT_OVERFLOW', 'REVIEWER_BRIEF_OVER_LIMIT'})
 
 
 def _override_limit(entries: list):
@@ -1007,6 +1008,25 @@ def _authority(record, *, provenance: bool = True) -> bool:
         return True
     given = record.get('provenance')
     return isinstance(given, dict) and given.get('kind') == 'user-message' and isinstance(given.get('ref'), str) and bool(given['ref'].strip())
+
+
+def host_prompts_ignored(root: Path, run_id: str) -> list:
+    """Task 27i-3 (AUT-8, CX4-F1): each reviewer dispatch of the run whose host-supplied prompt DevFlow ignored, with the
+    prompt's sha256 only (DevFlow never keeps the text). A disclosure: it does not change the verdict."""
+    try:
+        from .store import read_state
+        run = read_state(root).get('data', {}).get('runs', {}).get(run_id) or {}
+    except Exception:
+        return []
+    found = {}
+    for table in ('native_invocations', 'model_receipts'):
+        for invocation, record in sorted((run.get(table) or {}).items()):
+            ignored = record.get('host_prompt_ignored') if isinstance(record, dict) else None
+            if isinstance(ignored, dict):
+                scope = record.get('scope') if isinstance(record.get('scope'), dict) else {}
+                found[invocation] = {'invocation_id': invocation, 'sha256': ignored.get('sha256'),
+                                     **{key: scope[key] for key in ('role', 'perspective', 'item_id', 'package_hash') if scope.get(key)}}
+    return [found[key] for key in sorted(found)]
 
 
 def journal_records(root: Path, run_id: str) -> list:
@@ -1371,4 +1391,5 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
     excess = {item: count for item, count in per_item.items() if count > limits.get(item, limits.get('*', 0))}
     return {'run_id': run_id, 'stops': stops, 'unattributed': unattributed, 'human_approvals_per_item': per_item,
             'defects': defects, 'notes': [DELIVERY_NOTE, *_governing_notes(root, run_id)], 'outside_spec_list': outside, 'deviations': deviations, 'advisories': advisories,
+            'host_prompts_ignored': host_prompts_ignored(root, run_id),
             'approvals_over_limit': excess, 'passed': not defects and not outside and not excess}

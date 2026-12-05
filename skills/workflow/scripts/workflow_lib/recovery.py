@@ -1846,6 +1846,8 @@ RECOVERY = {
     'CONTEXT_SOURCE_OVER_LIMIT': _limit_setting('repository.read_max_bytes'),
     'INVALID_GOVERNING_DOCS': _governing_docs,
     'NATIVE_CONTEXT_OVERFLOW': _limit_with_approval('review.reviewer_prompt_max_bytes', shorten=True),
+    # Task 27i-3: DevFlow's own fixed reviewer brief does not fit the setting; only the setting can change (never shorten).
+    'REVIEWER_BRIEF_OVER_LIMIT': _limit_with_approval('review.reviewer_prompt_max_bytes'),
     'VERIFICATION_DECLARATION_MISSING': _declaration_missing, 'VERIFY_ARGV_UNBOUND': _argv_unbound,
     'VERIFY_ARGV_OUTSIDE_REPOSITORY': _argv_outside_repository, 'NATIVE_HOME_CHANGED': _native_home_changed,
     'ACCEPTANCE_PACKAGE_STALE': _acceptance_package_stale, 'REVIEW_HEAD_NOT_VERIFIED': _review_head_not_verified,

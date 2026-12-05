@@ -85,9 +85,9 @@ class Classification(unittest.TestCase):
 class AcceptancePromptRule(unittest.TestCase):
     def test_the_acceptance_prompt_carries_the_raw_json_rule(self):
         from workflow_lib.adversarial_reviews import RAW_JSON_RULE
-        source = (ROOT / 'skills/workflow/scripts/workflow_lib/native_runtime.py').read_text(encoding='utf-8')
-        start = source.index('if acceptance_controlled:\n                prompt +=')
-        self.assertIn('RAW_JSON_RULE', source[start:start + 900])
+        # Task 27i-3: the acceptance rules moved into _reviewer_task, after DevFlow's fixed acceptance brief.
+        from workflow_lib.native_runtime import _reviewer_task
+        self.assertTrue(_reviewer_task('Fixed brief.', False, True).endswith(RAW_JSON_RULE))
         self.assertIn('Return only the raw JSON', RAW_JSON_RULE)
 
 

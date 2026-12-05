@@ -97,6 +97,8 @@ with its class and code, counts human approvals per item, and passes only for a 
   failing helper. Nothing is recorded, and no root created, when no root resolves: check transcripts for hook output.
 - A `settings-change` recovery inside a hard bound is the agent's own recovery: the rerun succeeding clears the stop.
   A limit at its hard bound, or with only an override, stays a defect or a human approval.
+- `host_prompts_ignored` lists each reviewer dispatch whose host-supplied `prompt` DevFlow ignored (invocation id,
+  scope and the prompt's sha256, never its text). It is a disclosure and does not change the verdict.
 - A second run started in the root, a discarded run, and any restart without a human specification approval before it
   are `run-restart` defects; with one they are listed under `deviations`.
 - Human approvals are the journal's decision records, counted once each under the record's own item. Run-level

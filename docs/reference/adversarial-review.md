@@ -121,14 +121,36 @@ Independent reviewers must judge oracle authority, actual failure relevance,
 mocked boundaries and disclosed limitations; missing business intent requires the
 actual user answer rather than a guessed assertion.
 
+## Fixed reviewer briefs
+
+DevFlow owns the reviewer prompt (AUT-8). The Task section of every workflow and
+acceptance reviewer turn is the fixed brief for its role and perspective in
+`definitions/reviewer-briefs.json`, followed by DevFlow's own rules (the
+specialist report rule, or the acceptance output and raw-JSON rules) and, for a
+nested Codex reviewer, the inline review input. The brief tells the reviewer to
+judge the package independently, oracle authority included; the package's
+`report_contract` still governs every field. A host `prompt` never reaches the
+reviewer on any route (`review dispatch`, `review drive` reviewer settings,
+`host model-run` on a reviewer binding, interactive delegation). When one is
+supplied, the result and the receipt record `host_prompt_ignored` with its
+sha256 only, never the text; `review dispatch` output adds a `HOST_PROMPT_IGNORED`
+advisory, and the acceptance report lists the dispatch under
+`host_prompts_ignored`. The receipt records the brief's id and sha256
+(`reviewer_brief`). An invocation recorded before this change replays its stored
+receipt unchanged. If `review.reviewer_prompt_max_bytes` is too small for the
+fixed text plus the headers and brief budget (plus the inline input when
+nested), dispatch refuses `REVIEWER_BRIEF_OVER_LIMIT` before any reservation,
+naming the setting and the bytes it needs; the brief is never truncated.
+
 ## Actual specialist dispatch
 
 Each perspective is one command: `review dispatch --root … --run-id … --input …
 --operation-id …`, with no `host attach` step for the reviewer. The input names the
 reviewer scope (`role` item, branch, pr or acceptance, the exact `package_hash`, the
 explicit `perspective` `code`, `test`, `architecture` or `security`, and `item_id`
-for an item), the `invocation_id`, a bounded `prompt`, a known finite
-`estimated_cost` and an optional finite `timeout_seconds`. DevFlow creates the
+for an item), the `invocation_id`, a known finite `estimated_cost` and an
+optional finite `timeout_seconds`. `prompt` is not an input: a supplied one is
+ignored (see [fixed reviewer briefs](#fixed-reviewer-briefs)). DevFlow creates the
 reviewer binding itself, atomically, under the run's current reviewer
 authorization (the one recorded, or the `review_authorization_hash` named; its
 host unless `host` is given). The binding and session ids are derived from the

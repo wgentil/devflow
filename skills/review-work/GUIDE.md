@@ -303,7 +303,9 @@ per perspective, with the reviewer scope (role, package_hash, perspective,
 item_id) in place of a binding: DevFlow creates the reviewer binding, so never
 `host attach` a reviewer or invent its session id. Dispatch the perspectives of one package one at a time: they share an exclusive
 scope, so a parallel dispatch refuses `EFFECT_BLOCKED` (`effect:scope-active`) until the first finishes. Read [specialist dispatch](../../docs/reference/adversarial-review.md#actual-specialist-dispatch)
-for eligible model selection and recovery. A prepared request is not execution;
+for eligible model selection and recovery. Never put a `prompt` in a dispatch input:
+DevFlow sends each reviewer only its fixed brief and records any supplied prompt as ignored. On interactive delegation,
+give the host-spawned reviewer `worker_input` verbatim. A prepared request is not execution;
 a diagnostic report is not a passing assessment. Keep ordinary acceptance separate.
 
 ```mermaid

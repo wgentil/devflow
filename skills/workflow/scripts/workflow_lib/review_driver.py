@@ -235,7 +235,9 @@ def _workflow_review(adapter,subject,scope,perspective,settings,operation):
         binding=read_host(adapter.location,binding_id=binding_id)['data']['host_bindings'][binding_id]
     result=dispatch_workflow_review(adapter.location,{'binding_id':binding_id,'revision':binding['revision'],'run_id':adapter.run_id,
         'perspective':perspective,'invocation_id':operation+':model','estimated_cost':settings.get('estimated_cost'),
-        'prompt':settings.get('prompt','Assess the full current package and all original obligations.'),
+        # Task 27i-3 (AUT-8): DevFlow's fixed brief is the reviewer's Task section; a host-set prompt is passed only so
+        # that dispatch records it as ignored (its sha256), never to reach the reviewer.
+        **({'prompt':settings['prompt']} if 'prompt' in settings else {}),
         # An explicit run-scoped reviewer authorization selects that route; it is never inferred.
         **{k:settings[k] for k in ('review_authorization_hash','context_max_bytes') if k in settings}},operation)
     need(result.get('status')=='allow','Actual independent specialist unavailable or uncertain.')

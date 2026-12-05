@@ -327,6 +327,55 @@ def nested_codex_sandbox(host):
     return host == 'codex' and sys.platform == 'darwin' and bool(os.environ.get('CODEX_SANDBOX'))
 
 
+ACCEPTANCE_OUTPUT_RULE = ('\nFor independent requirements acceptance, include a requirements array covering every '
+                          'planned requirement exactly once with id, verdict MET/NOT MET/CANNOT VERIFY, '
+                          'citations (repo_id/path/line), and rationale. Overall pass requires every requirement '
+                          'MET with evidence. These exact verdicts and citations are sealed into this output; '
+                          'the implementer cannot substitute a separate acceptance decision. ')
+
+
+def _reviewer_task(prompt, specialist, acceptance_controlled):
+    """The Task text with DevFlow's own suffixes: the specialist report rule, or the acceptance output rule and (task 27h:
+    the acceptance output is sealed exactly as returned) the review stage's raw-JSON rule."""
+    if specialist:
+        from .adversarial_reviews import specialist_prompt
+        prompt = specialist_prompt(prompt)
+    if acceptance_controlled:
+        from .adversarial_reviews import RAW_JSON_RULE
+        prompt += ACCEPTANCE_OUTPUT_RULE + RAW_JSON_RULE
+    return prompt
+
+
+TURN_HEADERS = '\nScoped authoritative brief:\n' + '\nTask:\n'
+
+
+def reviewer_prompt_budget(binding, run, data, task, context_max_bytes):
+    """Task 27i-3 (item 4): the fixed reviewer text (brief and suffixes) and the turn headers must fit the effective
+    review.reviewer_prompt_max_bytes; for a nested Codex reviewer, so must its inline review input plus the whole brief
+    budget (the nested bound below adds it too). The fixed text is never truncated: a setting too small for it refuses
+    by name with the size it needs. A non-nested reviewer's scoped brief is still bounded by its actual reserved size in
+    invocation_context (NATIVE_CONTEXT_OVERFLOW), as before, so a large brief budget alone does not refuse."""
+    from .limits import request_brief_budget, limit_error
+    fixed = len(task.encode('utf-8'))
+    inline = budget = 0
+    if nested_codex_sandbox(binding.get('host')) and binding.get('package_hash'):
+        from .stored_records import require_package
+        package = require_package(run.get('review_packages', {}).get(binding['package_hash']))
+        if isinstance(package, dict):
+            inline = len(inline_block(inline_review_input(package)).encode('utf-8'))
+            budget = request_brief_budget(context_max_bytes, data=data, run=run)
+    actor = 'DevFlow actor ' + str(binding.get('actor_id')) + '; stage review.'
+    needed = fixed + inline + budget + len((actor + TURN_HEADERS).encode('utf-8'))
+    cap = effective_value('review.reviewer_prompt_max_bytes', data=data, run=run)
+    if needed > cap['value']:
+        error = limit_error('REVIEWER_BRIEF_OVER_LIMIT', 'review.reviewer_prompt_max_bytes', needed, cap,
+                            f'review.reviewer_prompt_max_bytes ({cap["value"]} bytes) is too small for DevFlow\'s fixed '
+                            f'reviewer brief: it needs {needed} bytes (fixed brief and rules {fixed}, inline review input '
+                            f'{inline}, nested brief budget {budget}, headers). The brief is never truncated; raise the setting.')
+        error.details.update(needed=needed, fixed_bytes=fixed, inline_bytes=inline, brief_budget_bytes=budget)
+        raise error
+
+
 def inline_budget(data, run):
     """The inline review input's own budget: the effective review.reviewer_prompt_max_bytes (not the 64 KB brief or
     host prompt limits, which stay as they are)."""
@@ -364,7 +413,10 @@ def invoke(root,request,operation_id):
     root=Path(root);state=read_host(root,request=request,operation_id=operation_id);data=state['data'];binding=data.get('host_bindings',{}).get(request.get('binding_id'))
     if not binding:raise WorkflowError('BINDING_REQUIRED','Known native binding required.')
     identifier=request.get('invocation_id');stage=request.get('stage');prompt=request.get('prompt');access=request.get('access','read-only')
-    if not isinstance(identifier,str) or not identifier or not isinstance(prompt,str) or not prompt.strip():raise WorkflowError('NATIVE_INPUT_REQUIRED','Invocation ID, stage and bounded nonempty prompt are required.')
+    # Task 27i-3 (AUT-8, CX4-F1): DevFlow owns a reviewer turn's Task section, so a reviewer request needs no prompt.
+    from .reviewer_briefs import reviewer_route
+    reviewer=reviewer_route(binding,stage)
+    if not isinstance(identifier,str) or not identifier or not reviewer and (not isinstance(prompt,str) or not prompt.strip()):raise WorkflowError('NATIVE_INPUT_REQUIRED','Invocation ID, stage and bounded nonempty prompt are required.')
     if access not in {'read-only','workspace-write'} or access=='workspace-write' and (binding['role']!='implementer' or stage!='implementation'):raise WorkflowError('NATIVE_ACCESS_DENIED','Write access is explicit and restricted to implementation work.')
     request_hash=hashlib.sha256(json.dumps(request,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     run=data['runs'][binding['run_id']];prior=run.get('native_invocations',{}).get(identifier)
@@ -380,12 +432,18 @@ def invoke(root,request,operation_id):
         inspect_agent_messages(root, run['model_receipts'][identifier])
         return {**run['model_receipts'][identifier],'replayed':True}
     # Checked after the replay lookups, so an exact retry of a recorded invocation survives a lowered limit.
-    native_prompt_check(len(prompt.encode()),settings=settings_for(data),run=data['runs'].get(binding['run_id']))
+    if not reviewer:native_prompt_check(len(prompt.encode()),settings=settings_for(data),run=data['runs'].get(binding['run_id']))
     # Task 27f G4 (ruling AX5): the brief budget is a pure input check, so it runs before any effect is reserved; a refusal
     # then leaves nothing to replay and the printed rerun works after `run set-limit`.
     from .limits import request_brief_budget
     request_brief_budget(request.get('context_max_bytes'), data=data, run=data['runs'].get(binding['run_id']))
     binding=validate_binding(data,request['binding_id'],request['revision'])
+    brief=ignored=None
+    if reviewer:
+        # Task 27i-3: the fixed brief for the binding's role and perspective is the whole host-independent Task text; a
+        # host prompt (any route: dispatch, driver, model-run) is ignored, and only its sha256 is recorded.
+        from .reviewer_briefs import binding_brief,host_prompt_disclosure
+        brief=binding_brief(binding);ignored=host_prompt_disclosure(request);prompt=brief['text']
     parity=check_release(binding['release'],release_descriptor(),1,binding=binding)
     if parity['status']!='allow':raise WorkflowError('RELEASE_MISMATCH',parity['message'],parity)
     if binding['host']=='codex':  # task 27h (HA3): DevFlow's launch environment, checked before any Codex process
@@ -418,6 +476,8 @@ def invoke(root,request,operation_id):
             raise WorkflowError('REVIEW_MODEL_BLOCKED','Exact specialist perspective cannot be replaced by task classification.')
         if not authorization_hash and not static_route_available(policy(),{**preferences(data,binding,stage),'perspective':selected_scope['perspective'],'assessment':selected_scope['assessment']}):
             return {'status':'block','reason_code':'NO_VALIDATED_PERMITTED_MODEL'}
+    if reviewer:  # a pure input check: before the lease and any reservation, so a refusal leaves nothing to replay
+        reviewer_prompt_budget(binding,run,data,_reviewer_task(prompt,specialist,acceptance_controlled),request.get('context_max_bytes'))
     backend=None;context=None;started=False;result=None;invoked=False;review_package=None;input_before=None
     lease=root/'native-invocations'/hashlib.sha256((binding['run_id']+':'+identifier).encode()).hexdigest();lease.parent.mkdir(parents=True,exist_ok=True)
     with _native_lease(lease) as lock,ExitStack() as preparation_pins:
@@ -495,18 +555,7 @@ def invoke(root,request,operation_id):
             if task_facts is not None:
                 from .routing_receipts import worker_task_prompt
                 prompt = worker_task_prompt(prompt,task_facts,invocation_scope(binding,run,stage,{}))
-            if specialist:
-                from .adversarial_reviews import specialist_prompt
-                prompt=specialist_prompt(prompt)
-            if acceptance_controlled:
-                prompt += ('\nFor independent requirements acceptance, include a requirements array covering every '
-                           'planned requirement exactly once with id, verdict MET/NOT MET/CANNOT VERIFY, '
-                           'citations (repo_id/path/line), and rationale. Overall pass requires every requirement '
-                           'MET with evidence. These exact verdicts and citations are sealed into this output; '
-                           'the implementer cannot substitute a separate acceptance decision. ')
-                # Task 27h: the acceptance output is sealed exactly as returned, so it gets the review stage's format rule.
-                from .adversarial_reviews import RAW_JSON_RULE
-                prompt += RAW_JSON_RULE
+            prompt=_reviewer_task(prompt,specialist,acceptance_controlled)
             from .review_policy import review_version
             if review_version(run)==1 and binding.get('package_hash'):
                 from .stored_records import require_package
@@ -599,6 +648,9 @@ def invoke(root,request,operation_id):
                     raise _inline_refusal(len(prompt.encode()),inline_budget(data,run),binding['host'])
             start={'binding_id':binding['binding_id'],'revision':binding['revision'],'invocation_id':identifier,'stage':stage,'decision':decision,'request_hash':request_hash,'operation_id':operation_id,'policy_revision':len(run.get('model_overrides',[])),'expected_scope':invocation_scope(binding,run,stage,{}),'launcher_pid':os.getpid(),'account_key':context['account_key'],'replacement_of':request.get('replacement_of'),'replacement_authorization':request.get('replacement_authorization')}
             if controlled_review:start['diagnostic']=request.get('diagnostic') is True
+            if reviewer:
+                from .reviewer_briefs import receipt_fields
+                start.update(receipt_fields(brief,ignored))
             if request.get('review_request_hash'):start['review_request_hash']=request['review_request_hash']
             if task_facts is not None and request.get('predecessor_invocation_id'):
                 predecessor = request['predecessor_invocation_id']
