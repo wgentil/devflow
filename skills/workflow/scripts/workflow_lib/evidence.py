@@ -106,6 +106,9 @@ def _requested_lineage(run: dict, item: dict, integrity_contract: dict, repo: Pa
     if any(p.get('phase') == 'RED' and p.get('token') == (run.get('active_attempt') or {}).get('token')
            and (p.get('integrity') or {}).get('contract') == integrity_contract for p in run.get('verification_proofs', {}).values()):
         return None, None  # an ordinary RED of this attempt is the baseline
+    carried = _carried_lineage(run, item, integrity_contract, run_id)
+    if carried is not None:
+        return carried, None
     from .requested_lineage import changed_since, lineage_source, prior_passed_attempt
     from .test_extensions import current_extension
     try:
@@ -116,6 +119,19 @@ def _requested_lineage(run: dict, item: dict, integrity_contract: dict, repo: Pa
         if exc.code != 'TEST_EXTENSION_BLOCKED':
             raise
         return None, exc.message
+
+
+def _carried_lineage(run: dict, item: dict, integrity_contract: dict, run_id: str, red_proof_id=None):
+    """Task 27i (W8-F3, ruling IA3): the carried lineage source, or None when it does not apply. With ``red_proof_id``
+    (the reverify recovery's RED), only a carry that pairs with that RED."""
+    from .requested_lineage import carried_lineage_source
+    try:
+        carried = carried_lineage_source(run, item, integrity_contract, run_id)
+    except WorkflowError as exc:
+        if exc.code != 'TEST_EXTENSION_BLOCKED':
+            raise
+        return None
+    return carried if red_proof_id is None or carried.get('proof_id') == red_proof_id else None
 
 
 def _targets_already_passing(run: dict, item: dict, repo: Path, exit_code, target_ids, target_outcomes) -> bool:
@@ -536,7 +552,10 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
     if red_run_id and not red_proof_id or red_proof_id and phase != 'GREEN':
         raise WorkflowError('RED_REUSE_MISMATCH', 'Explicit RED source is valid only for GREEN verification.')
     if red_proof_id:
-        red_source = select_red_source(state['data'],run_id,item_id,contract,red_proof_id,red_run_id)
+        if phase == 'GREEN' and integrity_contract is not None and red_run_id in (None, run_id):
+            red_source = _carried_lineage(run, work_item, integrity_contract, run_id, red_proof_id)  # task 27i (W8-F3)
+        if red_source is None:
+            red_source = select_red_source(state['data'],run_id,item_id,contract,red_proof_id,red_run_id)
     lineage_refused = None
     if phase == 'GREEN' and red_source is None and integrity_contract is not None:
         red_source, lineage_refused = _requested_lineage(run, work_item, integrity_contract, repo, run_id)

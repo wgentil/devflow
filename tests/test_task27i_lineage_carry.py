@@ -65,7 +65,7 @@ class LineageCarry(unittest.TestCase):
         h.git('commit', '-qm', 'another item\'s commit')
         state = read_state(h.root)
         updated = begin_reverification(state['data']['runs']['run-1'], 'W1')
-        transact(h.root, state['version'], 'reverify', {'kind': 'fixture', 'payload': {'runs': {'run-1': updated}}})
+        transact(h.root, state['version'], 'reverify-' + name, {'kind': 'fixture', 'payload': {'runs': {'run-1': updated}}})
         h.observe()
         h.extend()  # renewed with the same content for the new attempt
         return updated['active_attempt']['token']

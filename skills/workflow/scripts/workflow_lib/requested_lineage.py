@@ -47,14 +47,18 @@ def untracked_refused(paths: list, item_id: str, token) -> None:
                          **({'attempt_id': token} if token else {}), 'blocker_ids': [UNTRACKED_BLOCKER, 'item:' + item_id, *('path:' + path for path in paths)]})
 
 
-def requested_finding(subject: dict, item_id: str, finding_id) -> dict:
-    """(a): the finding must exist in this run, be open, belong to this item and come from a review the run recorded."""
+def requested_finding(subject: dict, item_id: str, finding_id, *, renewal: bool = False) -> dict:
+    """(a): the finding must exist in this run, be open, belong to this item and come from a review the run recorded.
+
+    ``renewal`` (task 27i, W8-F3): a same-content renewal of the item's current reviewer-requested extension, for a new
+    attempt after `run reverify`, may name a finding that a re-review has since closed. It admits no new test: only the
+    carried lineage (``carried_lineage_source``) can use it, and a new lineage still needs an open finding."""
     if not isinstance(finding_id, str) or not finding_id.strip():
         blocked('requested_by_finding names the open review finding this test answers.')
     finding = next((f for f in subject.get('unresolved_findings', []) or [] if isinstance(f, dict) and f.get('id') == finding_id), None)
     if finding is None:
         blocked('requested_by_finding must name a review finding recorded in this run.', {'finding_id': finding_id})
-    if finding.get('status') != 'open':
+    if finding.get('status') != 'open' and not renewal:
         blocked('The requested finding is no longer open.', {'finding_id': finding_id, 'status': finding.get('status')})
     if finding.get('item_id') != item_id:
         blocked('The requested finding belongs to another item.', {'finding_id': finding_id, 'item_id': finding.get('item_id')})
@@ -114,9 +118,20 @@ def requested_trailing_files(subject: dict, item: dict, input_paths) -> list:
     return sorted(found)
 
 
+def same_content_renewal(subject: dict, item: dict, finding_id, input_paths, target_ids, reason) -> bool:
+    """Task 27i (W8-F3): the item's current extension row names the same finding with the same input paths, targets and
+    reason, so this extension only renews it for a new attempt (``extension_content_hash`` is unchanged)."""
+    row = (subject.get('test_extensions') or {}).get(item['id'])
+    return (isinstance(row, dict) and isinstance(finding_id, str) and row.get('requested_by_finding') == finding_id
+            and sorted(row.get('input_bindings') or {}) == sorted(input_paths or [])
+            and sorted(row.get('target_ids') or []) == sorted(target_ids or []) and row.get('reason') == reason)
+
+
 def validate_requested_extension(subject: dict, record: dict, item: dict) -> None:
     """The extension-time checks of (a) and (d)."""
-    requested_finding(subject, item['id'], record.get('requested_by_finding'))
+    renewal = same_content_renewal(subject, item, record.get('requested_by_finding'), list(record.get('input_bindings') or {}),
+                                   record.get('target_ids'), record.get('reason'))
+    requested_finding(subject, item['id'], record.get('requested_by_finding'), renewal=renewal)
     prior_passed_attempt(subject, item['id'])
     active = subject.get('active_attempt') or {}
     if record.get('token') != active.get('token'):
@@ -184,6 +199,42 @@ def contract_additions(red_contract: dict, green_contract: dict) -> dict:
         blocked('Targets the RED bound cannot be dropped.')
     return {'targets': sorted(targets - set(red_contract.get('targets') or [])),
             'files': sorted(set(green_inputs) - set(red_inputs))}
+
+
+def carried_lineage_source(subject: dict, item: dict, green_contract: dict, run_id: str) -> dict:
+    """Task 27i (W8-F3, ruling IA3): the ``red_source`` of a GREEN on a new attempt (after `run reverify`, say) whose
+    prior passed attempt's GREEN is a reviewer-requested lineage GREEN, when the new integrity contract is byte-identical
+    to that GREEN's (tests, runner, argv files, targets, extension content, plan item and question projection). It pairs
+    with the same original RED, which must still be a passed, fresh RED of this item and run whose contract the lineage
+    contract extends only by the requested additions. Nothing new is admitted, so no additions and no finding are needed;
+    every requested target must pass again (``check_lineage_pair``). A new addition still takes ``lineage_source``, where
+    a chained lineage stays refused."""
+    prior, green = prior_passed_attempt(subject, item['id'])
+    source = green.get('red_source')
+    if not isinstance(source, dict) or source.get('lineage') != LINEAGE:
+        blocked('The prior passed GREEN is not a reviewer-requested lineage GREEN; there is no lineage to carry.',
+                {'reason': 'LINEAGE_NOT_CARRIED'})
+    if source.get('run_id') != run_id:
+        blocked('A carried lineage stays within its run.', {'reason': 'LINEAGE_NOT_CARRIED'})
+    prior_contract = (green.get('integrity') or {}).get('contract')
+    if not isinstance(prior_contract, dict) or prior_contract != green_contract:
+        fields = sorted(k for k in set(prior_contract or {}) | set(green_contract or {})
+                        if (prior_contract or {}).get(k) != (green_contract or {}).get(k))
+        blocked('A carried lineage needs the integrity contract of the prior lineage GREEN unchanged (tests, runner, argv, '
+                'targets and extension); these differ: ' + ', '.join(fields) + '.', {'reason': 'LINEAGE_CONTRACT_CHANGED',
+                                                                                   'fields': fields})
+    red = subject.get('verification_proofs', {}).get(source.get('proof_id')) or {}
+    if not (red.get('id') == source.get('proof_id') and red.get('run_id') == run_id and red.get('phase') == 'RED'
+            and red.get('passed') is True and red.get('fresh') is not False and red.get('item_id') == item['id']
+            and red.get('token') == source.get('token') and isinstance(red.get('integrity'), dict)):
+        blocked('The original RED of the lineage is no longer a passed, fresh RED of this item and run.',
+                {'reason': 'LINEAGE_NOT_CARRIED', 'proof_id': source.get('proof_id')})
+    added = contract_additions(red['integrity']['contract'], green_contract)
+    if added['targets'] != sorted(source.get('requested_targets') or []) or added['files'] != sorted(source.get('requested_files') or []):
+        blocked('The carried contract adds other tests than the lineage it carries.', {'reason': 'LINEAGE_CONTRACT_CHANGED'})
+    carried = {key: deepcopy(value) for key, value in source.items() if key not in ('implementation', 'carried_from')}
+    carried['carried_from'] = {'prior_attempt': prior['token'], 'prior_green_id': green['id']}
+    return carried
 
 
 def lineage_source(subject: dict, item: dict, extension: dict, green_contract: dict, changed_paths: list, run_id: str) -> dict:
@@ -338,8 +389,13 @@ def validate_recorded_lineage(data: dict, run: dict, proof: dict) -> dict:
     item = next((row for row in run['plan']['work_items'] if row['id'] == proof['item_id']), None)
     if proof.get('phase') != 'GREEN' or item is None or source.get('run_id') != run['id']:
         raise WorkflowError('INVALID_EVENT', 'Reviewer-requested lineage applies to a GREEN of this run.')
-    extension = current_extension(run, item) if run.get('test_extensions', {}).get(item['id']) else None
     contract = (proof.get('integrity') or {}).get('contract') or {}
+    if 'carried_from' in source:  # task 27i (W8-F3): a carried lineage, derived from the state at this event
+        expected = carried_lineage_source(run, item, contract, run['id'])
+        if expected != source:
+            raise WorkflowError('INVALID_EVENT', 'Reviewer-requested lineage differs from the recorded state.')
+        return deepcopy(run['verification_proofs'][source['proof_id']])
+    extension = current_extension(run, item) if run.get('test_extensions', {}).get(item['id']) else None
     expected = lineage_source(run, item, extension, contract,
                               (source.get('implementation') or {}).get('statuses'), run['id'])
     if expected != source:
@@ -354,7 +410,8 @@ def recheck_lineage_greens(subject: dict, item_id: str, repo) -> None:
     token = attempts[-1].get('token') if attempts else None
     for proof in subject.get('verification_proofs', {}).values():
         source = proof.get('red_source') or {}
-        if proof.get('item_id') != item_id or proof.get('token') != token or source.get('lineage') != LINEAGE:
+        if (proof.get('item_id') != item_id or proof.get('token') != token or source.get('lineage') != LINEAGE
+                or 'carried_from' in source):  # task 27i: a carried lineage records no additions of its own
             continue
         implementation = source.get('implementation') or {}
         recorded = implementation.get('statuses') if isinstance(implementation.get('statuses'), dict) else {}
