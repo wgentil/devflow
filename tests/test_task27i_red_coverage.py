@@ -55,7 +55,7 @@ class RedTimeCoverage(unittest.TestCase):
         with self.assertRaises(WorkflowError) as caught:
             self.red(targets=('test_target', 'test_neighbour'))
         error = caught.exception
-        self.assertEqual((error.code, error.details.get('reason'), error.details.get('behavior_ids')),
+        self.assertEqual((error.code, error.details.get('reason'), error.details.get('behaviors')),
                          ('TEST_INTEGRITY_BLOCKED', 'BEHAVIOR_RED_MISSING', ['B2']))
         self.assertFalse([p for p in self.h.run_state()['verification_proofs'].values() if p.get('phase') == 'RED'])
         from workflow_lib.recovery import attach
@@ -99,7 +99,7 @@ class RedTimeCoverage(unittest.TestCase):
         token = self.retry_with_new_failing_target(change_runner=True)
         with self.assertRaises(WorkflowError) as caught:
             self.red(token, ('test_target.py', 'test_digits.py'), ('test_target', 'test_digits'))
-        self.assertEqual((caught.exception.details.get('reason'), caught.exception.details.get('behavior_ids')),
+        self.assertEqual((caught.exception.details.get('reason'), caught.exception.details.get('behaviors')),
                          ('BEHAVIOR_RED_MISSING', ['B1']))
 
 

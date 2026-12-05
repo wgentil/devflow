@@ -79,7 +79,7 @@ EXTRA_APPROVALS: dict[str, frozenset[str]] = {
     'effect-limits-extension-approval': frozenset({'EFFECT_BLOCKED', 'EFFECT_POLICY_BLOCKED'}),
 }
 APPROVAL_KINDS = {'limit-override-approval': 'limit-override', 'amend-item-approval': 'amend-item',
-                  'gate-change-approval': 'gate-change'}
+                  'gate-change-approval': 'gate-change', 'red-evidence-decision': 'red-evidence-decision'}
 # Human decisions the registry has that the AUT-10 list does not. Governing-document content approval belongs to the
 # specification-approval family. The others cannot occur in a clean acceptance run, so they never pass silently.
 SPEC_FAMILY = {'document-approval': frozenset({'DOCUMENT_APPROVAL_REQUIRED'})}
@@ -525,7 +525,7 @@ DECISION_COMMANDS = {
     'waiver-provenance': (('run', 'waive-finding'),), 'waiver-independence': (('run', 'waive-finding'),),
     'waiver-severity': (('run', 'waive-finding'),), 'protected-change-approval': (('build', 'test-change', 'approve'),),
     'limit-override-approval': (('run', 'approve'),), 'amend-item-approval': (('run', 'approve'),),
-    'gate-change-approval': (('run', 'approve'),),
+    'gate-change-approval': (('run', 'approve'),), 'red-evidence-decision': (('run', 'approve'),),
     'effect-limits-extension-approval': (('enforcement', 'extend-effects'),),
     'protection-inventory-approval': (('enforcement', 'protect-inventory'),),
     'effect-limits-approval': (('enforcement', 'configure-effects'),), 'reviewer-question-answer': (('enforcement', 'answer'),)}
@@ -1031,9 +1031,9 @@ def journal_records(root: Path, run_id: str) -> list:
         record = request.get('record') if isinstance(request.get('record'), dict) else {}
         ours = request.get('run_id') == run_id
 
-        def add(decision, subject, item=None):
+        def add(decision, subject, item=None, **extra):
             out.append({'kind': decision, 'subject': str(subject), 'item': item or '(run)',
-                        'seq': event.get('sequence'), 'op': event.get('operation_id')})
+                        'seq': event.get('sequence'), 'op': event.get('operation_id'), **extra})
         if kind == 'spec.approved':
             approval = payload.get('approval') or {}
             if approval.get('confirmed') is True and approval.get('content_hash') and _authority(approval, provenance=False):
@@ -1082,7 +1082,15 @@ def journal_records(root: Path, run_id: str) -> list:
             approval = payload.get('approval') or {}
             subject = approval.get('subject') if isinstance(approval.get('subject'), dict) else {}
             decision = {v: k for k, v in APPROVAL_KINDS.items()}.get(approval.get('kind'))
-            if decision and _authority(approval):
+            if decision == 'red-evidence-decision' and _authority(approval):
+                # Task 27i (ruling IA2): the person's red-evidence decision for a behavior, disclosed in the report; it
+                # stays outside the AUT-10 list, so the run fails.
+                choice = subject.get('choice')
+                add(decision, subject.get('behavior_id') or digest_of(subject), subject.get('item_id'), choice=choice,
+                    disclosure=('accepted without RED: ' if choice == 'accept-without-red' else 'red-evidence decision ('
+                                + str(choice) + '): ') + 'behavior ' + str(subject.get('behavior_id')) + ' of '
+                               + str(subject.get('item_id')) + ' (targets ' + ', '.join(str(t) for t in subject.get('target_ids') or []) + ')')
+            elif decision and _authority(approval):
                 add(decision, subject.get('limit') or digest_of(subject), subject.get('item_id') if decision == 'amend-item-approval' else None)
         elif kind == 'domain.enforcement.answer' and ours:
             question = (run.get('clarifications') or {}).get(record.get('id')) or {}
@@ -1298,8 +1306,12 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
         stops.append(entry)
         per_item['(run)'] = per_item.get('(run)', 0) + 1
     for found in records:  # every validly authorized decision counts once, under its own item
-        stops.append({'class': 'human-approval', 'decision': found['kind'], 'evidence': 'derived-from-record', 'subject': found['subject'],
-                      'reason_code': None, 'operation_id': found['op'], 'source': 'journal', 'work_item': found['item'], 'ts': found['at']})
+        entry = {'class': 'human-approval', 'decision': found['kind'], 'evidence': 'derived-from-record', 'subject': found['subject'],
+                 'reason_code': None, 'operation_id': found['op'], 'source': 'journal', 'work_item': found['item'], 'ts': found['at']}
+        if found['kind'] in OUTSIDE_SPEC_LIST:  # task 27i (IA2): disclosed, and never a pass
+            entry.update(outside_spec_list=True, **({'disclosure': found['disclosure']} if found.get('disclosure') else {}))
+            outside.append(entry)
+        stops.append(entry)
         per_item[found['item']] = per_item.get(found['item'], 0) + 1
     delivered = _delivered(sequence)
     if not delivered:  # task 27h (M4-F3): the journal's delivery record when its offload row was lost

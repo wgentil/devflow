@@ -26,7 +26,7 @@ DECISIONS = frozenset({'specification-approval', 'reviewer-authorization', 'exte
                        'repair-limit-reached', 'gate-change-approval', 'effect-limits-extension-approval',
                        'red-evidence-decision', 'worker-stop-attestation', 'host-environment-decision'})
 APPROVAL_DECISIONS = {'limit-override': 'limit-override-approval', 'amend-item': 'amend-item-approval',
-                      'gate-change': 'gate-change-approval'}
+                      'gate-change': 'gate-change-approval', 'red-evidence-decision': 'red-evidence-decision'}
 ACTOR_NEEDS = ('your own actor id (the id this agent records for itself), for example the id this session '
                'already uses; do not ask a person for it')
 PLACEHOLDERS = {'<root>': 'root', '<run-id>': 'run_id', '<item-id>': 'item_id', '<binding-id>': 'binding_id',
@@ -468,6 +468,24 @@ def _attach_binding(details, context):
 
 def _test_integrity(details, context):
     ctx = _Ctx(context)
+    if details.get('reason') == 'BEHAVIOR_RED_MISSING':
+        # Task 27i (ruling IA2): a placeholder made a behavior pass at RED, so no GREEN can show that behavior was fixed.
+        behaviors = ', '.join(str(b) for b in details.get('behaviors') or []) or 'some behaviors'
+        targets = ', '.join(str(t) for t in details.get('targets') or []) or 'their targets'
+        token = details.get('attempt_id') if isinstance(details.get('attempt_id'), str) else ctx.attempt_id
+        argv = ['build', 'verify', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', token, '--phase', 'red',
+                '--argv-json', '<test-argv.json>', '--test-path', '<test-path>', '--target-id', '<target-id>',
+                '--operation-id', ctx.op('red', 'coverage')]
+        return [command(argv, {'--argv-json': {'schema': 'verify-argv', 'item_id': ctx.item_id},
+                               '--test-path': {'from': 'the approved item contract'},
+                               '--target-id': {'from': 'the approved item contract'}},
+                        note='Nothing was recorded: no target of ' + behaviors + ' (' + targets + ') failed by assertion in this '
+                             'RED or in a retained RED whose test files and runner are unchanged. Fix the placeholder so each '
+                             'behavior fails before the fix (stub-first), then record RED again before any GREEN. Never weaken '
+                             'a test to make it fail.'),
+                red_decision_entry(ctx, {**details, 'target_ids': details.get('targets')},
+                                   'If no honest RED can show ' + behaviors + ', the person decides.',
+                                   [str(b) for b in details.get('behaviors') or []])]
     if details.get('integrity') == 'locked-inputs':
         approve = ['build', 'test-change', 'approve', '--root', ctx.root, '--run-id', ctx.run_id, '--proposal-id', '<proposal-id>',
                    '--confirm-hash', '<confirm-hash>', '--actor-id', '<approving-human>']
@@ -517,8 +535,8 @@ def _test_integrity(details, context):
     if details.get('requested_targets_passing') is True and isinstance(refused, str) and refused:
         # Task 27g (ruling BX2, amends N1): the requested targets already pass on the unchanged implementation, so no RED
         # of this attempt can fail honestly. The person decides; never a RED step.
-        return [human('red-evidence-decision', ['run', 'status', '--root', ctx.root, '--run-id', ctx.run_id],
-                      note='The reviewer-requested lineage does not apply: ' + refused + ' The GREEN capture shows every '
+        return [red_decision_entry(ctx, details,
+                      'The reviewer-requested lineage does not apply: ' + refused + ' The GREEN capture shows every '
                            'requested target already passing on an implementation unchanged since the prior passed GREEN, so '
                            'no RED of this attempt can fail first. The person decides how to continue (for example redoing the '
                            'item in a new run whose regression test is proved RED before the fix, or stopping). Never remove '
@@ -1106,6 +1124,13 @@ def _contract_blocked(details, context):
     """Task 27e: the {run_id, record} envelope is cured by the same command with the bare record; other refusals keep
     the catalog."""
     ctx = _Ctx(context)
+    if details.get('reason') == 'RED_EVIDENCE_DECISION_REQUIRED':
+        # Task 27i (ruling IA2): folding a behavior no RED covers into another is the same decision as accepting it.
+        behaviors = [str(b) for b in details.get('behavior_ids') or []]
+        return [red_decision_entry(ctx, details, 'The contract folds ' + (', '.join(behaviors) or 'a behavior') + ' into another '
+                                   'behavior, and no RED of the item shows its targets failing by assertion. Record the '
+                                   'person\'s red-evidence decision (choice restructure) for each, then record the contract again.',
+                                   behaviors)]
     if details.get('reason') == 'ENVELOPE_NOT_EXPECTED':
         if ctx.argv and _words_of(ctx.argv)[:2] == ['review', 'contract']:
             again = [str(a) for a in ctx.argv]
@@ -1120,6 +1145,8 @@ def _contract_blocked(details, context):
 
 
 _contract_blocked.scope, _contract_blocked.ids, _contract_blocked.invariant = 'review', (), False  # the catalog entry's
+# Task 27i (ruling IA2): the contract-merge refusal names its item, behaviors and targets.
+_contract_blocked.ids = ('item_id', 'behavior_id', 'behavior_ids', 'target_ids')
 
 
 def _words_of(argv):
@@ -1357,6 +1384,23 @@ _native_home_changed.scope, _native_home_changed.ids, _native_home_changed.invar
 _native_unavailable.scope, _native_unavailable.ids, _native_unavailable.invariant = 'native', (), False  # the catalog entry's
 
 
+def red_decision_entry(ctx, details, note, behaviors=None):
+    """Task 27i (ruling IA2): the person's red-evidence decision, recorded with `run approve` (kind red-evidence-decision)
+    for one named behavior. It stays a failing stop outside the AUT-10 list."""
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) and details['item_id'] else ctx.item_id or '<item-id>'
+    behavior = details.get('behavior_id') if isinstance(details.get('behavior_id'), str) and details['behavior_id'] else (
+        (behaviors or [None])[0] or '<behavior-id>')
+    targets = [str(t) for t in details.get('target_ids') or [] if isinstance(t, str)] or ['<target-id>']
+    subject = {'run_id': ctx.run_id, 'item_id': item, 'behavior_id': behavior, 'target_ids': targets,
+               'choice': '<stop|new-run|restructure|accept-without-red>'}
+    return human('red-evidence-decision', ['run', 'approve', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<approval.json>'],
+                 inputs={'--input': {'schema': 'human-approval', 'kind': 'red-evidence-decision', 'subject': subject,
+                                     'needs': ['the person\'s choice', 'actor_id', "provenance {kind: 'user-message', ref}"]}},
+                 note=note + ' Record the person\'s choice with `run approve` (kind red-evidence-decision): stop, new-run, '
+                             'restructure (fold the behavior into one with RED evidence) or accept-without-red (the test review '
+                             'then cites it as red_exemption, disclosed as "accepted without RED"; the run still fails AUT-10).')
+
+
 def _red_evidence_unavailable(details, context):
     """Task 27f G2 side defect 1, round 1 (review F2): no RED shows a behaviour's target failing. The refusal comes at the
     test review, after the attempt's GREEN, so the fix is already in the source: a new regression test passes there and
@@ -1376,7 +1420,7 @@ def _red_evidence_unavailable(details, context):
              'how to continue, for example redoing the item in a new run whose regression test is written in a new test '
              'file and proved RED before the fix, or stopping. Never remove implementation to manufacture a RED. For the '
              'next review-driven fix: put its regression test in a new test file (`build extend-tests`) before fixing.')
-    return [human('red-evidence-decision', ['run', 'status', '--root', ctx.root, '--run-id', ctx.run_id], note=why)]
+    return [red_decision_entry(ctx, details, why)]
 
 
 def _prior_attempt_not_passed(details, ctx):

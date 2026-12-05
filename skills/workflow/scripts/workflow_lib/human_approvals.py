@@ -8,7 +8,11 @@ from copy import deepcopy
 from .document_units import digest
 from .store import WorkflowError
 
-KINDS = ('limit-override', 'amend-item', 'gate-change')
+KINDS = ('limit-override', 'amend-item', 'gate-change', 'red-evidence-decision')
+# Task 27i (ruling IA2): the person's red-evidence decision for one behavior of an item. It stays a failing stop outside
+# the AUT-10 list; only accept-without-red lets a test review accept that behavior, disclosed as "accepted without RED".
+RED_CHOICES = ('stop', 'new-run', 'restructure', 'accept-without-red')
+RED_SUBJECT = frozenset({'run_id', 'item_id', 'behavior_id', 'target_ids', 'choice'})
 # Kinds whose refusal prints the exact subject, so the person approves what the recovery names.
 SHOWN_SUBJECT = ('amend-item', 'gate-change')
 MESSAGE = 'A human approval with user-message provenance is required; agents cannot approve themselves.'
@@ -40,6 +44,17 @@ def _check_subject(run, kind, subject):
             raise _invalid(kind, subject, 'SUBJECT_INVALID',
                            'Supply subject {run_id: <this run>, old_config_hash: <current hardening_config_hash>, '
                            'new_config_hash: <the hash harden configure reported>}.')
+        return
+    if kind == 'red-evidence-decision':
+        items = {i.get('id') for i in (run.get('plan') or {}).get('work_items', []) if isinstance(i, dict)}
+        targets = subject.get('target_ids')
+        if (set(subject) != RED_SUBJECT or subject.get('run_id') != run.get('id') or subject.get('item_id') not in items
+                or not isinstance(subject.get('behavior_id'), str) or not subject['behavior_id']
+                or not isinstance(targets, list) or not all(isinstance(t, str) and t for t in targets)
+                or subject.get('choice') not in RED_CHOICES):
+            raise _invalid(kind, subject, 'SUBJECT_INVALID',
+                           'Supply subject {run_id: <this run>, item_id, behavior_id, target_ids: [the behavior\'s targets], '
+                           'choice: one of ' + ', '.join(RED_CHOICES) + '}.')
         return
     if kind != 'limit-override':
         return
@@ -73,6 +88,17 @@ def record_human_approval(run: dict, record: dict) -> dict:
     updated.setdefault('human_approvals', {})[approval_key(kind, subject)] = {
         'kind': kind, 'subject': deepcopy(subject), 'actor_id': actor, 'provenance': deepcopy(record['provenance'])}
     return updated
+
+
+def red_evidence_decision(run: dict, item_id: str, behavior_id: str, choices=('accept-without-red',)):
+    """Task 27i (ruling IA2): (approval key, record) of the person's recorded red-evidence decision for this behavior with
+    one of ``choices``, or None."""
+    for key, found in (run.get('human_approvals') or {}).items():
+        subject = found.get('subject') if isinstance(found, dict) and isinstance(found.get('subject'), dict) else {}
+        if (found.get('kind') == 'red-evidence-decision' and subject.get('item_id') == item_id
+                and subject.get('behavior_id') == behavior_id and subject.get('choice') in choices):
+            return key, found
+    return None
 
 
 def require_human_approval(run: dict, kind: str, subject: dict) -> dict:

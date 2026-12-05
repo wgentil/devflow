@@ -198,6 +198,42 @@ def contract_admission(subject, record):
         raise WorkflowError('IMPLEMENTATION_CONTRACT_BLOCKED',
                             '`review contract --input` takes the bare contract record; the CLI adds run_id. Remove the '
                             'run_id/record wrapping.', {'reason': 'ENVELOPE_NOT_EXPECTED', 'unexpected_fields': sorted(record)})
+    folded_without_red(subject, record)
+
+
+def folded_without_red(subject, record):
+    """Task 27i (ruling IA2): the contract-merge route. Folding a prior behavior into others (its targets all named by
+    the new contract's behaviors) when no RED of the item shows any of its targets failing by assertion is the same
+    decision as accepting it without RED, so it needs the person's recorded red-evidence decision (choice restructure or
+    accept-without-red). Fresh calls only; the reducer and replay are unchanged."""
+    from .human_approvals import red_evidence_decision
+    from .test_challenges import _fails
+    scope = record.get('scope') if isinstance(record, dict) else None
+    item_id = scope.get('item_id') if isinstance(scope, dict) else None
+    prior = (subject.get('implementation_contracts') or {}).get(scope_key(scope)) if item_id else None
+    behaviors = record.get('behaviors')
+    if not isinstance(prior, dict) or not isinstance(behaviors, list):
+        return
+    kept = {b.get('id') for b in behaviors if isinstance(b, dict)}
+    named = {t for b in behaviors if isinstance(b, dict) for t in (b.get('target_ids') or []) if isinstance(t, str)}
+    reds = [p for p in (subject.get('verification_proofs') or {}).values() if p.get('phase') == 'RED' and p.get('item_id') == item_id
+            and p.get('passed') is True]
+    missing, targets = [], set()
+    for old in prior.get('behaviors') or []:
+        old_targets = [t for t in (old.get('target_ids') or []) if isinstance(t, str)] if isinstance(old, dict) else []
+        if (not old_targets or old.get('id') in kept or not set(old_targets) <= named
+                or any(_fails(p, old_targets) for p in reds)
+                or red_evidence_decision(subject, item_id, old.get('id'), ('restructure', 'accept-without-red'))):
+            continue
+        missing.append(str(old.get('id')))
+        targets |= set(old_targets)
+    if missing:
+        raise WorkflowError('IMPLEMENTATION_CONTRACT_BLOCKED', 'The contract folds behavior ' + ', '.join(missing) + ' into another, '
+                            'and no RED of the item shows its targets failing by assertion: that is the person\'s '
+                            'red-evidence decision. Record it with `run approve` (kind red-evidence-decision, choice '
+                            'restructure), then record the contract again.',
+                            {'reason': 'RED_EVIDENCE_DECISION_REQUIRED', 'item_id': item_id, 'behavior_ids': missing,
+                             'behavior_id': missing[0], 'target_ids': sorted(targets)})
 
 
 def contract_advisories(subject, record, context):

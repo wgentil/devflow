@@ -693,6 +693,19 @@ def capture_evidence(root: Path, run_id: str, token: str, phase: str, command: l
             if (not all(t in integrity['outcomes'] and integrity['outcomes'][t] in {'failed', 'passed'} for t in target_ids)
                     or not any(integrity['outcomes'].get(t) == 'failed' and integrity['classification'].get(t) == 'assertion' for t in target_ids)):
                 raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'Target assertion phase is not substantiated by this report.', {'item_id': item_id})
+            from .test_challenges import uncovered_at_red  # task 27i (ruling IA2): every behavior needs its own RED
+            uncovered = uncovered_at_red(run, item_id, token, integrity, runner)
+            if uncovered:
+                ids = [str(b.get('id')) for b in uncovered]
+                targets = sorted({t for b in uncovered for t in b.get('target_ids') or [] if isinstance(t, str)})
+                raise WorkflowError('TEST_INTEGRITY_BLOCKED', 'No target of behavior ' + ', '.join(ids) + ' failed by assertion in '
+                                    'this RED or in a retained RED whose test files and runner are unchanged; nothing was '
+                                    'recorded. Fix the placeholder so each behavior fails before the fix, then record RED again '
+                                    'before any GREEN.',
+                                    {'reason': 'BEHAVIOR_RED_MISSING', 'item_id': item_id, 'behaviors': ids,
+                                     'targets': targets, 'attempt_id': token,
+                                     'blocker_ids': ['test-integrity:behavior-red-missing', 'item:' + item_id,
+                                                     *('behavior:' + b for b in ids)]})
         else:
             sources = [p for p in run.get('verification_proofs', {}).values() if p.get('phase') == 'RED'
                        and p.get('token') == token and p.get('integrity', {}).get('contract') == integrity_contract]

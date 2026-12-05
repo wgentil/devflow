@@ -216,6 +216,8 @@ def prepare_review(run: dict, role: str, repo_heads: dict,
         if location and any((p.get('red_source') or {}).get('lineage') for p in run.get('verification_proofs', {}).values()):
             from .requested_lineage import recheck_lineage_greens
             recheck_lineage_greens(run, item_id, location)
+        from .test_challenges import package_red_guard  # task 27i (ruling IA2): the RED-time coverage check, again
+        package_red_guard(run, item_id)
     if prior_findings is not None:
         if not isinstance(prior_findings,list):raise ValueError('prior findings must be an array of finding objects with unique IDs.')
         seen=set()

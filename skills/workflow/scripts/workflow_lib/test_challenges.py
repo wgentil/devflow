@@ -257,10 +257,11 @@ def validate_test_quality(subject:dict,package:dict,report:dict)->dict:
              and row.get('oracle_rationale') and authority.issubset(set(row.get('authority_refs',[]))), 'Do not copy expected values from implementation output.',
              field=at+'.oracle_kind',rule='oracle_kind from the allowed list, an oracle_rationale, and every authority_ref of the behavior')
         assertions=row.get('assertions',[]);alternatives=row.get('incorrect_behaviors',[])
-        _honest_no_red(subject,contract,behavior,row,at,alternatives)
+        exemption=_red_exemption(subject,contract,behavior,row,at,assertions) if row.get('red_exemption') is not None else None
+        if exemption is None:_honest_no_red(subject,contract,behavior,row,at,alternatives)
         need(isinstance(assertions,list) and assertions and all(isinstance(a,dict) and a.get('target_id') and a.get('input_path') and a.get('assertion_ref') for a in assertions), 'Map authority to actual assertion locations and targets.',
              field=at+'.assertions',rule='a nonempty array of {target_id, input_path, assertion_ref}')
-        need(isinstance(alternatives,list) and alternatives and all(a.get('text') and a.get('failure_relevance') for a in alternatives),'Identify plausible wrong behaviors and why the assertion detects them.',
+        need(isinstance(alternatives,list) and (exemption or alternatives) and all(a.get('text') and a.get('failure_relevance') for a in alternatives),'Identify plausible wrong behaviors and why the assertion detects them.',
              field=at+'.incorrect_behaviors',rule='a nonempty array, each with text and failure_relevance')
         unverified,sources=unverified_targets(subject,contract)
         if unverified:  # task 27e (AV1, M6): the contract, not this report, breaks the coverage and GREEN rules below
@@ -311,9 +312,12 @@ def validate_test_quality(subject:dict,package:dict,report:dict)->dict:
                 challenge=subject.get('test_challenges',{}).get(challenge_id,{})
                 need(challenge.get('detected') is True and challenge.get('user_source_unchanged') is True,'Surviving relevant wrong behavior prevents a pass.',
                      field=wrong+'.challenge_ids',rule='each cited challenge detected the wrong behavior with user source unchanged')
-        accepted[(str(key(row)[0])+':'+row['id'])]={'authority_refs':sorted(authority),'assertion_targets':[a['target_id'] for a in assertions]}
+        accepted[(str(key(row)[0])+':'+row['id'])]={'authority_refs':sorted(authority),'assertion_targets':[a['target_id'] for a in assertions],
+            **({'evidence':'accepted without RED','red_exemption':exemption} if exemption else {})}
     return {'passed':True,'behaviors':accepted,'contract_binding':quality['contract_binding'],'limitations':quality['limitations'],
-            **({'carried_behaviors':sorted(str(key(b)[0])+':'+str(key(b)[1]) for b in carried_rows)} if carried_rows else {})}
+            **({'carried_behaviors':sorted(str(key(b)[0])+':'+str(key(b)[1]) for b in carried_rows)} if carried_rows else {}),
+            **({'red_exemptions':{k:v['red_exemption'] for k,v in accepted.items() if v.get('red_exemption')}}
+               if any(v.get('red_exemption') for v in accepted.values()) else {})}
 
 
 def carried_behavior_keys(subject,scope):
@@ -332,6 +336,103 @@ def carried_behavior_keys(subject,scope):
             if isinstance(b,dict)}
 
 
+def _current_green(subject,item_id):
+    """The latest passed, fresh GREEN of the item's current attempt, or None."""
+    attempts=subject.get('items',{}).get(item_id,{}).get('attempts',[])
+    token=attempts[-1].get('token') if attempts else None
+    greens=[p for p in subject.get('verification_proofs',{}).values() if p.get('item_id')==item_id and p.get('token')==token
+            and p.get('phase')=='GREEN' and p.get('passed') is True and p.get('fresh') is not False]
+    return greens[-1] if greens else None
+
+
+def _red_exemption(subject,contract,behavior,row,at,assertions):
+    """Task 27i (ruling IA2): a behavior accepted without RED. Only with the person's recorded red-evidence decision
+    (choice accept-without-red) for this item, behavior and targets, only while no RED qualifies for the behavior's targets
+    under the item's current GREEN, and only when every target passes in that GREEN. Never a RED-proven behavior."""
+    from .human_approvals import red_evidence_decision
+    field=at+'.red_exemption'
+    item_id=contract['scope'].get('item_id')
+    targets=[t for t in behavior.get('target_ids',[]) if isinstance(t,str)]
+    found=red_evidence_decision(subject,item_id,behavior['id']) if item_id else None
+    need(found is not None and found[0]==row.get('red_exemption')
+         and sorted(found[1]['subject'].get('target_ids') or [])==sorted(targets),
+         'A red_exemption cites the person\'s recorded red-evidence decision for this behavior.',
+         field=field,rule='the approval key `run approve` returned for kind red-evidence-decision, choice accept-without-red, '
+                          'this item, behavior and targets')
+    green=_current_green(subject,item_id)
+    verification=(green or {}).get('integrity',{}).get('contract',{})
+    need(green is not None and targets and all((green.get('integrity',{}).get('outcomes') or {}).get(t)=='passed' for t in targets),
+         'An exempted behavior still passes in the current GREEN.',field=field,rule="every target passes in the item's current GREEN")
+    need(all(a['target_id'] in verification.get('targets',[]) and a['input_path'] in verification.get('input_hashes',{}) for a in assertions),
+         'Assertions must exist in the executed locked verifier inputs.',field=at+'.assertions',
+         rule="each target_id and input_path must be in the GREEN's verification contract")
+    qualifying,_=red_evidence(subject,green,targets)
+    need(not qualifying,'A RED shows this behavior; cite it instead of the exemption.',field=field,
+         rule='cite a RED in which a cited target failed by assertion: '+', '.join(qualifying))
+    return found[0]
+
+
+def _retained_covers(subject,item_id,token,current,runner,proof,targets):
+    """Task 27i (ruling IA2): ``proof`` is a valid retained RED (task 27f G2, option A) for a RED being recorded under
+    ``current``: a passed, fresh, versioned RED of an earlier attempt of this item whose bound test files and runner are
+    byte-identical (``contract_additions``, the runner binary), in which a target failed by assertion."""
+    from .requested_lineage import contract_additions
+    tokens=[a.get('token') for a in subject.get('items',{}).get(item_id,{}).get('attempts',[])]
+    integrity=proof.get('integrity') if isinstance(proof.get('integrity'),dict) else {}
+    if (proof.get('phase')!='RED' or proof.get('item_id')!=item_id or proof.get('passed') is not True or proof.get('fresh') is False
+            or proof.get('token')==token or proof.get('token') not in tokens or not isinstance(integrity.get('contract'),dict)):
+        return False
+    try:
+        contract_additions(integrity['contract'],current)
+    except WorkflowError:
+        return False
+    if isinstance(proof.get('runner'),dict) and isinstance(runner,dict) and proof['runner'].get('sha256')!=runner.get('sha256'):
+        return False
+    return _fails(proof,targets)
+
+
+def uncovered_at_red(subject,item_id,token,integrity,runner):
+    """Task 27i (ruling IA2): the behaviors of the item's implementation contract, among those whose targets this RED
+    runs, that are covered neither by this RED (a target failed by assertion) nor by a valid retained RED, nor by the
+    person's recorded accept-without-red decision."""
+    from .human_approvals import red_evidence_decision
+    contract=(subject.get('implementation_contracts') or {}).get('item:'+item_id)
+    if not isinstance(contract,dict):return []
+    current=(integrity or {}).get('contract') or {}
+    ran=set(current.get('targets') or [])
+    missing=[]
+    for behavior in contract.get('behaviors') or []:
+        targets=[t for t in (behavior.get('target_ids') or []) if isinstance(t,str)] if isinstance(behavior,dict) else []
+        if not targets or not set(targets)&ran or _fails({'integrity':integrity},targets):continue
+        if red_evidence_decision(subject,item_id,behavior.get('id')):continue
+        if any(_retained_covers(subject,item_id,token,current,runner,p,targets) for p in subject.get('verification_proofs',{}).values()):
+            continue
+        missing.append(behavior)
+    return missing
+
+
+def package_red_guard(subject,item_id):
+    """Task 27i (ruling IA2): the same check at package time, before any reviewer runs: every behavior whose targets the
+    item's current GREEN runs has a qualifying RED (its own pair's or a retained one), unless the person recorded an
+    accept-without-red decision for it."""
+    from .human_approvals import red_evidence_decision
+    contract=(subject.get('implementation_contracts') or {}).get('item:'+item_id)
+    green=_current_green(subject,item_id)
+    if not isinstance(contract,dict) or green is None:return
+    ran=set(((green.get('integrity') or {}).get('contract') or {}).get('targets') or [])
+    for behavior in contract.get('behaviors') or []:
+        targets=[t for t in (behavior.get('target_ids') or []) if isinstance(t,str)] if isinstance(behavior,dict) else []
+        if not targets or not set(targets)&ran or red_evidence_decision(subject,item_id,behavior.get('id')):continue
+        qualifying,refused=red_evidence(subject,green,targets)
+        if not qualifying:
+            raise WorkflowError('TEST_QUALITY_BLOCKED','No RED shows a target of behaviour '+str(behavior.get('id'))+' failing by '
+                'assertion: not the current attempt\'s RED and no retained RED whose bound test files and runner are unchanged. '
+                'No reviewer can supply it, so no package is prepared; the person decides.',
+                {'field':'package','rule':'every contract behavior has RED evidence','perspective':'test',
+                 'reason':'RED_EVIDENCE_UNAVAILABLE','item_id':item_id,'behavior_id':behavior.get('id'),'target_ids':targets,
+                 'refused_reds':{str(k):v for k,v in sorted(refused.items(),key=lambda kv:str(kv[0]))}})
+
+
 def _honest_no_red(subject,contract,behavior,row,at,alternatives):
     """Task 27i (W8 test-3/test-4, ruling IA7): a reviewer who honestly reports that a behavior has no RED (an empty
     incorrect_behaviors list, or a wrong behavior with no red_proof_id) is answered from the evidence: when no RED
@@ -344,11 +445,7 @@ def _honest_no_red(subject,contract,behavior,row,at,alternatives):
     if not targets or not item_id:return
     proofs=subject.get('verification_proofs',{})
     cited=next((proofs.get(a.get('green_proof_id')) for a in entries if isinstance(a,dict) and proofs.get(a.get('green_proof_id'))),None)
-    attempts=subject.get('items',{}).get(item_id,{}).get('attempts',[])
-    token=attempts[-1].get('token') if attempts else None
-    greens=[p for p in proofs.values() if p.get('item_id')==item_id and p.get('token')==token and p.get('phase')=='GREEN'
-            and p.get('passed') is True and p.get('fresh') is not False]
-    green=cited or (greens[-1] if greens else None)
+    green=cited or _current_green(subject,item_id)
     if not green:return
     wrong=at+'.incorrect_behaviors'+('['+str(next(i for i,a in enumerate(entries) if not (isinstance(a,dict) and a.get('red_proof_id'))))+']' if entries else '')
     _no_red_evidence(subject,green,row,targets,wrong,{},{})
