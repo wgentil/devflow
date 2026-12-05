@@ -823,6 +823,15 @@ def _attempt_active(details, context):
     ctx = _Ctx(context)
     item = details.get('item_id') if isinstance(details.get('item_id'), str) and details['item_id'] else 'the active item'
     mode = ' ' + details['mode'] if isinstance(details.get('mode'), str) and details['mode'] else ''
+    if details.get('command') == 'amend-item':
+        # Task 27i (M5-F2): an amendment replaces the plan item, so it waits for no active attempt.
+        return [command(['run', 'abandon', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', token,
+                         '--operation-id', ctx.op('abandon', item)], {}, then=ctx.rerun(),
+                        note=f'Attempt {token} of {item}{mode} is active; an item amendment needs none. Abandon it, then '
+                             'amend again. Abandoning a reviewer-requested retry ends its lineage (the passed attempt must '
+                             'stay the one before the active retry), and the amendment changes the item hash every RED '
+                             'binds: a reviewer-requested test is declared with `build extend-tests` on the open retry '
+                             'instead.')]
     result = ['run', 'result', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', token, '--result', '<result.json>',
               '--operation-id', ctx.op('result', item)]
     if details.get('command') == 'retry':  # a retry follows a recorded result: record this attempt's, then retry
@@ -1370,6 +1379,34 @@ def _red_evidence_unavailable(details, context):
     return [human('red-evidence-decision', ['run', 'status', '--root', ctx.root, '--run-id', ctx.run_id], note=why)]
 
 
+def _prior_attempt_not_passed(details, ctx):
+    """Task 27i (M5-F2): a reviewer-requested test pairs with the RED of the attempt just before the active one, which must
+    have passed its checks (verified, with a passing GREEN). Without an active retry, record the result and retry; when the
+    attempt before the active one did not pass (an abandoned retry in between, say), the lineage has ended."""
+    item = details.get('item_id') if isinstance(details.get('item_id'), str) else ctx.item_id or '<item-id>'
+    retry = ['run', 'retry', '--root', ctx.root, '--run-id', ctx.run_id, '--item', item, '--operation-id', ctx.op('retry', item)]
+    if not details.get('retry_active'):
+        entries = []
+        active = details.get('active_attempt')
+        if isinstance(active, str) and active:
+            entries.append(command(['run', 'result', '--root', ctx.root, '--run-id', ctx.run_id, '--attempt-id', active,
+                                    '--result', '<result.json>', '--operation-id', ctx.op('result', item)],
+                                   {'--result': {'needs': 'outcome passed with its GREEN proof id as verifier_proof_id'}},
+                                   note=f'Attempt {active} is still active. Record its result first.'))
+        entries.append(command(retry, {}, then=ctx.rerun(),
+                               note='A reviewer-requested test belongs to a retry of the attempt that passed its checks. '
+                                    'Retry ' + item + ' (after its passed attempt has a result), then declare the extension '
+                                    'again on the new attempt.'))
+        return entries
+    prior = details.get('prior_attempt') or 'the attempt before the active one'
+    status = ', '.join(str(v) for v in (details.get('prior_status'), details.get('prior_outcome')) if v) or 'not passed'
+    return [command(ctx.rerun(), {'--input': {'schema': 'test-extension', 'remove': ['requested_by_finding']}},
+                    note=f'The attempt before the active one ({prior}: {status}) did not pass its checks, so the '
+                         'reviewer-requested lineage has ended (abandoning a reviewer-requested retry ends it). Declare the '
+                         'test without requested_by_finding and prove it on this attempt with a RED that fails first; a '
+                         'test that already passes needs the person\'s red-evidence decision.')]
+
+
 def _extension_blocked(details, context):
     ctx = _Ctx(context)
     if details.get('reason') == 'EXTENSION_STALE':
@@ -1391,6 +1428,8 @@ def _extension_blocked(details, context):
                         note='A reviewer-requested test adds new test files; these already existed at the prior passed GREEN: '
                              + ', '.join(paths) + '. Remove them from input_paths (a test that changes an existing file '
                              'needs its own RED), keep the current extension\'s inputs, then run the command again.')]
+    if details.get('reason') == 'PRIOR_ATTEMPT_NOT_PASSED':
+        return _prior_attempt_not_passed(details, ctx)
     if details.get('reason') == 'UNEXPECTED_FIELDS':
         unexpected = [str(f) for f in details.get('unexpected_fields') or []]
         return [command(ctx.rerun(), {'--input': {'schema': 'test-extension', 'remove': unexpected,
@@ -1464,8 +1503,22 @@ def _argv_unbound(details, context):
            + '; under -m unittest or the shipped v2 runner a package __init__.py is also bound by a positional module, '
              'target or .py path under it. The declared argv '
              'is part of the approved plan, so only an item amendment changes it.')
-    entries = _amend_item({**details, 'code': 'argv'}, context, why)
     ctx = _Ctx(context)
+    if details.get('source') == 'extend-tests' and details.get('requested_by_finding'):
+        # Task 27i (M5-F2): a reviewer-requested extension's added files already bind as trailing argv tokens, so what is
+        # unbound is one of the item's own inputs. An item amendment changes the item hash every RED binds, which ends
+        # the reviewer-requested lineage, so it is never this recovery.
+        retry = [str(a) for a in ctx.argv] if ctx.argv and ctx.argv[:2] == ['build', 'extend-tests'] else None
+        if retry and '--operation-id' in retry[:-1]:
+            retry[retry.index('--operation-id') + 1] = ctx.op('extend-tests-bound', details.get('item_id'))
+        note = ('Name ' + (', '.join(str(p) for p in unbound) or 'the unbound paths') + ' inside a declared input that is '
+                'already an argv token of verification_command.argv (for example its runner configuration), then declare '
+                'the extension again. Do not amend the item: that changes the item hash the original RED binds and ends '
+                'the reviewer-requested lineage.')
+        if retry:
+            return [command(retry, {'--input': {'unbound_test_paths': [str(p) for p in unbound]}}, note=note)]
+        return [_extend_tests(details, context, note)]
+    entries = _amend_item({**details, 'code': 'argv'}, context, why)
     if details.get('source') == 'extend-tests' and ctx.argv and ctx.argv[:2] == ['build', 'extend-tests']:
         # The declared argv is part of the approved plan, so only an item amendment changes it (a person approves it on
         # an enforced run). The agent's own step: name the path inside a declared input that is already an argv token

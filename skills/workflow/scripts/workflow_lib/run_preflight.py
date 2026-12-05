@@ -207,8 +207,13 @@ def item_problems(data: dict, run: dict, context: dict) -> list[dict]:
                 contents[name] = (location / name).read_bytes() if location else b''
             except OSError:
                 contents[name] = b''
+        bound_argv = argv
+        if (extension or {}).get('requested_by_finding'):  # task 27i (M5-F2): the added files bind as trailing tokens
+            from .requested_lineage import requested_trailing_files
+            bound_argv = list(argv) + [name for name in requested_trailing_files(run, item, inputs)
+                                       if not name.startswith('-') and name not in argv]
         try:
-            bind_argv_inputs(argv, inputs, contents, repo=location)
+            bind_argv_inputs(bound_argv, inputs, contents, repo=location)
         except WorkflowError as exc:
             faults += 1
             problems.append(_problem('VERIFY_ARGV_UNBOUND', ref, f"Work item {item['id']}: {exc.message}", context,

@@ -140,16 +140,27 @@ def admit_extension(location,request,operation_id,actor_id=_LEGACY):
         requested_finding(subject,item['id'],request['requested_by_finding'])
         check_added_inputs(subject,item,repo,request.get('input_paths',[]))  # AP4: inputs are new since the prior GREEN
     record_extension(subject,record)
-    if not adapter.session:declared_argv_binding(repo,item,request.get('input_paths',[]))
+    if not adapter.session:
+        trailing=None
+        if 'requested_by_finding' in request:
+            from .requested_lineage import requested_trailing_files
+            trailing=requested_trailing_files(subject,item,request.get('input_paths',[]))
+        declared_argv_binding(repo,item,request.get('input_paths',[]),trailing=trailing,
+                              requested_by_finding=request.get('requested_by_finding'))
     return adapter.event('test-extension',record,operation_id)
 
 
-def declared_argv_binding(repo,item,added):
+def declared_argv_binding(repo,item,added,*,trailing=None,requested_by_finding=None):
     """Task 27d W4-F1 (AUT-4): extend-tests is where the declared argv and the full declared input set first coexist.
 
     With a declared verification_command, every input (the item's own and the extension's) must bind to its argv by the
     unchanged rule, or the extension is refused before anything is recorded. With none, the RED --argv-json is the first
-    argv and build verify checks it there. The committed-event receipt keeps its shape (REPAIR-4A), so nothing is added."""
+    argv and build verify checks it there. The committed-event receipt keeps its shape (REPAIR-4A), so nothing is added.
+
+    Task 27i (M5-F2, ruling IA4): ``trailing`` is what a reviewer-requested extension adds since the prior passed GREEN
+    (``requested_lineage.requested_trailing_files``). They bind as trailing tokens of the declared argv, exactly as the
+    GREEN argv may name them (``requested_lineage.contract_additions``). Every other input binds by the unchanged rule;
+    the plan, its item hash and the RED contract are untouched."""
     from pathlib import Path
     from .evidence import bind_argv_inputs
     paths=[name for name in item.get('verification_inputs') or [] if isinstance(name,str)]
@@ -158,6 +169,7 @@ def declared_argv_binding(repo,item,added):
     argv=declared.get('argv') if isinstance(declared,dict) else None
     if not (isinstance(argv,list) and argv and all(isinstance(a,str) for a in argv)):
         return None
+    argv=list(argv)+[name for name in trailing or [] if name in paths and not name.startswith('-') and name not in argv]
     contents={}
     for name in paths:
         try:contents[name]=(Path(repo)/name).read_bytes()
@@ -167,5 +179,6 @@ def declared_argv_binding(repo,item,added):
     except WorkflowError as exc:
         raise WorkflowError(exc.code,f"Work item {item['id']}: {exc.message} The declared verification_command.argv does not "
                             'name the extended inputs; nothing was recorded.',
-                            {**exc.details,'item_id':item['id'],'source':'extend-tests'}) from exc
+                            {**exc.details,'item_id':item['id'],'source':'extend-tests',
+                             **({'requested_by_finding':requested_by_finding} if requested_by_finding else {})}) from exc
     return None

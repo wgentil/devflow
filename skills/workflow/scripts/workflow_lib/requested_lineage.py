@@ -75,15 +75,43 @@ def prior_passed_attempt(subject: dict, item_id: str):
     """(d): the active attempt is a retry of an attempt that passed its checks. Returns (prior attempt, its GREEN proof)."""
     attempts = (subject.get('items', {}).get(item_id) or {}).get('attempts', [])
     active = subject.get('active_attempt') or {}
+    message = 'A reviewer-requested test belongs to an active retry of an attempt that passed its checks.'
     if len(attempts) < 2 or active.get('item_id') != item_id or attempts[-1].get('token') != active.get('token'):
-        blocked('A reviewer-requested test belongs to an active retry of an attempt that passed its checks.')
+        # Task 27i (M5-F2): named, so the recovery says which attempt is missing (AUT-9).
+        blocked(message, {'reason': PRIOR_ATTEMPT_NOT_PASSED, 'item_id': item_id, 'retry_active': False,
+                          **({'active_attempt': active['token']} if isinstance(active.get('token'), str) else {})})
     prior = attempts[-2]
     result = prior.get('result') if isinstance(prior.get('result'), dict) else {}
     green = subject.get('verification_proofs', {}).get(result.get('verifier_proof_id'), {})
     if (prior.get('status') != 'verified' or result.get('outcome') != 'passed' or green.get('phase') != 'GREEN'
             or green.get('passed') is not True or green.get('token') != prior.get('token')):
-        blocked('A reviewer-requested test belongs to an active retry of an attempt that passed its checks.')
+        blocked(message, {'reason': PRIOR_ATTEMPT_NOT_PASSED, 'item_id': item_id, 'retry_active': True,
+                          'active_attempt': active.get('token'), 'prior_attempt': prior.get('token'),
+                          'prior_status': prior.get('status'), 'prior_outcome': result.get('outcome')})
     return prior, green
+
+
+PRIOR_ATTEMPT_NOT_PASSED = 'PRIOR_ATTEMPT_NOT_PASSED'
+
+
+def requested_trailing_files(subject: dict, item: dict, input_paths) -> list:
+    """Task 27i (M5-F2, ruling IA4): the files a reviewer-requested extension adds, which the GREEN argv may name as
+    trailing tokens (``contract_additions``): its inputs that are neither the item's own verification inputs nor bound by
+    the prior passed GREEN, plus the requested files of a lineage GREEN already recorded for the item (so a rerun
+    preflight after the retry finds them bound too). Empty when no prior passed attempt can be read."""
+    paths = [name for name in input_paths or [] if isinstance(name, str)]
+    own = set(item.get('verification_inputs') or [])
+    found = set()
+    try:
+        _, green = prior_passed_attempt(subject, item['id'])
+        found |= set(paths) - own - green_bound_inputs(green)
+    except WorkflowError:
+        pass
+    for proof in (subject.get('verification_proofs') or {}).values():
+        source = proof.get('red_source') if isinstance(proof.get('red_source'), dict) else {}
+        if proof.get('item_id') == item['id'] and source.get('lineage') == LINEAGE:
+            found |= {name for name in source.get('requested_files') or [] if isinstance(name, str)} & set(paths)
+    return sorted(found)
 
 
 def validate_requested_extension(subject: dict, record: dict, item: dict) -> None:

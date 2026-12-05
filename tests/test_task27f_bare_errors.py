@@ -28,7 +28,7 @@ BARE_RAISES = {
     'workflow_lib/context_artifacts.py': 9, 'workflow_lib/context_checkpoints.py': 5,
     'workflow_lib/context_metrics.py': 6, 'workflow_lib/context_transport.py': 3, 'workflow_lib/delivery.py': 30,
     'workflow_lib/document_units.py': 6, 'workflow_lib/documentation.py': 9, 'workflow_lib/evidence.py': 3,
-    'workflow_lib/failure_digests.py': 2, 'workflow_lib/gate_reports.py': 3, 'workflow_lib/gates.py': 24,
+    'workflow_lib/failure_digests.py': 2, 'workflow_lib/gate_reports.py': 3, 'workflow_lib/gates.py': 23,
     'workflow_lib/git_paths.py': 5, 'workflow_lib/hardening.py': 2, 'workflow_lib/host_hook.py': 1,
     'workflow_lib/host_locators.py': 4, 'workflow_lib/host_models.py': 3, 'workflow_lib/improvement_eval.py': 1,
     'workflow_lib/ingestion.py': 4, 'workflow_lib/interactive_routing.py': 1, 'workflow_lib/issues.py': 6,

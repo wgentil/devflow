@@ -296,7 +296,8 @@ def amend_approval_subject(run: dict, item_id: str, replacement: dict) -> dict:
 
 def amend_item(run: dict, item_id: str, replacement: dict, ruling: dict) -> dict:
     if run.get("active_attempt"):
-        raise ValueError("work-item amendments require no active attempt")
+        from .runs import attempt_active_refusal  # task 27i (M5-F2): named, with a `run abandon` recovery (AUT-9)
+        raise attempt_active_refusal(run, "work-item amendments require no active attempt", command="amend-item")
     plan = run.get("plan", {})
     expected_hash = hashlib.sha256(_canonical(plan).encode()).hexdigest()
     if ruling.get("plan_hash") != expected_hash or ruling.get("spec_hash") != plan.get("spec_hash"):
