@@ -103,10 +103,12 @@ class StderrTail(unittest.TestCase):
         from workflow_lib.native_models import RPC, NativeError
         home = os.path.expanduser('~')
         noise = 'x' * 9000
+        message = (f'ERROR codex_core: {SERVER} at {home}/.codex/state token=sk-proj-abcdefghij0123456789ABCDEFGHIJ '
+                   'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJlc2lnbmF0dXJl')
+        # repr() embeds the home safely: a Windows home (C:\\Users\\...) is a bad escape inside a bare literal.
         server = ('import sys,json\n'
                   f'sys.stderr.write({noise!r} + "\\n")\n'
-                  f'sys.stderr.write("ERROR codex_core: {SERVER} at {home}/.codex/state token=sk-proj-abcdefghij0123456789ABCDEFGHIJ '
-                  'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJlc2lnbmF0dXJl\\n")\n'
+                  f'sys.stderr.write({message!r} + "\\n")\n'
                   'sys.stderr.flush()\n'
                   'v=json.loads(sys.stdin.readline())\n'
                   f'print(json.dumps({{"id":v["id"],"error":{{"code":-32000,"message":"{SERVER}"}}}}),flush=True)\n')

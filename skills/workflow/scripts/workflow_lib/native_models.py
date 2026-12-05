@@ -21,7 +21,7 @@ from .host_models import delegated_configuration
 from .host_route_controls import execution_path_capabilities, collect_claude_overrides, CLAUDE_OVERRIDES
 from .releases import PACKAGE_ROOT
 from .subprocess_env import absolute_path, find_executable, minimal_env, pick, WORKER_BASE_NAMES, WORKER_CLAUDE_NAMES, WORKER_CODEX_NAMES, WORKER_WINDOWS_NAMES
-from .process_transport import JsonLineProcess, bounded_capture, stop_tree
+from .process_transport import JsonLineProcess, STDERR_RAW, STDERR_TAIL, bounded_capture, stop_tree, stderr_tail_text
 from .native_executables import npm_shim_reading, resolve_native_argv
 
 MAX_OUTPUT=2*1024*1024
@@ -461,9 +461,6 @@ def run_bounded(argv, cwd, timeout=30, *, raw=False, env=None, input=None):
         finally:process.stdout.close();process.stderr.close()
 
 
-STDERR_TAIL = 4096  # task 27h: bytes of app-server stderr kept for a protocol refusal
-STDERR_RAW = 16384  # round 1: raw bytes kept, so a secret is redacted whole before the tail is cut
-
 
 class RPC:
     """JSON Lines Codex app-server transport; reject unsupported server requests."""
@@ -513,11 +510,11 @@ class RPC:
                 del self.stderr_tail[:-STDERR_RAW]
                 self.stderr_cut = True
     def stderr_text(self):
+        if self.transport is not None:
+            time.sleep(0.1)  # the drain thread may trail the response by a moment
+            return self.transport.stderr_text()
         self.drain_stderr()
-        text=bytes(getattr(self,'stderr_tail',b'')).decode('utf-8','replace')
-        if getattr(self,'stderr_cut',False) and '\n' in text:
-            text=text.split('\n',1)[1]  # a line cut by the raw bound may begin inside a secret: drop it
-        return text
+        return stderr_tail_text(getattr(self,'stderr_tail',b''),getattr(self,'stderr_cut',False))
     def send(self,value,deadline=None):
         deadline=deadline or time.monotonic()+20
         if self.transport is not None:
@@ -572,7 +569,7 @@ class RPC:
         while True:
             value=self.next(deadline)
             if value.get('id')==identifier and not value.get('method'):
-                if value.get('error'):raise protocol_error(value['error'],self.stderr_text() if self.transport is None else None)
+                if value.get('error'):raise protocol_error(value['error'],self.stderr_text())
                 result=value.get('result')
                 if not isinstance(result,dict):raise NativeError('unavailable','Codex response requires an object result.')
                 return result

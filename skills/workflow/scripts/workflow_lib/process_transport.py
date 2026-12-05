@@ -265,15 +265,49 @@ def bounded_capture(argv: list[str], cwd: str | Path, timeout: float, limit: int
         stop_tree(process)
 
 
+STDERR_TAIL = 4096  # task 27h: bytes of app-server stderr kept for a protocol refusal
+STDERR_RAW = 16384  # round 1: raw bytes kept, so a secret is redacted whole before the tail is cut
+
+
+def stderr_tail_text(tail, cut) -> str:
+    """The kept raw stderr bytes as text. A line cut by the raw bound may begin inside a secret, so it is dropped."""
+    text = bytes(tail).decode('utf-8', 'replace')
+    if cut and '\n' in text:
+        text = text.split('\n', 1)[1]
+    return text
+
+
 class JsonLineProcess:
     def __init__(self, argv: list[str], cwd: str | Path, limit: int, *, env: dict | None = None):
-        self.process = spawn(argv, cwd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        # Task 27h round 4 (HA4 on Windows): stderr is drained on its own thread into a bounded raw tail, so the
+        # pipe never fills and a protocol refusal can report it (redacted by the caller, as on POSIX).
+        self.process = spawn(argv, cwd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        self._stderr_tail = bytearray()
+        self._stderr_cut = False
+        self._stderr_lock = threading.Lock()
+        self._stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
+        self._stderr_thread.start()
         self.limit = limit
         self.incoming = queue.Queue(maxsize=16)
         self._closed = threading.Event()
         self._send_lock = threading.Lock()
         self._reader = threading.Thread(target=self._read, daemon=True)
         self._reader.start()
+
+    def _drain_stderr(self):
+        try:
+            while chunk := os.read(self.process.stderr.fileno(), 65536):
+                with self._stderr_lock:
+                    self._stderr_tail.extend(chunk)
+                    if len(self._stderr_tail) > STDERR_RAW:
+                        del self._stderr_tail[:-STDERR_RAW]
+                        self._stderr_cut = True
+        except (OSError, ValueError):
+            pass
+
+    def stderr_text(self) -> str:
+        with self._stderr_lock:
+            return stderr_tail_text(self._stderr_tail, self._stderr_cut)
 
     def _read(self):
         buffer = bytearray()
@@ -350,6 +384,8 @@ class JsonLineProcess:
             self.process.stdin.close()
             self.process.stdout.close()
             self._reader.join(timeout=2)
+            self._stderr_thread.join(timeout=2)
+            self.process.stderr.close()
 
     def __enter__(self):
         return self
