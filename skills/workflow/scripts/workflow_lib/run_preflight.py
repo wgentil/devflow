@@ -385,7 +385,10 @@ def protection_inventory_pending(root: Path, data: dict, run: dict) -> list[dict
     return [{**_problem('PROTECTION_INVENTORY_REQUIRED', {'repo_id': repo_id},
                         f'Repository {repo_id} has no protected inventory: the person authorizes the exact governing '
                         'inventory with enforcement protect-inventory before extend-tests, RED or GREEN.', context),
-             'severity': 'pending-human'} for repo_id in sorted(r for r in repositories if isinstance(r, str)) if repo_id not in declared]
+             'severity': 'pending-human',
+             # Task 27i (P-F1): the read-only command that prints the inventory hash the person authorizes.
+             'inventory_hash_argv': ['enforcement', 'inventory-hash', '--root', str(root), '--input', '<inventory-request.json>']}
+            for repo_id in sorted(r for r in repositories if isinstance(r, str)) if repo_id not in declared]
 
 
 def verification_command_advisories(root: Path, run: dict) -> list[dict]:

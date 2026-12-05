@@ -71,7 +71,7 @@ class Subject:
         _,subject=self.read();return self.event('observe-source',source_observation(subject),operation)
     def cli(self,*args):
         entry=Path(__file__).resolve().parents[1]/'run.py'
-        result=subprocess.run([sys.executable,str(entry),*map(str,args)],capture_output=True,text=True,timeout=120, env=minimal_env())
+        result=subprocess.run([sys.executable,'-B',str(entry),*map(str,args)],capture_output=True,text=True,timeout=120, env=minimal_env())
         if result.returncode:
             try:error=json.loads(result.stdout)
             except ValueError:error={}

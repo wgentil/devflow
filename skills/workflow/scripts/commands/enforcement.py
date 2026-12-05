@@ -21,6 +21,11 @@ def register_commands(parser):
         command.add_argument('--session',required=True)
         command.add_argument('--operation-id',required=True)
         if name in {'session-verify','session-review','session-protect-inventory','session-reconcile'}:command.add_argument('--input',required=True)
+    # Task 27i (P-F1, ruling IA5): read-only; prints the canonical protect-inventory and its hash, so a host never imports
+    # workflow_lib to compute the authorization it shows the person.
+    command = actions.add_parser('inventory-hash')
+    command.add_argument('--root', required=True)
+    command.add_argument('--input', required=True)
     for name in ('session-init', 'session-event', 'session-status'):
         command = actions.add_parser(name)
         command.add_argument('--session', required=True)
@@ -65,7 +70,31 @@ def dispatch(parsed):
         raise
 
 
+def inventory_hash(parsed):
+    """``{run_id, repo_id, paths}`` -> the inventory to send to `enforcement protect-inventory` (its paths, in the order
+    given, and the run's governing digest), its ``inventory_hash`` and the ``governing_digest`` the person's authorization
+    names. Read-only: nothing is journaled and nothing is authorized."""
+    from workflow_lib.document_units import digest
+    request = cli_json_file(parsed.input)
+    paths = request.get('paths') if isinstance(request, dict) else None
+    if (not isinstance(request, dict) or not isinstance(request.get('run_id'), str) or not isinstance(request.get('repo_id'), str)
+            or not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p for p in paths)):
+        raise WorkflowError('INVALID_INPUT', 'Supply {run_id, repo_id, paths: [repository-relative protected paths]}.',
+                            {'reason': 'INVENTORY_REQUEST_INVALID'})
+    state = read_current(Path(parsed.root), run_id=request['run_id'])
+    run = state['data'].get('runs', {}).get(request['run_id'])
+    if not run: raise WorkflowError('RUN_UNAVAILABLE', 'Known run required.')
+    if request['repo_id'] not in (run.get('repositories') or {}):
+        raise WorkflowError('INVALID_INPUT', 'repo_id must name a repository of the run.', {'reason': 'INVENTORY_REQUEST_INVALID'})
+    inventory = {'paths': list(paths), 'governing_digest': run.get('governing_digest')}
+    return {'run_id': request['run_id'], 'repo_id': request['repo_id'], 'inventory': inventory,
+            'inventory_hash': digest(inventory), 'governing_digest': run.get('governing_digest'),
+            'authorization_needs': ['approved: true', 'actor_id', 'reason', 'inventory_hash', 'governing_digest']}
+
+
 def _dispatch(parsed, holder):
+    if parsed.enforcement_command == 'inventory-hash':
+        return inventory_hash(parsed)
     if parsed.enforcement_command.startswith('session-'):
         from workflow_lib.review_sessions import initialize_session, read_session, transact_session
         path = Path(parsed.session)

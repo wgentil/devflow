@@ -61,7 +61,7 @@ def _run_gate(root: Path, run_id: str, gate_id: str, operation_id: str) -> dict:
         # The gate's env_allow values travel as data on stdin; DevFlow's own CLI runs with the trusted
         # minimal environment only, so a PYTHONPATH or LD_PRELOAD meant for the gate never loads into it.
         values = pick(validate_env_allow(list(allow))) if allow else {}
-        result = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / 'run.py'),
+        result = subprocess.run([sys.executable, '-B', str(Path(__file__).resolve().parents[1] / 'run.py'),
                                  'harden', 'gate', '--root', str(root), '--input', str(path),
                                  '--operation-id', operation_id, '--gate-env-stdin'], input=json.dumps(values),
                                 capture_output=True, text=True, encoding='utf-8', env=minimal_env())
