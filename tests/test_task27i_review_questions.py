@@ -78,21 +78,15 @@ class DeferredQuestion(unittest.TestCase):
                   'perspective': 'code'}]
         self.assertEqual(classify_stop(stop, later)['class'], 'agent-recovered')
 
-    def test_a_deferred_finding_without_a_question_is_not_this_refusal(self):
-        try:
-            self.record({'verdict': 'pass', 'findings': [finding()]})
-        except (WorkflowError, ValueError) as exc:
-            self.assertNotEqual(getattr(exc, 'details', {}).get('reason') if isinstance(exc, WorkflowError) else None,
-                                'REVIEW_FINDING_QUESTION_DEFERRED')
+    def test_a_deferred_finding_without_a_question_records(self):
+        review = self.record({'verdict': 'pass', 'findings': [finding()]})
+        self.assertEqual((review['verdict'], [f['id'] for f in review['findings']]), ('pass', ['W1-CODE-2']))
 
     def test_a_blocking_finding_may_carry_a_question(self):
         blocking = finding(severity='important', question='Which retention rule applies?')
         blocking.pop('disposition')
-        try:
-            self.record({'verdict': 'request-changes', 'findings': [blocking]})
-        except (WorkflowError, ValueError) as exc:
-            self.assertNotEqual(getattr(exc, 'details', {}).get('reason') if isinstance(exc, WorkflowError) else None,
-                                'REVIEW_FINDING_QUESTION_DEFERRED')
+        review = self.record({'verdict': 'request-changes', 'findings': [blocking]})
+        self.assertEqual(review['findings'][0]['question'], 'Which retention rule applies?')
 
     def test_ingest_still_turns_a_blocking_question_into_a_clarification(self):
         from workflow_lib.adversarial_reviews import ingest_report_findings
