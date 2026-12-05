@@ -402,7 +402,7 @@ def report_contract(role=None):
             'test_quality':{'contract_binding':'Required: adversarial_bindings.inputs.contract_hash','limitations':'Explicit array.',
                 'oracle_kind':{'allowed':list(ORACLE_KINDS),'value':'where the expected value comes from; never the implementation output'},
                 'requested_tests':'A test you ask for in a finding may be added without its own RED when the code already meets it; it comes back to your perspective: resolve the finding only when the added test covers it.',
-                'behaviors':'Every contract behavior with id/item_id, authority_refs, independently justified oracle_kind/oracle_rationale, assertions (target_id/input_path/assertion_ref), and incorrect_behaviors (text/failure_relevance/red_proof_id/green_proof_id/target_ids). Each incorrect_behaviors[].target_ids may cite only targets that this behavior\'s assertions assert. With red_evidence in the package, cite one of the behavior\'s qualifying_red_ids.'}},
+                'behaviors':'When the package lists expected_behaviors, exactly those (carried_contracts are dependency context; rows for their behaviors are accepted as carried, never as this item\'s evidence). Every contract behavior with id/item_id, authority_refs, independently justified oracle_kind/oracle_rationale, assertions (target_id/input_path/assertion_ref), and incorrect_behaviors (text/failure_relevance/red_proof_id/green_proof_id/target_ids). Each incorrect_behaviors[].target_ids may cite only targets that this behavior\'s assertions assert. With red_evidence in the package, cite one of the behavior\'s qualifying_red_ids.'}},
         'finding_lineage':{'finding_equivalences':'id, member_ids, exact finding_hashes, source_identity, same_failure (trigger/observed/expected), same_correction, reason, evidence_refs.',
             'finding_partitions':'id, canonical_id, groups covering every original member exactly once, exact finding_hashes, source_identity, reason, evidence_refs.',
             'finding_dispositions':'id, finding_id, exact finding_hash, source_identity, disposition rejected/deferred, reason, evidence_refs and approved authority_refs for rejection; no model waiver or unproved resolution.'},
@@ -482,7 +482,17 @@ def review_material(subject,scope):
     for rows in evidence.values():
         for row in rows.values():
             for red in row['qualifying_red_ids']:proofs.setdefault(red,deepcopy(subject['verification_proofs'][red]))
-    return {**({'red_evidence':evidence} if evidence else {}),'finding_index':deepcopy(subject.get('finding_index',{})),
+    # Task 27i (ruling IA7): an item package marks its dependencies' contracts as carried context and names the exact
+    # behaviors its test review maps; the validator accepts rows for carried behaviors as carried.
+    carried=[]
+    if scope.get('item_id'):
+        carried=sorted(key for key,value in contracts.items() if value.get('scope',{}).get('item_id') not in (None,scope['item_id']))
+    marking={}
+    if carried:
+        own=contracts.get('item:'+scope['item_id']) or {}
+        marking={'carried_contracts':carried,'expected_behaviors':[[scope['item_id'],b.get('id')] for b in own.get('behaviors',[])
+                                                                   if isinstance(b,dict)]}
+    return {**({'red_evidence':evidence} if evidence else {}),**marking,'finding_index':deepcopy(subject.get('finding_index',{})),
         'verification_proofs':proofs,'implementation_contracts':contracts,
         'test_extensions':{key:deepcopy(value) for key,value in subject.get('test_extensions',{}).items() if not ids or key in ids},
         'fix_rationales':{key:deepcopy(value) for key,value in subject.get('fix_rationales',{}).items()

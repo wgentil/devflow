@@ -228,6 +228,23 @@ def validate_test_quality(subject:dict,package:dict,report:dict)->dict:
          field='test_quality.contract_binding',rule='must equal the package adversarial_bindings.inputs.contract_hash')
     behaviors=quality.get('behaviors');expected={(c['scope'].get('item_id'),b['id']):(c,b) for c in contracts for b in c['behaviors']}
     def key(row):return (row.get('item_id',report.get('item_id')),row.get('id'))
+    # Task 27i (ruling IA7): an item package carries its dependencies' contracts as context (carried_contracts). A row
+    # for a carried behavior is accepted as carried, never as this item's evidence; any other difference is named.
+    carried=carried_behavior_keys(subject,scope)-set(expected)
+    rows=[b for b in behaviors if isinstance(b,dict)] if isinstance(behaviors,list) else []
+    carried_rows=[b for b in rows if key(b) in carried]
+    own_rows=[b for b in rows if key(b) not in carried]
+    if isinstance(behaviors,list) and len(rows)==len(behaviors) and (len(own_rows)!=len(expected) or {key(b) for b in own_rows}!=set(expected)):
+        named=lambda keys:sorted(str(i)+':'+str(b) for i,b in keys)
+        seen=[key(b) for b in own_rows]
+        raise WorkflowError('TEST_QUALITY_BLOCKED','Map every changed behavior to assertions. (test_quality.behaviors: exactly '
+            'one row per contract behavior of this scope)',{'field':'test_quality.behaviors','perspective':'test',
+            'rule':'exactly one row for each of '+', '.join(named(expected))+(('; rows for the carried behaviors '
+                +', '.join(named(carried))+' are accepted as carried') if carried else ''),
+            'missing_behaviors':named(set(expected)-set(seen)),
+            'unexpected_behaviors':named({k for k in seen if k not in expected}),
+            'duplicate_behaviors':named({k for k in seen if seen.count(k)>1})})
+    behaviors=own_rows if isinstance(behaviors,list) and len(rows)==len(behaviors) else behaviors
     need(isinstance(behaviors,list) and len(behaviors)==len(expected) and all(isinstance(b,dict) for b in behaviors) and {key(b) for b in behaviors}==set(expected),'Map every changed behavior to assertions.',
          field='test_quality.behaviors',rule='exactly one row per contract behavior (id, and item_id outside an item package)')
     need(isinstance(quality.get('limitations'),list),'Disclose limitations explicitly, including an empty list when none are known.',
@@ -240,6 +257,7 @@ def validate_test_quality(subject:dict,package:dict,report:dict)->dict:
              and row.get('oracle_rationale') and authority.issubset(set(row.get('authority_refs',[]))), 'Do not copy expected values from implementation output.',
              field=at+'.oracle_kind',rule='oracle_kind from the allowed list, an oracle_rationale, and every authority_ref of the behavior')
         assertions=row.get('assertions',[]);alternatives=row.get('incorrect_behaviors',[])
+        _honest_no_red(subject,contract,behavior,row,at,alternatives)
         need(isinstance(assertions,list) and assertions and all(isinstance(a,dict) and a.get('target_id') and a.get('input_path') and a.get('assertion_ref') for a in assertions), 'Map authority to actual assertion locations and targets.',
              field=at+'.assertions',rule='a nonempty array of {target_id, input_path, assertion_ref}')
         need(isinstance(alternatives,list) and alternatives and all(a.get('text') and a.get('failure_relevance') for a in alternatives),'Identify plausible wrong behaviors and why the assertion detects them.',
@@ -294,4 +312,43 @@ def validate_test_quality(subject:dict,package:dict,report:dict)->dict:
                 need(challenge.get('detected') is True and challenge.get('user_source_unchanged') is True,'Surviving relevant wrong behavior prevents a pass.',
                      field=wrong+'.challenge_ids',rule='each cited challenge detected the wrong behavior with user source unchanged')
         accepted[(str(key(row)[0])+':'+row['id'])]={'authority_refs':sorted(authority),'assertion_targets':[a['target_id'] for a in assertions]}
-    return {'passed':True,'behaviors':accepted,'contract_binding':quality['contract_binding'],'limitations':quality['limitations']}
+    return {'passed':True,'behaviors':accepted,'contract_binding':quality['contract_binding'],'limitations':quality['limitations'],
+            **({'carried_behaviors':sorted(str(key(b)[0])+':'+str(key(b)[1]) for b in carried_rows)} if carried_rows else {})}
+
+
+def carried_behavior_keys(subject,scope):
+    """Task 27i (ruling IA7): the (item_id, behavior id) pairs of the contracts an item package carries as context: those
+    of the item's dependencies, transitively. Empty outside an item scope."""
+    item_id=scope.get('item_id') if isinstance(scope,dict) else None
+    if not item_id:return set()
+    graph={i['id']:i.get('dependencies') or [] for i in subject.get('plan',{}).get('work_items',[]) if isinstance(i,dict)}
+    seen,pending=set(),list(graph.get(item_id,[]))
+    while pending:
+        dependency=pending.pop()
+        if dependency in seen or dependency==item_id:continue
+        seen.add(dependency);pending.extend(graph.get(dependency,[]))
+    contracts=subject.get('implementation_contracts',{})
+    return {(dependency,b.get('id')) for dependency in seen for b in (contracts.get('item:'+dependency) or {}).get('behaviors',[])
+            if isinstance(b,dict)}
+
+
+def _honest_no_red(subject,contract,behavior,row,at,alternatives):
+    """Task 27i (W8 test-3/test-4, ruling IA7): a reviewer who honestly reports that a behavior has no RED (an empty
+    incorrect_behaviors list, or a wrong behavior with no red_proof_id) is answered from the evidence: when no RED
+    qualifies for the behavior's targets under the item's current GREEN, RED_EVIDENCE_UNAVAILABLE (the person's
+    red-evidence decision, never a redispatch); when one does, the field refusal names it."""
+    entries=alternatives if isinstance(alternatives,list) else []
+    if entries and all(isinstance(a,dict) and a.get('red_proof_id') for a in entries):return
+    targets=[t for t in behavior.get('target_ids',[]) if isinstance(t,str)]
+    item_id=contract['scope'].get('item_id')
+    if not targets or not item_id:return
+    proofs=subject.get('verification_proofs',{})
+    cited=next((proofs.get(a.get('green_proof_id')) for a in entries if isinstance(a,dict) and proofs.get(a.get('green_proof_id'))),None)
+    attempts=subject.get('items',{}).get(item_id,{}).get('attempts',[])
+    token=attempts[-1].get('token') if attempts else None
+    greens=[p for p in proofs.values() if p.get('item_id')==item_id and p.get('token')==token and p.get('phase')=='GREEN'
+            and p.get('passed') is True and p.get('fresh') is not False]
+    green=cited or (greens[-1] if greens else None)
+    if not green:return
+    wrong=at+'.incorrect_behaviors'+('['+str(next(i for i,a in enumerate(entries) if not (isinstance(a,dict) and a.get('red_proof_id'))))+']' if entries else '')
+    _no_red_evidence(subject,green,row,targets,wrong,{},{})
