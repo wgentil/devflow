@@ -54,3 +54,59 @@ def receipt_fields(brief, ignored):
     """The fields a reviewer receipt records: the brief's id and hash, and the host-prompt disclosure when present."""
     return {'reviewer_brief': {'id': brief['id'], 'sha256': brief['sha256']},
             **({'host_prompt_ignored': dict(ignored)} if ignored else {})}
+
+
+def _unavailable(message, correction_of, reason, **details):
+    from .store import WorkflowError
+    return WorkflowError('REVIEW_CORRECTION_UNAVAILABLE', message,
+                         {'correction_of': correction_of, 'reason': reason, **details})
+
+
+def correction_note(root, run, binding, correction_of):
+    """Task 27i-3 item 5: ``{'note', 'record'}`` for a redispatch whose ``correction_of`` names the invocation of a report
+    `review record` refused on a mechanical field. DevFlow reloads that receipt's own output and revalidates it exactly as
+    `review record` does (``record_review``, which records nothing), so the field, rule and expected value are DevFlow's,
+    never relayed by the host. Anything else refuses ``REVIEW_CORRECTION_UNAVAILABLE`` (a pure input check)."""
+    import json
+    from .store import WorkflowError
+    receipt = (run.get('model_receipts') or {}).get(correction_of) if isinstance(correction_of, str) else None
+    scope = receipt.get('scope') if isinstance(receipt, dict) and isinstance(receipt.get('scope'), dict) else None
+    if scope is None:
+        raise _unavailable('correction_of names no reviewer receipt of this run.', correction_of, 'UNKNOWN_INVOCATION')
+    if any(scope.get(key) != binding.get(key) for key in ('role', 'perspective', 'package_hash', 'item_id')):
+        raise _unavailable('correction_of names a report of another role, perspective, item or package; name the refused '
+                           'report of this perspective on this package.', correction_of, 'OTHER_SCOPE')
+    from .review_report_text import receipt_report
+    try:
+        report = receipt_report(root, run, correction_of)
+    except WorkflowError as exc:
+        raise _unavailable('The receipt correction_of names holds no report to correct.', correction_of,
+                           'NO_REPORT', cause=exc.code) from exc
+    from .reviews import record_review
+    role = str(binding.get('role', '')).removesuffix('-reviewer')
+    reviewer = {'role': role, 'actor_id': scope.get('actor_id'), 'invocation_ref': receipt.get('invocation_ref'),
+                'tool_available': True, 'model_invocation_id': correction_of,
+                **({'perspective': binding['perspective']} if binding.get('perspective') else {})}
+    try:
+        record_review(run, binding.get('package_hash'), reviewer, report, control_root=root)
+    except WorkflowError as exc:
+        details = exc.details if isinstance(exc.details, dict) else {}
+        field = details.get('field')
+        if isinstance(field, list):
+            field = ', '.join(str(f) for f in field)
+        if not (isinstance(field, str) and field and 'expected' in details):
+            raise _unavailable('The earlier report was refused (' + exc.code + '), but not on a mechanical field with an '
+                               'expected value DevFlow can state.', correction_of, 'NOT_MECHANICAL', cause=exc.code) from exc
+        expected = json.dumps(details['expected'], sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+        rule = details.get('rule') if isinstance(details.get('rule'), str) else exc.message
+        note = ('\nDevFlow correction note (DevFlow\'s own record, not host text): your earlier report from this perspective '
+                'on this package (invocation ' + correction_of + ') was refused at review record (' + exc.code + ') on '
+                'the field ' + field + ': ' + rule + '. The value DevFlow requires there is ' + expected + '. Review the '
+                'package independently as before; this note corrects only that field.')
+        return {'note': note, 'record': {'of': correction_of, 'reason_code': exc.code, 'field': field,
+                                         'expected_sha256': hashlib.sha256(expected.encode('utf-8')).hexdigest()}}
+    except (ValueError, TypeError, KeyError, OSError) as exc:
+        raise _unavailable('The earlier report could not be revalidated: ' + str(exc)[:300], correction_of,
+                           'NOT_MECHANICAL') from exc
+    raise _unavailable('The earlier report records as it is: record it with --report-from-receipt instead of correcting it.',
+                       correction_of, 'REPORT_RECORDS')

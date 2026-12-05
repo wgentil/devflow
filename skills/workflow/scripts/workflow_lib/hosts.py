@@ -441,7 +441,7 @@ def apply_native_event(state,kind,req):
     if result.get('review_input_delivery') is not None:receipt['review_input_delivery']=deepcopy(result['review_input_delivery'])
     # Task 27i-3 (AUT-8): the fixed brief's id and hash, and a host prompt's sha256 when one was ignored; journaled only when
     # the start record holds them, so receipts recorded before keep their bytes.
-    for field in ('reviewer_brief','host_prompt_ignored'):
+    for field in ('reviewer_brief','host_prompt_ignored','review_correction'):
         if field in record:receipt[field]=deepcopy(record[field])
     receipt['transport_completed']=result.get('transport_completed') is True or result.get('status')=='completed'
     if result.get('dispatch') is False:receipt['dispatch']=False

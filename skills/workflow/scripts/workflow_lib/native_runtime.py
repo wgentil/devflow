@@ -438,12 +438,16 @@ def invoke(root,request,operation_id):
     from .limits import request_brief_budget
     request_brief_budget(request.get('context_max_bytes'), data=data, run=data['runs'].get(binding['run_id']))
     binding=validate_binding(data,request['binding_id'],request['revision'])
-    brief=ignored=None
+    brief=ignored=correction=None
     if reviewer:
         # Task 27i-3: the fixed brief for the binding's role and perspective is the whole host-independent Task text; a
         # host prompt (any route: dispatch, driver, model-run) is ignored, and only its sha256 is recorded.
         from .reviewer_briefs import binding_brief,host_prompt_disclosure
         brief=binding_brief(binding);ignored=host_prompt_disclosure(request);prompt=brief['text']
+        if request.get('correction_of') is not None:
+            # Task 27i-3 item 5: DevFlow's own correction note for the refused report the redispatch names.
+            from .reviewer_briefs import correction_note
+            correction=correction_note(root,run,binding,request['correction_of']);prompt+=correction['note']
     parity=check_release(binding['release'],release_descriptor(),1,binding=binding)
     if parity['status']!='allow':raise WorkflowError('RELEASE_MISMATCH',parity['message'],parity)
     if binding['host']=='codex':  # task 27h (HA3): DevFlow's launch environment, checked before any Codex process
@@ -651,6 +655,7 @@ def invoke(root,request,operation_id):
             if reviewer:
                 from .reviewer_briefs import receipt_fields
                 start.update(receipt_fields(brief,ignored))
+                if correction:start['review_correction']=correction['record']
             if request.get('review_request_hash'):start['review_request_hash']=request['review_request_hash']
             if task_facts is not None and request.get('predecessor_invocation_id'):
                 predecessor = request['predecessor_invocation_id']

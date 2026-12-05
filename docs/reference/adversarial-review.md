@@ -142,6 +142,17 @@ fixed text plus the headers and brief budget (plus the inline input when
 nested), dispatch refuses `REVIEWER_BRIEF_OVER_LIMIT` before any reservation,
 naming the setting and the bytes it needs; the brief is never truncated.
 
+After `review record` refuses a report on a mechanical field and names the
+expected value (`ORACLE_REVIEW_REQUIRED`, `REVIEW_REPORT_INVALID`), the
+redispatch input names the refused report's invocation in `correction_of`
+instead of relaying the value. DevFlow reloads that receipt's output,
+revalidates it exactly as `review record` does (recording nothing), and appends
+its own correction note (the field, the rule and the expected value) to the
+fixed brief; the receipt records `review_correction` (the invocation, code,
+field and the expected value's sha256). A `correction_of` that names no such
+refusal of this perspective and package refuses `REVIEW_CORRECTION_UNAVAILABLE`
+before any effect.
+
 ## Actual specialist dispatch
 
 Each perspective is one command: `review dispatch --root … --run-id … --input …

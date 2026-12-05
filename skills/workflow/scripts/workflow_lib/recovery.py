@@ -1353,11 +1353,9 @@ def _oracle_review_required(details, context):
     """Task 27f G3: an oracle a reviewer can correct (it names its field) is cured by a redispatch naming the field and
     its expected value; every other oracle refusal keeps the catalog."""
     if isinstance(details.get('field'), str) and details['field']:
-        entries = recovery_catalog.report_field_redispatch(details, context)
-        if 'expected' in details:
-            for entry in entries:
-                entry['inputs']['--input'] = {**entry['inputs']['--input'], 'expected': details['expected']}
-        return entries
+        # Task 27i-3 item 5: DevFlow states the expected value in its own correction note (correction_of), so the
+        # recovery never hands the value to the host to relay.
+        return recovery_catalog.report_field_redispatch(details, context)
     return recovery_catalog.CATALOG['ORACLE_REVIEW_REQUIRED'](details, context)
 
 

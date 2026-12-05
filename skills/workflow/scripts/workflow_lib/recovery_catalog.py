@@ -430,15 +430,27 @@ _REDISPATCH_ACCEPTANCE = step(['review', 'dispatch', '--root', '$root', '--run-i
 
 _FIELD_REDISPATCH = step(['review', 'dispatch', '--root', '$root', '--run-id', '$run_id', '--input', '<dispatch.json>', '--operation-id', '$op:redispatch'],
                          {'--input': {'schema': 'review-dispatch', 'perspective': '{perspective}', 'package_hash': '{package_hash}',
-                                      'fix': '{field}: {rule}'}},
+                                      'fix': '{field}: {rule}',
+                                      'correction_of': '<the model invocation id of the refused report>',
+                                      'needs': ['a new invocation_id']}},
                          'The {perspective} report breaks the rule for {field} ({rule}). The recorded report must be the '
-                         'reviewer\'s actual output, so dispatch the perspective again with that rule in the prompt and record '
-                         'exactly the report it returns.', then=RECORD_REVIEW)
+                         'reviewer\'s actual output, so dispatch the perspective again under a new invocation_id with '
+                         'correction_of naming the refused report\'s invocation: DevFlow revalidates that report and adds its '
+                         'own correction note to the reviewer\'s brief. Record exactly the report it returns.', then=RECORD_REVIEW)
 
 
 def report_field_redispatch(details, context):
-    """Task 27c F6: a test-perspective report that breaks a named rule is cured by a new dispatch naming the field."""
-    return [_build(_FIELD_REDISPATCH, {'perspective': 'test', 'package_hash': '<package-hash>', **details}, _Ctx(context))]
+    """Task 27c F6: a test-perspective report that breaks a named rule is cured by a new dispatch naming the field.
+    Task 27i-3 item 5: the dispatch names the refused report's invocation (``correction_of``, from the refused command's
+    --model-invocation-id when it has one); DevFlow states the correction, so no expected value is relayed."""
+    ctx = _Ctx(context)
+    entries = [_build(_FIELD_REDISPATCH, {'perspective': 'test', 'package_hash': '<package-hash>', **details}, ctx)]
+    argv = [a for a in (ctx.argv or []) if isinstance(a, str)]
+    if '--model-invocation-id' in argv[:-1]:
+        refused = argv[argv.index('--model-invocation-id') + 1]
+        for entry in entries:
+            entry['inputs']['--input'] = {**entry['inputs']['--input'], 'correction_of': refused}
+    return entries
 
 
 def adversarial_blocked(details, context):
@@ -769,6 +781,11 @@ register({
     'REVIEW_DRIVER_HANDOFF': steps(step(STATUS, {}, 'Follow the workflow stage and host instruction the helper returned; no missing command exists.', then=None)),
     'REVIEW_SUMMARY_BLOCKED': steps(rerun({'--session': {'needs': 'a standalone review session, or --root with --run-id of an actual run'}})),
     'REVIEW_MODEL_BLOCKED': steps(rerun({'--input': {'fix': 'the review request run must equal the --run-id of this command'}})),
+    # Task 27i-3 item 5: refused before any effect, so the same request without (or with a corrected) correction_of reruns.
+    'REVIEW_CORRECTION_UNAVAILABLE': steps(rerun({'--input': {'fix': 'remove correction_of, or name the invocation_id of '
+                                                                     'this perspective\'s refused report on this package'}},
+                                                 'correction_of must name the receipt of a report from this perspective on this '
+                                                 'package that review record refused on a mechanical field.')),
     'PR_REJECTED': steps(step(START, {'--run-id': {'new': True}}, 'A human rejected this PR delivery: start a fresh run.', then='new-run')),
     'PR_GOVERNING_INPUTS_STALE': steps(step(START, {'--run-id': {'new': True}}, 'The approved specification or governing inputs changed: start a new run from them.', then='new-run')),
     'RUN_GOVERNING_INPUTS_STALE': steps(step(START, {'--run-id': {'new': True}}, 'This run uses prior governing inputs: keep it for audit and start a new run.', then='new-run')),
