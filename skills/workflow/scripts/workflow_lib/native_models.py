@@ -539,13 +539,14 @@ class RPC:
         (27h round 4), the tail is read once the process can write no more: stdin is closed, the server gets a bounded
         ``grace`` to exit, its process group is stopped, and stderr is drained to EOF (bounded by ``timeout``). The result
         is kept, so a later call returns the same tail."""
-        if self.transport is not None:
-            return self.transport.finish_stderr()  # the refusal ends the exchange: stop, drain to EOF, then read
+        if self.transport is not None:  # the refusal ends the exchange: stop, drain to EOF (bounded), then read
+            return self.transport.finish_stderr(timeout=timeout)
         if getattr(self,'stderr_final',None) is not None:return self.stderr_final
         try:self.process.stdin.close()
         except OSError:pass
-        try:self.process.wait(timeout=grace)
-        except subprocess.TimeoutExpired:pass
+        if grace:
+            try:self.process.wait(timeout=grace)
+            except subprocess.TimeoutExpired:pass
         try:_stop(self.process)
         except (NativeError,subprocess.TimeoutExpired):pass
         end=time.monotonic()+timeout
@@ -561,7 +562,9 @@ class RPC:
         """Task 27i-2: every NativeError the RPC lifecycle raises ends the exchange and carries the bounded, redacted
         stderr tail (when the server wrote any)."""
         if isinstance(exc,NativeError) and 'server_stderr_tail' not in exc.details:
-            try:tail=self.finish_stderr()
+            # The error already ends the exchange (a passed deadline, a closed or malformed stream): stop at once, with no
+            # grace, so the caller's deadline still holds; only a protocol refusal waits for the server to exit.
+            try:tail=self.finish_stderr(grace=0,timeout=0.5)
             except (OSError,RuntimeError,ValueError,subprocess.TimeoutExpired):tail=''
             if tail:exc.details['server_stderr_tail']=redact_diagnostic(tail)
         return exc
