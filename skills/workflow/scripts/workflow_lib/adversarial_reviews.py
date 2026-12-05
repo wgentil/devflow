@@ -21,9 +21,10 @@ def logical_scope(role,item_id=None):
     return {'role':role,**({'item_id':item_id} if item_id else {})}
 
 
-def assessment(subject,scope):
+def assessment(subject,scope,like=None):
+    """``like``: the review bindings a stored package carries (task 27i), so its assessment uses the same question form."""
     risk=subject.get('risk_assessments',{}).get(digest(scope),{}).get('risk',{})
-    return review_requirements(subject,scope,risk)
+    return review_requirements(subject,scope,risk,like=like)
 
 
 def pre_review_checks(subject,scope):
@@ -55,8 +56,9 @@ def adversarial_bindings(subject,scope,*,like=None):
     if isinstance(like,dict) and like.get('checks_hash')!=checks:
         run_wide=digest({'config':subject.get('hardening_config',{}),'proofs':subject.get('hardening_proofs',{})})
         if like.get('checks_hash')==run_wide:checks=run_wide
-    return {'schema_version':1,'inputs':review_bindings(subject,scope,like=like.get('inputs') if isinstance(like,dict) else None),
-        'assessment_hash':assessment(subject,scope)['assessment_hash'],'proofs':proofs,
+    inputs_like=like.get('inputs') if isinstance(like,dict) else None
+    return {'schema_version':1,'inputs':review_bindings(subject,scope,like=inputs_like),
+        'assessment_hash':assessment(subject,scope,like=inputs_like)['assessment_hash'],'proofs':proofs,
         'checks_hash':checks,
         'challenges_hash':digest(subject.get('test_challenges',{})),
         **({'test_extensions_hash':digest(subject['test_extensions'])} if subject.get('test_extensions') else {})}

@@ -127,6 +127,9 @@ class DeclaredArgvLineage(unittest.TestCase):
         self.assertTrue(entries)
         self.assertNotIn('amend-item', [a for e in entries for a in e.get('argv') or []], entries)
         self.assertIn('lineage', ' '.join(e.get('note') or '' for e in entries))
+        import run as devflow_run
+        for entry in entries:
+            devflow_run.build_parser().parse_args(entry['argv'])
 
     # -- the prior-attempt refusal names its cause and a recovery ---------------------------------------------------------
     def test_a_requested_extension_without_a_passed_prior_attempt_names_the_cause(self):

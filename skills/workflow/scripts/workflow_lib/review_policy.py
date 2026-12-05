@@ -94,7 +94,7 @@ def _citation(value):
             and all(isinstance(ref, str) and ref.strip() for ref in value))
 
 
-def review_requirements(subject: dict, scope: dict, risk: dict) -> dict:
+def review_requirements(subject: dict, scope: dict, risk: dict, *, like=None) -> dict:
     bounded({'scope': scope, 'risk': risk}, run=subject)
     version = review_version(subject)
     base = {'schema_version': 1, 'scope': deepcopy(scope), 'required_perspectives': [],
@@ -105,7 +105,7 @@ def review_requirements(subject: dict, scope: dict, risk: dict) -> dict:
         require_review_policy(subject)
     except WorkflowError as exc:
         return {**base, 'status': 'block', 'reason_code': exc.code, 'risk_status': 'unknown'}
-    bindings = review_bindings(subject, scope, like=risk.get('bindings') if isinstance(risk, dict) else None)
+    bindings = review_bindings(subject, scope, like=like if isinstance(like, dict) else risk.get('bindings') if isinstance(risk, dict) else None)
     current = (isinstance(risk, dict) and type(risk.get('schema_version')) is int and risk['schema_version'] == 1
                and bindings.get('source_identity') and risk.get('bindings') == bindings
                and risk.get('classification') in {'substantive', 'lightweight'}
