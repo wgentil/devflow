@@ -178,13 +178,23 @@ def _announce_questions(result, before, after, root, run_id):
 def _host_prompt_advisory(result):
     """Task 27i-3 (AUT-8, CX4-F1): a dispatch whose --input carried a `prompt` says that DevFlow ignored it. The reviewer got
     DevFlow's fixed brief only; the receipt keeps the prompt's sha256, never its text."""
-    ignored = result.get('host_prompt_ignored') if isinstance(result, dict) else None
-    if not isinstance(ignored, dict):
+    if not isinstance(result, dict):
         return result
-    advisory = {'reason_code': 'HOST_PROMPT_IGNORED', 'sha256': ignored.get('sha256'),
-                'message': 'The dispatch input named a prompt. DevFlow ignored it: the reviewer received only DevFlow\'s '
-                           'fixed brief for its role and perspective. Leave prompt out of review dispatch input.'}
-    return {**result, 'advisories': [*(result.get('advisories') or []), advisory]}
+    advisories = []
+    ignored = result.get('host_prompt_ignored')
+    if isinstance(ignored, dict):
+        advisories.append({'reason_code': 'HOST_PROMPT_IGNORED', 'sha256': ignored.get('sha256'),
+                           'message': 'The dispatch input named a prompt. DevFlow ignored it: the reviewer received only '
+                                      'DevFlow\'s fixed brief for its role and perspective. Leave prompt out of review '
+                                      'dispatch input.'})
+    ignored = result.get('host_task_ignored')
+    if isinstance(ignored, dict):  # review I1: free text in the task facts
+        advisories.append({'reason_code': 'HOST_TASK_TEXT_IGNORED', 'sha256': ignored.get('sha256'),
+                           'fields': ignored.get('fields'),
+                           'message': 'The dispatch task facts held free text (' + ', '.join(ignored.get('fields') or [])
+                                      + '). DevFlow replaced it: a reviewer receives only ids and repository references '
+                                        'from task facts.'})
+    return {**result, 'advisories': [*(result.get('advisories') or []), *advisories]} if advisories else result
 
 
 def dispatch(parsed: argparse.Namespace) -> dict:

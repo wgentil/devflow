@@ -305,7 +305,7 @@ item_id) in place of a binding: DevFlow creates the reviewer binding, so never
 scope, so a parallel dispatch refuses `EFFECT_BLOCKED` (`effect:scope-active`) until the first finishes. Read [specialist dispatch](../../docs/reference/adversarial-review.md#actual-specialist-dispatch)
 for eligible model selection and recovery. Never put a `prompt` in a dispatch input:
 DevFlow sends each reviewer only its fixed brief and records any supplied prompt as ignored. On interactive delegation,
-give the host-spawned reviewer `worker_input` verbatim. After a field refusal, redispatch with `correction_of` naming
+give the host-spawned reviewer `worker_input` verbatim. After a field refusal on an item, branch or acceptance review, redispatch with `correction_of` naming
 the refused report's invocation; DevFlow writes the correction itself. A prepared request is not execution;
 a diagnostic report is not a passing assessment. Keep ordinary acceptance separate.
 

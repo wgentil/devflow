@@ -488,6 +488,12 @@ def report_invalid(details, context):
                           'invocation_id and record exactly the report it returns.') if blockers else
                          'The receipt holds the reviewer\'s own report, which does not meet the report contract; dispatch '
                          'the perspective again under a new invocation_id and record exactly the report it returns.')
+        if not blockers and details.get('field') and 'expected' in details and '--model-invocation-id' in argv[:-1]:
+            # Task 27i-3 (review M4a): name the refused report, so DevFlow states the correction in the brief.
+            entry['inputs']['--input'] = {**entry['inputs']['--input'],
+                                          'correction_of': argv[argv.index('--model-invocation-id') + 1]}
+            entry['note'] += (' Name the refused report\'s invocation in correction_of: DevFlow revalidates it and adds '
+                              'its own correction note to the reviewer\'s brief.')
         entry['then'] = ['review', 'record', '--root', ctx.root, '--run-id', ctx.run_id, '--package-hash',
                          str(details.get('package_hash') or '<package-hash>'), '--actor-id', '<reviewer-actor-id>',
                          '--invocation-ref', '<invocation-ref>', '--report-from-receipt', '--model-invocation-id',

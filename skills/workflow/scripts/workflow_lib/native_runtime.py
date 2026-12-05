@@ -349,10 +349,11 @@ def _reviewer_task(prompt, specialist, acceptance_controlled):
 TURN_HEADERS = '\nScoped authoritative brief:\n' + '\nTask:\n'
 
 
-def reviewer_prompt_budget(binding, run, data, task, context_max_bytes):
+def reviewer_prompt_budget(binding, run, data, task, context_max_bytes, stage='review'):
     """Task 27i-3 (item 4): the fixed reviewer text (brief and suffixes) and the turn headers must fit the effective
-    review.reviewer_prompt_max_bytes; for a nested Codex reviewer, so must its inline review input plus the whole brief
-    budget (the nested bound below adds it too). The fixed text is never truncated: a setting too small for it refuses
+    review.reviewer_prompt_max_bytes; for a nested Codex reviewer, its inline review input plus the larger of the brief
+    budget (which bounds the whole invocation context: actor, headers, scoped brief and Task) and the fixed text with its
+    headers, which is exactly the 27f nested bound whenever the fixed text fits the brief budget. The fixed text is never truncated: a setting too small for it refuses
     by name with the size it needs. A non-nested reviewer's scoped brief is still bounded by its actual reserved size in
     invocation_context (NATIVE_CONTEXT_OVERFLOW), as before, so a large brief budget alone does not refuse."""
     from .limits import request_brief_budget, limit_error
@@ -364,8 +365,8 @@ def reviewer_prompt_budget(binding, run, data, task, context_max_bytes):
         if isinstance(package, dict):
             inline = len(inline_block(inline_review_input(package)).encode('utf-8'))
             budget = request_brief_budget(context_max_bytes, data=data, run=run)
-    actor = 'DevFlow actor ' + str(binding.get('actor_id')) + '; stage review.'
-    needed = fixed + inline + budget + len((actor + TURN_HEADERS).encode('utf-8'))
+    actor = 'DevFlow actor ' + str(binding.get('actor_id')) + '; stage ' + str(stage) + '.'
+    needed = inline + max(budget, fixed + len((actor + TURN_HEADERS).encode('utf-8')))
     cap = effective_value('review.reviewer_prompt_max_bytes', data=data, run=run)
     if needed > cap['value']:
         error = limit_error('REVIEWER_BRIEF_OVER_LIMIT', 'review.reviewer_prompt_max_bytes', needed, cap,
@@ -456,10 +457,13 @@ def invoke(root,request,operation_id):
     if stage not in policy()['stages']:raise WorkflowError('PROFILE_UNAVAILABLE','Known native stage required.')
     if request.get('execution_path', 'isolated-native') != 'isolated-native':
         raise WorkflowError('NATIVE_PATH_INVALID', 'Use interactive delegation preparation for interactive paths.')
-    task_facts = None
+    task_facts = task_ignored = None
     if request.get('task') is not None:
         from .task_routing import normalize_task_facts
         task_facts = normalize_task_facts(request['task'], invocation_scope(binding, run, stage, {}))
+        if reviewer:  # task 27i-3 (review I1): host free text in task facts never reaches a reviewer, nor is it stored
+            from .reviewer_briefs import reviewer_task_facts
+            task_facts, task_ignored = reviewer_task_facts(task_facts)
     if policy()['stages'][stage]=='deterministic':return {'status':'allow','reason_code':'DETERMINISTIC','dispatch':False}
     timeout=invoke_timeout(request,data=data,run=data['runs'][binding['run_id']],settings=settings_for(data))
     from .review_policy import review_version
@@ -481,7 +485,7 @@ def invoke(root,request,operation_id):
         if not authorization_hash and not static_route_available(policy(),{**preferences(data,binding,stage),'perspective':selected_scope['perspective'],'assessment':selected_scope['assessment']}):
             return {'status':'block','reason_code':'NO_VALIDATED_PERMITTED_MODEL'}
     if reviewer:  # a pure input check: before the lease and any reservation, so a refusal leaves nothing to replay
-        reviewer_prompt_budget(binding,run,data,_reviewer_task(prompt,specialist,acceptance_controlled),request.get('context_max_bytes'))
+        reviewer_prompt_budget(binding,run,data,_reviewer_task(prompt,specialist,acceptance_controlled),request.get('context_max_bytes'),stage)
     backend=None;context=None;started=False;result=None;invoked=False;review_package=None;input_before=None
     lease=root/'native-invocations'/hashlib.sha256((binding['run_id']+':'+identifier).encode()).hexdigest();lease.parent.mkdir(parents=True,exist_ok=True)
     with _native_lease(lease) as lock,ExitStack() as preparation_pins:
@@ -656,6 +660,7 @@ def invoke(root,request,operation_id):
                 from .reviewer_briefs import receipt_fields
                 start.update(receipt_fields(brief,ignored))
                 if correction:start['review_correction']=correction['record']
+                if task_ignored:start['host_task_ignored']=task_ignored
             if request.get('review_request_hash'):start['review_request_hash']=request['review_request_hash']
             if task_facts is not None and request.get('predecessor_invocation_id'):
                 predecessor = request['predecessor_invocation_id']

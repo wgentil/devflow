@@ -129,17 +129,24 @@ acceptance reviewer turn is the fixed brief for its role and perspective in
 specialist report rule, or the acceptance output and raw-JSON rules) and, for a
 nested Codex reviewer, the inline review input. The brief tells the reviewer to
 judge the package independently, oracle authority included; the package's
-`report_contract` still governs every field. A host `prompt` never reaches the
-reviewer on any route (`review dispatch`, `review drive` reviewer settings,
-`host model-run` on a reviewer binding, interactive delegation). When one is
-supplied, the result and the receipt record `host_prompt_ignored` with its
-sha256 only, never the text; `review dispatch` output adds a `HOST_PROMPT_IGNORED`
-advisory, and the acceptance report lists the dispatch under
-`host_prompts_ignored`. The receipt records the brief's id and sha256
+`report_contract` still governs every field. For the run's workflow and
+acceptance reviewers (`review dispatch`, `review drive` reviewer settings and
+`host model-run` on a reviewer binding) a host `prompt` never reaches the
+reviewer, and neither does free text in task facts: `required_output` is
+replaced by DevFlow's fixed text, and `evidence_refs` and `scope` keep only ids
+and relative repository paths. When either is supplied, the result and the
+receipt record `host_prompt_ignored` or `host_task_ignored` (sha256 and the
+replaced fields) only, never the text; `review dispatch` output adds a
+`HOST_PROMPT_IGNORED` or `HOST_TASK_TEXT_IGNORED` advisory, and the acceptance
+report lists the dispatch under `host_prompts_ignored`. Interactive delegation
+builds the reviewer's `worker_input` the same way, but the host spawns that
+reviewer, so DevFlow cannot enforce what it is told. Standalone
+`review next --session` (outside a run, not AUT-8 evidence) still takes the
+host's `prompt`. The receipt records the brief's id and sha256
 (`reviewer_brief`). An invocation recorded before this change replays its stored
 receipt unchanged. If `review.reviewer_prompt_max_bytes` is too small for the
-fixed text plus the headers and brief budget (plus the inline input when
-nested), dispatch refuses `REVIEWER_BRIEF_OVER_LIMIT` before any reservation,
+fixed text plus its headers (for a nested reviewer, the inline input plus the
+larger of that and the brief budget), dispatch refuses `REVIEWER_BRIEF_OVER_LIMIT` before any reservation,
 naming the setting and the bytes it needs; the brief is never truncated.
 
 After `review record` refuses a report on a mechanical field and names the
@@ -151,7 +158,11 @@ its own correction note (the field, the rule and the expected value) to the
 fixed brief; the receipt records `review_correction` (the invocation, code,
 field and the expected value's sha256). A `correction_of` that names no such
 refusal of this perspective and package refuses `REVIEW_CORRECTION_UNAVAILABLE`
-before any effect.
+before any effect. This covers item, branch and acceptance reviews; a PR package
+always fails closed with `REVIEW_CORRECTION_UNAVAILABLE`, because `review record`
+revalidation does not apply to PR reviews. A non-nested reviewer whose scoped
+brief does not fit the setting still refuses `NATIVE_CONTEXT_OVERFLOW`; on a
+review dispatch its recovery says the ignored prompt cannot be shortened.
 
 ## Actual specialist dispatch
 

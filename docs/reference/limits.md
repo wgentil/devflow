@@ -68,7 +68,7 @@ repository it already holds, or of the run's specification-pair repository.
 | `ingest.file_max_bytes` | `ingest` (a profile's `max_file_bytes` still overrides it for one call) |
 | `review.record_max_bytes` | review facts (`REVIEW_RECORD_LIMIT`) |
 | `context.artifact_max_bytes` | stored context artifacts (`CONTEXT_ARTIFACT_OVERFLOW`) |
-| `review.specialist_prompt_max_bytes`, `review.reviewer_prompt_max_bytes` | specialist and reviewer prompts (`NATIVE_CONTEXT_OVERFLOW`; `REVIEWER_BRIEF_OVER_LIMIT` with `needed` when the setting cannot hold DevFlow's fixed reviewer brief, its rules, headers and brief budget, plus a nested reviewer's inline input) |
+| `review.specialist_prompt_max_bytes`, `review.reviewer_prompt_max_bytes` | specialist and reviewer prompts (`NATIVE_CONTEXT_OVERFLOW`; `REVIEWER_BRIEF_OVER_LIMIT` with `needed` when the setting cannot hold DevFlow's fixed reviewer brief, its rules and headers; for a nested reviewer, its inline input plus the larger of that and the brief budget) |
 | `review.invoke_timeout_seconds` | native invocation default (`NATIVE_TIMEOUT_INVALID` above the hard bound) |
 | `build.verify_timeout_seconds` | `build verify`, `verify-iac-plan`, `verify-iac-apply`, `verify-eval-set` `--timeout` |
 | `gate.timeout_seconds` | `harden configure`, `harden gate` |

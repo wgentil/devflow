@@ -1013,19 +1013,25 @@ def _authority(record, *, provenance: bool = True) -> bool:
 def host_prompts_ignored(root: Path, run_id: str) -> list:
     """Task 27i-3 (AUT-8, CX4-F1): each reviewer dispatch of the run whose host-supplied prompt DevFlow ignored, with the
     prompt's sha256 only (DevFlow never keeps the text). A disclosure: it does not change the verdict."""
+    import sqlite3
+    from .store import WorkflowError, read_state
     try:
-        from .store import read_state
         run = read_state(root).get('data', {}).get('runs', {}).get(run_id) or {}
-    except Exception:
-        return []
+    except (WorkflowError, OSError, ValueError, sqlite3.Error) as exc:
+        # Review M6: never "none" when the state cannot be read (``_restarts`` fails such a report anyway).
+        return [{'status': 'unavailable', 'reason': (getattr(exc, 'code', None) or type(exc).__name__) + ': ' + str(exc)[:200]}]
     found = {}
     for table in ('native_invocations', 'model_receipts'):
         for invocation, record in sorted((run.get(table) or {}).items()):
-            ignored = record.get('host_prompt_ignored') if isinstance(record, dict) else None
-            if isinstance(ignored, dict):
-                scope = record.get('scope') if isinstance(record.get('scope'), dict) else {}
-                found[invocation] = {'invocation_id': invocation, 'sha256': ignored.get('sha256'),
-                                     **{key: scope[key] for key in ('role', 'perspective', 'item_id', 'package_hash') if scope.get(key)}}
+            if not isinstance(record, dict):
+                continue
+            scope = record.get('scope') if isinstance(record.get('scope'), dict) else {}
+            for kind, field in (('prompt', 'host_prompt_ignored'), ('task', 'host_task_ignored')):  # review I1: task text too
+                ignored = record.get(field)
+                if isinstance(ignored, dict):
+                    found[(invocation, kind)] = {'invocation_id': invocation, 'kind': kind, 'sha256': ignored.get('sha256'),
+                                                 **({'fields': ignored['fields']} if ignored.get('fields') else {}),
+                                                 **{key: scope[key] for key in ('role', 'perspective', 'item_id', 'package_hash') if scope.get(key)}}
     return [found[key] for key in sorted(found)]
 
 

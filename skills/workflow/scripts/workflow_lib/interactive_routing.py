@@ -57,6 +57,11 @@ def prepare_delegation(root: Path, request: dict, host_context: dict | None = No
     context_limit = request_brief_budget(request.get('context_max_bytes'), data=data, run=run)
     scope = invocation_scope(binding, run, stage, {})
     facts = normalize_task_facts(request.get('task'), scope)
+    if reviewer:  # task 27i-3 (review I1): host free text in task facts never reaches a reviewer, nor is it stored
+        from .reviewer_briefs import reviewer_task_facts
+        facts, task_ignored = reviewer_task_facts(facts)
+        if task_ignored:
+            disclosed['host_task_ignored'] = task_ignored
     path = request.get('execution_path', 'interactive-nonfork')
     if path not in {'interactive-nonfork', 'interactive-fork'}:
         raise WorkflowError('INTERACTIVE_PATH_INVALID', 'Interactive execution path required.')
@@ -209,7 +214,7 @@ def dispatch_delegation(root: Path, request: dict, operation_id: str, bridge=Non
                 'launcher_pid': os.getpid(), 'replacement_of': request.get('replacement_of'),
                 'replacement_authorization': request.get('replacement_authorization')}
             if fresh['scope'].get('perspective'):start['diagnostic']=request.get('diagnostic') is True
-            start.update({k: fresh[k] for k in ('reviewer_brief', 'host_prompt_ignored') if k in fresh})  # task 27i-3
+            start.update({k: fresh[k] for k in ('reviewer_brief', 'host_prompt_ignored', 'host_task_ignored') if k in fresh})  # task 27i-3
             if fresh['decision']['routing'].get('escalation_index') and not fresh['decision']['routing'].get('retry_of'):
                 predecessor=request['predecessor_invocation_id']
                 if request.get('replacement_of',predecessor)!=predecessor:

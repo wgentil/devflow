@@ -6,6 +6,8 @@ as it covers the other definitions. A host ``prompt`` is never added: when one i
 (``host_prompt_ignored``)."""
 import hashlib
 import json
+import re
+from copy import deepcopy
 from functools import lru_cache
 
 from .releases import PACKAGE_ROOT
@@ -99,10 +101,7 @@ def correction_note(root, run, binding, correction_of):
                                'expected value DevFlow can state.', correction_of, 'NOT_MECHANICAL', cause=exc.code) from exc
         expected = json.dumps(details['expected'], sort_keys=True, ensure_ascii=False, separators=(',', ':'))
         rule = details.get('rule') if isinstance(details.get('rule'), str) else exc.message
-        note = ('\nDevFlow correction note (DevFlow\'s own record, not host text): your earlier report from this perspective '
-                'on this package (invocation ' + correction_of + ') was refused at review record (' + exc.code + ') on '
-                'the field ' + field + ': ' + rule + '. The value DevFlow requires there is ' + expected + '. Review the '
-                'package independently as before; this note corrects only that field.')
+        note = correction_text(correction_of, exc.code, field, rule, details['expected'])
         return {'note': note, 'record': {'of': correction_of, 'reason_code': exc.code, 'field': field,
                                          'expected_sha256': hashlib.sha256(expected.encode('utf-8')).hexdigest()}}
     except (ValueError, TypeError, KeyError, OSError) as exc:
@@ -110,3 +109,52 @@ def correction_note(root, run, binding, correction_of):
                            'NOT_MECHANICAL') from exc
     raise _unavailable('The earlier report records as it is: record it with --report-from-receipt instead of correcting it.',
                        correction_of, 'REPORT_RECORDS')
+
+
+def correction_text(correction_of, code, field, rule, expected):
+    """The correction note DevFlow appends to the fixed brief. A descriptive expected value (review M4c) reads as an
+    expectation; an exact value is quoted as JSON."""
+    shown = expected if isinstance(expected, str) and ' ' in expected.strip() else json.dumps(
+        expected, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+    return ('\nDevFlow correction note (DevFlow\'s own record, not host text): your earlier report from this perspective '
+            'on this package (invocation ' + str(correction_of) + ') was refused at review record (' + str(code) + ') on '
+            'the field ' + str(field) + ': ' + str(rule) + '. DevFlow expects: ' + shown + '. Review the package '
+            'independently as before; this note corrects only that field.')
+
+
+# Task 27i-3 (review I1): the task facts a host may attach to a reviewer invocation. Only identifiers and repository
+# references survive; free text is replaced, never rendered into the reviewer's turn and never stored.
+REVIEWER_REQUIRED_OUTPUT = "The review report that DevFlow's fixed brief and the package's report_contract define."
+_REFERENCE = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.@/#:+=-]{0,255}$')
+_IDENTIFIER = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.:@/#-]{0,127}$')
+
+
+def _reference(value):
+    """An id (``plan:W1``, ``spec:<hash>#R1``) or a relative repository path (``src/a.py``, ``src/a.py:3``): no
+    whitespace, no absolute path, no parent step."""
+    return (isinstance(value, str) and bool(_REFERENCE.match(value)) and not value.startswith('/')
+            and '..' not in value.split('/'))
+
+
+def reviewer_task_facts(facts):
+    """``(facts, disclosure)``: ``facts`` with the host's free text replaced (``required_output`` by DevFlow's fixed
+    text; ``evidence_refs`` and ``scope`` keep only references; a free-text ``task_id`` becomes a hash id), and
+    ``{'sha256': <of the facts as supplied>, 'fields': [...]}`` when anything was replaced, else None."""
+    if not isinstance(facts, dict):
+        return facts, None
+    from .document_units import canonical
+    supplied = hashlib.sha256(canonical(facts)).hexdigest()
+    clean, fields = deepcopy(facts), []
+    if clean.get('required_output') != REVIEWER_REQUIRED_OUTPUT:
+        clean['required_output'] = REVIEWER_REQUIRED_OUTPUT
+        fields.append('required_output')
+    for key in ('evidence_refs', 'scope'):
+        values = clean.get(key) if isinstance(clean.get(key), list) else []
+        kept = [value for value in values if _reference(value)]
+        if kept != values:
+            clean[key] = kept
+            fields.append(key)
+    if isinstance(clean.get('task_id'), str) and not _IDENTIFIER.match(clean['task_id']):
+        clean['task_id'] = 'host-task-' + supplied[:16]
+        fields.append('task_id')
+    return clean, ({'sha256': supplied, 'fields': sorted(fields)} if fields else None)

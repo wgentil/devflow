@@ -287,6 +287,11 @@ def _limit_with_approval(default, *, shorten=False):
         if shorten:
             why += (' The task prompt in the dispatch --input is the host\'s own text: shortening it'
                     + (f' by at least {over} bytes' if over else '') + ' and dispatching again needs no approval.')
+            if [str(a) for a in (ctx.argv or [])][:2] == ['review', 'dispatch']:
+                # Task 27i-3 (review M2): a reviewer's Task section is DevFlow's fixed brief.
+                why += (' On a review dispatch, though, the Task section is DevFlow\'s fixed brief and a prompt is ignored, '
+                        'so shortening it changes nothing: use the limit approval or setting below, or a smaller '
+                        'context_max_bytes.')
         if entries:
             entries[0]['note'] = why + (' ' + entries[0]['note'] if entries[0].get('note') else '')
         return entries
