@@ -7,6 +7,7 @@ import ntpath
 import os
 import re
 from pathlib import Path
+import select
 import selectors
 import shutil
 import signal
@@ -532,11 +533,45 @@ class RPC:
                 del self.stderr_tail[:-STDERR_RAW]
                 self.stderr_cut = True
     def stderr_text(self):
+        return self.finish_stderr()
+    def finish_stderr(self,grace=1.0,timeout=2.0):
+        """End the exchange and return the app-server's stderr tail. Task 27i-2 (CI at 09e17ab): on POSIX as on Windows
+        (27h round 4), the tail is read once the process can write no more: stdin is closed, the server gets a bounded
+        ``grace`` to exit, its process group is stopped, and stderr is drained to EOF (bounded by ``timeout``). The result
+        is kept, so a later call returns the same tail."""
         if self.transport is not None:
             return self.transport.finish_stderr()  # the refusal ends the exchange: stop, drain to EOF, then read
-        self.drain_stderr()
-        return stderr_tail_text(getattr(self,'stderr_tail',b''),getattr(self,'stderr_cut',False))
+        if getattr(self,'stderr_final',None) is not None:return self.stderr_final
+        try:self.process.stdin.close()
+        except OSError:pass
+        try:self.process.wait(timeout=grace)
+        except subprocess.TimeoutExpired:pass
+        try:_stop(self.process)
+        except (NativeError,subprocess.TimeoutExpired):pass
+        end=time.monotonic()+timeout
+        while getattr(self,'stderr_open',False):
+            self.drain_stderr()
+            remaining=end-time.monotonic()
+            if not getattr(self,'stderr_open',False) or remaining<=0:break
+            try:select.select([self.process.stderr.fileno()],[],[],min(remaining,0.2))
+            except (OSError,ValueError):break
+        self.stderr_final=stderr_tail_text(getattr(self,'stderr_tail',b''),getattr(self,'stderr_cut',False))
+        return self.stderr_final
+    def _with_tail(self,exc):
+        """Task 27i-2: every NativeError the RPC lifecycle raises ends the exchange and carries the bounded, redacted
+        stderr tail (when the server wrote any)."""
+        if isinstance(exc,NativeError) and 'server_stderr_tail' not in exc.details:
+            try:tail=self.finish_stderr()
+            except (OSError,RuntimeError,ValueError,subprocess.TimeoutExpired):tail=''
+            if tail:exc.details['server_stderr_tail']=redact_diagnostic(tail)
+        return exc
     def send(self,value,deadline=None):
+        try:return self._send(value,deadline)
+        except NativeError as exc:raise self._with_tail(exc)
+    def next(self,deadline):
+        try:return self._next(deadline)
+        except NativeError as exc:raise self._with_tail(exc)
+    def _send(self,value,deadline=None):
         deadline=deadline or time.monotonic()+20
         if self.transport is not None:
             try: self.transport.send(value, max(deadline-time.monotonic(), 0))
@@ -558,7 +593,7 @@ class RPC:
                 except BlockingIOError:continue
                 except OSError as exc:raise NativeError('network','Codex connection closed.') from exc
                 pending=pending[count:]
-    def next(self,deadline):
+    def _next(self,deadline):
         if self.transport is not None:
             try: value=self.transport.next(max(deadline-time.monotonic(), 0))
             except TimeoutError as exc: raise NativeError('timeout', str(exc)) from exc
@@ -590,7 +625,7 @@ class RPC:
         while True:
             value=self.next(deadline)
             if value.get('id')==identifier and not value.get('method'):
-                if value.get('error'):raise protocol_error(value['error'],self.stderr_text())
+                if value.get('error'):raise protocol_error(value['error'],self.finish_stderr())
                 result=value.get('result')
                 if not isinstance(result,dict):raise NativeError('unavailable','Codex response requires an object result.')
                 return result

@@ -20,7 +20,9 @@ class Redaction(unittest.TestCase):
                   'print(json.dumps({"id":v["id"],"error":{"code":-32000,"message":"failed"}}),flush=True)\n')
         with self.assertRaises(NativeError) as caught:
             RPC(str(ROOT), [sys.executable, '-c', server])
-        tail = caught.exception.details['server_stderr_tail']
+        details = caught.exception.details  # task 27i-2: a failure names the NativeError kind it saw
+        self.assertIn('server_stderr_tail', details, (caught.exception.error_kind, str(caught.exception), details))
+        tail = details['server_stderr_tail']
         self.assertLessEqual(len(tail.encode('utf-8')), 4096)
         self.assertNotIn('Q7Q7', tail)
 
