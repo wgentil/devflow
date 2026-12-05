@@ -372,7 +372,10 @@ Reference, scope, preparation and source-change refusals (`HOOK_REFERENCE_INVALI
 `CONTEXT_SCOPE_CHANGED`, `CONTEXT_PREPARATION_STALE`, `CONTEXT_SOURCE_CHANGED`),
 `CORRUPT_STATE`, `CONTEXT_ACCOUNTING_INVALID`, `ACTION_BLOCKED` for an unsupported
 policy or action, and every human-approval refusal still block the prompt, as do
-helper/launcher failures and malformed mandatory input. Helper output that is
+helper/launcher failures and malformed mandatory input. Before a stale preparation
+blocks, the helper prepares the brief once more from the current state (a concurrent
+journal write, such as the host's own background command, made it stale); only a
+second stale result blocks. Helper output that is
 non-JSON, not a decision object or over the adapter I/O limit is advisory on a
 prompt and blocks TaskCompleted; a non-object output on SessionStart now exits 0 and
 on TaskCompleted exits 2 (both were an uncaught error, exit 1: a deliberate change).

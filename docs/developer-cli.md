@@ -782,7 +782,8 @@ prompt these still block: authority, reference, scope and source-change refusals
 (`HOOK_REFERENCE_INVALID`, `CONTEXT_SCOPE_CHANGED`, `CONTEXT_PREPARATION_STALE`,
 `CONTEXT_SOURCE_CHANGED`), `CORRUPT_STATE`, `CONTEXT_ACCOUNTING_INVALID`,
 `ACTION_BLOCKED` for an unsupported policy or action, every human-approval code,
-and non-timeout adapter errors; descriptor launcher-failure policy
+and non-timeout adapter errors (the helper prepares once more before a
+`CONTEXT_PREPARATION_STALE` blocks, while the first attempt used under half the helper timeout); descriptor launcher-failure policy
 and the ten-second host limit are unchanged. Helper output that is not a JSON
 decision object exits 0 on a prompt or SessionStart and 2 on TaskCompleted (an
 uncaught error before, exit 1: a deliberate change). See

@@ -1,5 +1,6 @@
 """Host event policy and advisory cache; parent-input facts grant no permission."""
 import json
+import time
 from pathlib import Path
 from .bootstrap import discover_project
 from .host_locators import read_locator, locator_path, read_task_index
@@ -12,10 +13,31 @@ from .hook_envelopes import project_control, HOST_OMITTED, HOST_MESSAGE, has_bod
 BUDGET_FIELDS=('required_bytes','required_setting_bytes','max_bytes','component_bytes','limit','measured','effective','source','setting')
 
 
+_clock=time.monotonic
+
+
+def _stale_retry_window():
+    """Task 27i-2 (ruling IB6): a re-preparation is attempted only while the first attempt used under half of the
+    adapter's helper timeout, so both fit before the adapter gives up on the helper."""
+    from .limits import LIMITS
+    return LIMITS['claude_adapter.helper_timeout_seconds'].default/2
+
+
 def evaluate(project_dir, session_id, event, task_id=None):
-    """The hook decision. Unusable project settings never change it: the defaults apply and an advisory names why."""
+    """The hook decision. Unusable project settings never change it: the defaults apply and an advisory names why.
+
+    Task 27i-2 (M5, ruling IB6): a brief whose preparation went stale (the journal moved while it was prepared, say the
+    host's own background command committing) is prepared once more from the current state before the hook blocks.
+    Only CONTEXT_PREPARATION_STALE is retried, once, and only within the time window; a second stale result blocks,
+    so AUT-2's blocking preparation refusals are unchanged. The retry runs before the stop is recorded, so an absorbed
+    race leaves no stop."""
+    started=_clock()
     notes={'context':{'project_dir':str(project_dir),'session_id':session_id,'task_id':task_id}}
     result=_evaluate(project_dir,session_id,event,task_id,notes)
+    if (isinstance(result,dict) and result.get('status')=='block' and result.get('reason_code')=='CONTEXT_PREPARATION_STALE'
+            and _clock()-started<_stale_retry_window()):
+        notes={'context':{'project_dir':str(project_dir),'session_id':session_id,'task_id':task_id}}
+        result=_evaluate(project_dir,session_id,event,task_id,notes)
     result=_with_recovery(result,notes['context'])
     if notes.get('advisory') and isinstance(result,dict):result={**result,'advisory':notes['advisory']}
     delivery=_record_stops(result,notes['context'],event)

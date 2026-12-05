@@ -43,11 +43,15 @@ class StaleRetry(unittest.TestCase):
         decision, spawned = self.evaluate('UserPromptSubmit', commits=1)
         self.assertEqual(decision['status'], 'allow', decision)
         self.assertEqual(spawned, 2, 'the brief is prepared twice')
+        stops = self.root / 'stops.jsonl'
+        recorded = stops.read_text(encoding='utf-8') if stops.exists() else ''
+        self.assertNotIn('CONTEXT_PREPARATION_STALE', recorded, 'an absorbed race records no stop')
 
     def test_a_journal_that_keeps_advancing_still_blocks(self):
         decision, spawned = self.evaluate('UserPromptSubmit', commits=5)
         self.assertEqual((decision['status'], decision['reason_code']), ('block', 'CONTEXT_PREPARATION_STALE'), decision)
         self.assertEqual(spawned, 2, 'only one re-preparation')
+        self.assertIn('CONTEXT_PREPARATION_STALE', (self.root / 'stops.jsonl').read_text(encoding='utf-8'))
 
     def test_other_refusals_are_not_retried(self):
         calls = []
@@ -67,7 +71,7 @@ class StaleRetry(unittest.TestCase):
             calls.append(args)
             return {'status': 'block', 'reason_code': 'CONTEXT_PREPARATION_STALE'}
         clock = iter([0.0, 100.0, 100.0, 100.0, 100.0])
-        with patch.object(host_hook, '_evaluate', stale), patch.object(host_hook.time, 'monotonic', lambda: next(clock)):
+        with patch.object(host_hook, '_evaluate', stale), patch.object(host_hook, '_clock', lambda: next(clock)):
             decision = host_hook.evaluate(self.project, 's1', 'UserPromptSubmit')
         self.assertEqual(decision['reason_code'], 'CONTEXT_PREPARATION_STALE')
         self.assertEqual(len(calls), 1)
