@@ -52,6 +52,46 @@ class TransportStderr(unittest.TestCase):
         self.assertIn('boom', tail)
         self.assertNotIn(secret, tail)
 
+    def test_the_refusal_tail_does_not_depend_on_drain_timing(self):
+        from workflow_lib import native_models
+        from workflow_lib.process_transport import JsonLineProcess
+        original = JsonLineProcess._drain_stderr
+
+        def slow(self):
+            time.sleep(0.6)  # a drain thread that trails the response by far more than any fixed settle
+            original(self)
+        server = ('import sys,json\n'
+                  'sys.stderr.write("ERROR codex_core: late-boom\\n");sys.stderr.flush()\n'
+                  'v=json.loads(sys.stdin.readline())\n'
+                  'print(json.dumps({"id":v["id"],"error":{"code":-32000,"message":"failed"}}),flush=True)\n')
+        with mock.patch.object(native_models, 'os', _AsWindows()), mock.patch.object(JsonLineProcess, '_drain_stderr', slow):
+            with self.assertRaises(native_models.NativeError) as caught:
+                native_models.RPC(str(ROOT), [sys.executable, '-c', server])
+        self.assertIn('late-boom', caught.exception.details.get('server_stderr_tail') or '')
+
+    def test_close_keeps_the_tail(self):
+        from workflow_lib.process_transport import JsonLineProcess
+        server = 'import sys,time\nsys.stderr.write("kept-line\\n");sys.stderr.flush()\ntime.sleep(30)\n'
+        process = JsonLineProcess([sys.executable, '-c', server], str(ROOT), 1 << 20)
+        deadline = time.monotonic() + 10
+        while 'kept-line' not in process.stderr_text() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        process.close()
+        self.assertIn('kept-line', process.stderr_text())
+
+    def test_the_hook_worker_launch_survives_noisy_stderr_inside_its_deadline(self):
+        from workflow_lib.process_transport import JsonLineProcess
+        from workflow_lib.lifecycle_hooks import minimal_env
+        server = ('import sys,json\n'
+                  'sys.stderr.write("z" * (200 * 1024));sys.stderr.flush()\n'
+                  'v=json.loads(sys.stdin.readline())\n'
+                  'print(json.dumps({"echo":v["n"]}),flush=True)\n')
+        started = time.monotonic()
+        with JsonLineProcess([sys.executable, '-c', server], str(ROOT), 1 << 20, env=minimal_env()) as worker:
+            worker.send({'n': 7}, 5)
+            self.assertEqual(worker.next(5), {'echo': 7})
+        self.assertLess(time.monotonic() - started, 5)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -511,8 +511,7 @@ class RPC:
                 self.stderr_cut = True
     def stderr_text(self):
         if self.transport is not None:
-            time.sleep(0.1)  # the drain thread may trail the response by a moment
-            return self.transport.stderr_text()
+            return self.transport.finish_stderr()  # the refusal ends the exchange: stop, drain to EOF, then read
         self.drain_stderr()
         return stderr_tail_text(getattr(self,'stderr_tail',b''),getattr(self,'stderr_cut',False))
     def send(self,value,deadline=None):

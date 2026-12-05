@@ -284,6 +284,7 @@ class JsonLineProcess:
         self.process = spawn(argv, cwd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
         self._stderr_tail = bytearray()
         self._stderr_cut = False
+        self._stopped = False
         self._stderr_lock = threading.Lock()
         self._stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
         self._stderr_thread.start()
@@ -303,7 +304,18 @@ class JsonLineProcess:
                         del self._stderr_tail[:-STDERR_RAW]
                         self._stderr_cut = True
         except (OSError, ValueError):
-            pass
+            pass  # EOF is the normal end; a pipe closed under the thread also just ends the drain
+
+    def finish_stderr(self, timeout: float = 2) -> str:
+        """Stop the process tree, wait (bounded) for the drain to reach EOF, and return the raw tail."""
+        self._stop_once()
+        self._stderr_thread.join(timeout=timeout)
+        return self.stderr_text()
+
+    def _stop_once(self):
+        if not self._stopped:
+            self._stopped = True
+            stop_tree(self.process)
 
     def stderr_text(self) -> str:
         with self._stderr_lock:
@@ -379,13 +391,18 @@ class JsonLineProcess:
     def close(self):
         self._closed.set()
         try:
-            stop_tree(self.process)
+            self._stop_once()
         finally:
-            self.process.stdin.close()
-            self.process.stdout.close()
-            self._reader.join(timeout=2)
-            self._stderr_thread.join(timeout=2)
-            self.process.stderr.close()
+            try:
+                self.process.stdin.close()
+            finally:
+                try:
+                    self.process.stdout.close()
+                finally:
+                    self._reader.join(timeout=2)
+                    self._stderr_thread.join(timeout=2)
+                    if not self._stderr_thread.is_alive():  # never close a pipe the drain may still be reading
+                        self.process.stderr.close()
 
     def __enter__(self):
         return self
