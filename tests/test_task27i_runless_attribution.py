@@ -16,6 +16,10 @@ sys.path.insert(1, str(ROOT / 'tests'))
 from test_stop_taxonomy import defects_of, seed_state  # noqa: E402
 from workflow_lib.stop_taxonomy import acceptance_report  # noqa: E402
 
+# test_stop_taxonomy puts tests/ at sys.path[0]; keep the scripts directory first (test_task27i_round1.TestPathOrder).
+sys.path.remove(str(ROOT / 'skills/workflow/scripts'))
+sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
+
 RUN = 'text-helpers'
 OP = 'text-helpers-unit-suite-final'
 

@@ -89,7 +89,9 @@ with its class and code, counts human approvals per item, and passes only for a 
   input files unchanged after use. A stop that still names no run is attributed to the run only when
   both hold: the control root holds exactly one run, and the stop precedes that run's start row. It is then classified by
   the normal rules (agent-recovered only when its printed recovery's command later succeeded; no recovery is an
-  `opaque-error`; always-defect codes stay defects). Every other stop that names no run is listed under `unattributed`
+  `opaque-error`; always-defect codes stay defects). A stop that names no run after the run's start (a command refused
+  before it read the input naming the run) is also the run's when its printed recovery is agent-recovered by a success
+  under the same operation id that names the run; it is listed once. Every other stop that names no run is listed under `unattributed`
   and fails the report unless it is a human approval. Use one control root per acceptance run: any other run in the root's state also counts as a restart.
 - Hook blocks and advisories are recorded under the session's control root, including the adapter's own limits and a
   failing helper. Nothing is recorded, and no root created, when no root resolves: check transcripts for hook output.

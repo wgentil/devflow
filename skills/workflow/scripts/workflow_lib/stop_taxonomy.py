@@ -1110,6 +1110,16 @@ def _pending_questions(root: Path, run_id: str) -> list:
         return []
 
 
+def _rerun_for_run(row: dict, classified: dict, later: list, run_id: str) -> bool:
+    """The success that resolved a run-less refusal ran under the refusal's own operation id and names ``run_id``."""
+    resolved = classified.get('resolved_by') if isinstance(classified.get('resolved_by'), dict) else {}
+    operation = row.get('operation_id')
+    if not isinstance(operation, str) or not operation or resolved.get('operation_id') != operation:
+        return False
+    return any(isinstance(entry, dict) and entry.get('operation_id') == operation and entry.get('run_id') == run_id
+               and _succeeded(entry) for entry in later)
+
+
 def _governing_notes(root: Path, run_id: str) -> list:
     """Task 27i-2 (CX4-O1, ruling IB4): a run started with no governing inputs (its stored governing digest is null) is
     noted; it is allowed, so it is never a stop or a defect."""
@@ -1308,11 +1318,18 @@ def acceptance_report(root: Path, run_id: str, *, approval_limits: dict) -> dict
     finally:
         FOREIGN_DECISIONS.reset(token)
     start = _sole_run_start(root, rows, run_id)
+    own_start = next((position for position, row in enumerate(rows) if _is_start(row) and row.get('run_id') == run_id), None)
     for position, row in enumerate(rows):
         if _is_stop(row) and row.get('kind') != 'advisory' and not row.get('run_id'):
             # F4(b): in a root that holds only this run, a stop before its start belongs to it and is classified normally.
             before_start = start is not None and position < start
-            record(row, classify_stop(row, rows[position + 1:], rows[:position]), position, before_start)
+            classified = classify_stop(row, rows[position + 1:], rows[:position])
+            # Task 27i-2 (CX4-F2, ruling IB6): after this run's start, a run-less refusal (argparse refused before the
+            # input naming the run was read) whose printed fix the agent reran under the same operation id, succeeding
+            # for this run, is this run's agent-recovered stop (AL1), listed once.
+            rerun = (own_start is not None and position > own_start and classified.get('class') == 'agent-recovered'
+                     and _rerun_for_run(row, classified, rows[position + 1:], run_id))
+            record(row, classified, position, before_start or rerun)
     for row in _delivered(sequence):
         entry = {'class': 'human-approval', 'decision': 'delivery-approval', 'reason_code': 'DELIVERY_CONFIRMATION',
                  'evidence': 'derived-from-delivery-record', 'operation_id': row.get('operation_id'), 'source': 'cli',
