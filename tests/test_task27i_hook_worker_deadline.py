@@ -6,8 +6,16 @@ and under concurrent load, and pin that the transport itself (27h round 4's stde
 latency that eats into the deadline. They pass on the code as it is: the cause found is runner load, not a product
 defect. Measured locally (18 cores): a real prepare-context worker takes about 0.09 s idle; with 54 busy processes and
 four concurrent hooks its median was 2.2 to 3.5 s and its maximum 6.0 to 7.5 s over two runs, past the 5 s
-default."""
+default.
+The two load classes spawn many real workers at once, so they would add load beside the protected hook modules in a
+parallel CI job and recreate the flake they measure. They are opt-in and skipped by default. To run the measurement:
+
+    cd tests && DEVFLOW_HOOK_LOAD_TESTS=1 PYTHONPATH=.. python3 -B -m unittest -v test_task27i_hook_worker_deadline
+
+The near-deadline tests always run; each leaves most of its deadline as headroom.
+"""
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -40,10 +48,10 @@ class NearTheDeadline(unittest.TestCase):
         return result, time.monotonic() - started
 
     def test_a_reply_inside_the_deadline_is_delivered(self):
-        # One third of the deadline is left for spawn, send, read and close.
-        worker = self.worker('import json,sys,time\nsys.stdin.readline()\ntime.sleep(2)\n'
+        # Nine of the ten seconds are left for spawn, send, read and close, even on a loaded runner.
+        worker = self.worker('import json,sys,time\nsys.stdin.readline()\ntime.sleep(1)\n'
                              f'print({json.dumps(json.dumps(ALLOW))},flush=True)\n')
-        result, _ = self.dispatch(worker, 6)
+        result, _ = self.dispatch(worker, 10)
         self.assertEqual((result['status'], result['reason_code']), ('allow', 'HOOK_COMPLETE'), result)
 
     def test_a_worker_that_lingers_after_its_reply_does_not_hold_the_hook(self):
@@ -52,9 +60,9 @@ class NearTheDeadline(unittest.TestCase):
         worker = self.worker('import json,sys,time\nsys.stdin.readline()\n'
                              f'print({json.dumps(json.dumps(ALLOW))},flush=True)\n'
                              'for n in range(300):\n    sys.stderr.write("still here %d\\n" % n); sys.stderr.flush(); time.sleep(0.1)\n')
-        result, elapsed = self.dispatch(worker, 5)
+        result, elapsed = self.dispatch(worker, 10)
         self.assertEqual(result['status'], 'allow', result)
-        self.assertLess(elapsed, 10, 'close waited for the worker instead of stopping it')
+        self.assertLess(elapsed, 20, 'close waited for the worker instead of stopping it')
 
     def test_a_worker_past_its_deadline_is_refused_promptly(self):
         worker = self.worker('import sys,time\nsys.stdin.readline()\ntime.sleep(60)\n')
@@ -63,6 +71,11 @@ class NearTheDeadline(unittest.TestCase):
         self.assertLess(elapsed, 10, 'the refusal waited for the worker')
 
 
+LOAD = unittest.skipUnless(os.environ.get('DEVFLOW_HOOK_LOAD_TESTS') == '1',
+                           'opt-in load measurement: set DEVFLOW_HOOK_LOAD_TESTS=1 (see the module docstring)')
+
+
+@LOAD
 class RealPreparationUnderLoad(unittest.TestCase):
     """The path both flakes ran: `_prepared_response` composing a real brief in the real worker. Four hooks compose at
     once; the deadline is wide, so only a transport hang (never a slow runner) could fail this."""
@@ -92,6 +105,7 @@ class RealPreparationUnderLoad(unittest.TestCase):
         self.assertEqual([(r['status'], r['reason_code']) for r in results], [('allow', 'HOOK_COMPLETE')] * 8)
 
 
+@LOAD
 class RealWorkerUnderLoad(unittest.TestCase):
     def test_concurrent_real_workers_all_answer(self):
         # Eight hooks at once, each spawning the real worker (context_hooks.py), with a deadline wide enough that only a
