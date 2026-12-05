@@ -66,16 +66,27 @@ def require_review_policy(subject: dict):
     bounded(policy, run=subject)
 
 
-def review_bindings(subject: dict, scope: dict) -> dict:
+def review_bindings(subject: dict, scope: dict, *, like=None) -> dict:
+    """``questions_hash`` (task 27i, ruling IA1) is the AL3 question projection RED/GREEN contracts bind, so a settled,
+    validated material=false answer by itself changes no contract, risk record or review package; a pending question, a
+    material answer and a reopened one still change it. ``like``: the bindings a stored record carries. One bound before
+    27i with the full question binding is compared in that form while it still equals it, so recorded reviews replay."""
     bounded(scope, run=subject)
     _require(isinstance(scope, dict), 'Review scope must be an object.')
     from .implementation_contracts import contract_binding
+    from .clarifications import verification_clarification_binding
+    question_scope = {'item_id': scope['item_id']} if scope.get('item_id') else {}
+    questions = verification_clarification_binding(subject, question_scope)
+    if isinstance(like, dict) and like.get('questions_hash') not in (None, questions):
+        full = clarification_binding(subject, question_scope)
+        if like.get('questions_hash') == full:
+            questions = full
     return {'source_identity': subject.get('source_identity'), 'scope_hash': digest(scope),
             'policy_hash': digest(subject.get('review_policy', {})),
             'authority_hash': subject.get('review_contract_hash') or subject.get('plan', {}).get('spec_hash'),
             'plan_hash': digest(subject.get('plan', {})),
             'contract_hash': contract_binding(subject,scope),
-            'questions_hash': clarification_binding(subject, {'item_id': scope['item_id']} if scope.get('item_id') else {})}
+            'questions_hash': questions}
 
 
 def _citation(value):
@@ -94,7 +105,7 @@ def review_requirements(subject: dict, scope: dict, risk: dict) -> dict:
         require_review_policy(subject)
     except WorkflowError as exc:
         return {**base, 'status': 'block', 'reason_code': exc.code, 'risk_status': 'unknown'}
-    bindings = review_bindings(subject, scope)
+    bindings = review_bindings(subject, scope, like=risk.get('bindings') if isinstance(risk, dict) else None)
     current = (isinstance(risk, dict) and type(risk.get('schema_version')) is int and risk['schema_version'] == 1
                and bindings.get('source_identity') and risk.get('bindings') == bindings
                and risk.get('classification') in {'substantive', 'lightweight'}
@@ -128,7 +139,7 @@ def review_requirements(subject: dict, scope: dict, risk: dict) -> dict:
                 exemptions.pop(p, None)
     escalation_refs=[]
     for row in subject.get('review_risk_escalations',[]):
-        if isinstance(row,dict) and row.get('scope')==scope and row.get('bindings')==bindings:
+        if isinstance(row,dict) and row.get('scope')==scope and row.get('bindings') in (bindings,review_bindings(subject,scope,like=row.get('bindings'))):
             extra=row.get('required_perspectives')
             if not isinstance(extra,list) or not extra or any(p not in PERSPECTIVES for p in extra):extra=list(PERSPECTIVES)
             required.update(extra);required.update({'code','test'});lightweight=False
@@ -179,12 +190,15 @@ def adopt_review_policy(subject: dict, authorization: dict) -> dict:
     _require(selected in {None, 1}, 'Migrate unsupported enforcement explicitly before review adoption.')
     updated = adopt_enforcement(subject, authorization) if selected is None else deepcopy(subject)
     updated['review_policy'] = {**new_review_policy(), 'authorization': deepcopy(authorization)}
+    from .clarifications import clear_question_staleness
     for rows in updated.get('reviews', {}).values():
         for review in rows:
             review['fresh'] = False
+            clear_question_staleness(review)
     for acceptance in updated.get('acceptances', []):
         acceptance['fresh'] = False
     for proof in updated.get('verifier_proofs', {}).values():
+        clear_question_staleness(proof)
         proof['semantic_status'] = 'pending-review'
         proof.pop('semantic_review_id', None)
         proof.pop('semantic_approval', None)

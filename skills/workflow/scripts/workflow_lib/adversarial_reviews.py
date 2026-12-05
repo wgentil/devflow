@@ -55,7 +55,7 @@ def adversarial_bindings(subject,scope,*,like=None):
     if isinstance(like,dict) and like.get('checks_hash')!=checks:
         run_wide=digest({'config':subject.get('hardening_config',{}),'proofs':subject.get('hardening_proofs',{})})
         if like.get('checks_hash')==run_wide:checks=run_wide
-    return {'schema_version':1,'inputs':review_bindings(subject,scope),
+    return {'schema_version':1,'inputs':review_bindings(subject,scope,like=like.get('inputs') if isinstance(like,dict) else None),
         'assessment_hash':assessment(subject,scope)['assessment_hash'],'proofs':proofs,
         'checks_hash':checks,
         'challenges_hash':digest(subject.get('test_challenges',{})),

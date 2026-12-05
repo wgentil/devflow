@@ -118,14 +118,21 @@ def verification_clarification_binding(subject: dict, scope: dict) -> str:
     changes the contract. A pending question, a material answer and a reopened question stay in, so each of them still
     changes the contract and still needs a new RED."""
     from .document_units import digest
-    rows = {}
-    for row in current_questions(subject, scope):
-        answer = row.get('answer') if isinstance(row.get('answer'), dict) else {}
-        if (row.get('status') == 'answered' and answer.get('question_version') == row.get('version')
-                and answer.get('material') is False and answer_authorized(subject, answer)):
-            continue
-        rows[row['id']] = row
-    return digest(rows)
+    return digest({row['id']: row for row in projected_questions(subject, current_questions(subject, scope))})
+
+
+def settled_non_material(subject: dict, row) -> bool:
+    """AL3: the row is answered at its current version, material=false, with validated human authority (AM5)."""
+    if not isinstance(row, dict):
+        return False
+    answer = row.get('answer') if isinstance(row.get('answer'), dict) else {}
+    return (row.get('status') == 'answered' and answer.get('question_version') == row.get('version')
+            and answer.get('material') is False and answer_authorized(subject, answer))
+
+
+def projected_questions(subject: dict, rows) -> list:
+    """The rows the AL3 projection keeps: every question except a settled non-material one."""
+    return [row for row in rows or [] if not settled_non_material(subject, row)]
 
 
 def clarification_binding_for(subject: dict, scope: dict, kind) -> str:
@@ -141,23 +148,83 @@ def settle_question_staleness(subject: dict, question_id: str, version, non_mate
     other change to the questions stands between it and its GREEN. Test paths, targets, bytes, runner and argv are bound
     in the contract itself: a GREEN over any change to them still finds no RED and needs a new one."""
     for proof in subject.get('verification_proofs', {}).values():
-        marker = proof.get(QUESTION_STALE)
-        if not isinstance(marker, dict) or marker['questions'].get(question_id) != version:
+        marker = _settled_marker(proof, question_id, version, non_material)
+        if marker is None:
             continue
-        if not non_material:
-            proof.pop(QUESTION_STALE)
-            continue
-        del marker['questions'][question_id]
-        if marker['questions']:
-            continue
-        proof.pop(QUESTION_STALE)
         contract = (proof.get('integrity') or {}).get('contract') or {}
-        if (proof.get('fresh') is False and _restorable_red(proof) and marker.get('proof_hash') == _proof_hash(proof)
-                and contract.get('clarification_binding') == verification_clarification_binding(subject, {'item_id': proof['item_id']})):
-            if marker.get('fresh') is None:
-                proof.pop('fresh')
-            else:
-                proof['fresh'] = marker['fresh']
+        # Task 27i (IA1): a GREEN also binds the source it ran on, so an observed change since then keeps it stale.
+        if (proof.get('fresh') is False and _restorable(proof) and marker.get('proof_hash') == _proof_hash(proof)
+                and contract.get('clarification_binding') == verification_clarification_binding(subject, {'item_id': proof['item_id']})
+                and (proof.get('phase') == 'RED' or proof.get('source_identity') == subject.get('source_identity'))):
+            _restore(proof, marker, 'fresh')
+    # Task 27i (IA1): the gate proof of a GREEN restored above, then the reviews whose package bindings are current again.
+    proofs = subject.get('verification_proofs', {})
+    for proof in subject.get('verifier_proofs', {}).values():
+        marker = _settled_marker(proof, question_id, version, non_material)
+        if marker is None:
+            continue
+        evidence = proofs.get(proof.get('evidence_id')) or {}
+        if (marker.get('proof_hash') == _row_hash(proof, ('fresh', 'passed')) and evidence.get('passed') is True
+                and evidence.get('fresh') is not False and QUESTION_STALE not in evidence
+                and evidence.get('source_identity') == subject.get('source_identity')):
+            _restore(proof, marker, 'fresh')
+            _restore(proof, marker, 'passed')
+    for rows in (subject.get('reviews') or {}).values():
+        for review in rows if isinstance(rows, list) else []:
+            marker = _settled_marker(review, question_id, version, non_material)
+            if marker is not None and marker.get('review_hash') == _row_hash(review, ('fresh',)) and _review_inputs_current(subject, review):
+                _restore(review, marker, 'fresh')
+
+
+def _settled_marker(row: dict, question_id: str, version, non_material: bool):
+    """AL5: settle ``question_id`` on the row's question-staleness marker. Returns the marker once no question holds the
+    row and the answer was non-material (the row may then be restored), else None. A material answer drops the marker,
+    so the row stays stale for good."""
+    marker = row.get(QUESTION_STALE) if isinstance(row, dict) else None
+    if not isinstance(marker, dict) or marker['questions'].get(question_id) != version:
+        return None
+    if not non_material:
+        row.pop(QUESTION_STALE)
+        return None
+    del marker['questions'][question_id]
+    if marker['questions']:
+        return None
+    row.pop(QUESTION_STALE)
+    return marker
+
+
+def _restore(row: dict, marker: dict, key: str) -> None:
+    if marker.get(key) is None:
+        row.pop(key, None)
+    else:
+        row[key] = marker[key]
+
+
+def _row_hash(row: dict, flags: tuple) -> str:
+    from .document_units import digest
+    return digest({k: v for k, v in row.items() if k not in flags and k != QUESTION_STALE})
+
+
+def _review_inputs_current(subject: dict, review: dict) -> bool:
+    """Task 27i (IA1): the review's package bindings equal the current ones (the projected question binding, its GREEN
+    proofs, findings and, under the adversarial contract, policy, plan, contract, risk and check bindings)."""
+    try:
+        from .stored_records import require_package
+        package = require_package((subject.get('review_packages') or {}).get(review.get('package_hash')))
+        if not isinstance(package, dict):
+            return False
+        from .review_enforcement import review_bindings_current
+        if not review_bindings_current(subject, package, live=False):
+            return False
+        bound = package.get('adversarial_bindings')
+        if isinstance(bound, dict):
+            from .adversarial_reviews import adversarial_bindings, logical_scope
+            scope = logical_scope(package.get('role'), package.get('item_id'))
+            if bound != adversarial_bindings(subject, scope, like=bound) or review.get('adversarial_bindings') not in (None, bound):
+                return False
+        return True
+    except Exception:
+        return False
 
 
 def invalidate_proof(proof: dict, reason: str) -> None:
@@ -171,7 +238,8 @@ def invalidate_proof(proof: dict, reason: str) -> None:
 
 
 def clear_question_staleness(proof: dict) -> None:
-    """Another invalidation made this proof stale: no answer may make it fresh again."""
+    """Another invalidation made this proof (task 27i: or gate proof, or review) stale: no answer may make it current
+    again. Every invalidation of a review or gate proof outside ``invalidate_question_evidence`` calls it."""
     proof.pop(QUESTION_STALE, None)
 
 
@@ -201,11 +269,23 @@ def _proof_hash(proof: dict) -> str:
     return digest({k: v for k, v in proof.items() if k not in ('fresh', QUESTION_STALE)})
 
 
-def _restorable_red(proof: dict) -> bool:
-    """An item RED whose contract binds the AL3 question projection (never a proof recorded before AL3)."""
+def _restorable(proof: dict) -> bool:
+    """An item RED or (task 27i, IA1) GREEN whose contract binds the AL3 question projection (never a proof recorded
+    before AL3)."""
     contract = (proof.get('integrity') or {}).get('contract') or {}
-    return (proof.get('phase') == 'RED' and proof.get('passed') is True and proof.get('item_id')
+    return (proof.get('phase') in ('RED', 'GREEN') and proof.get('passed') is True and proof.get('item_id')
             and contract.get('clarification_binding_kind') == 'verification')
+
+
+def _marked(row: dict, question_id: str, version, hash_value, flags: dict):
+    """The question-staleness marker for a row this question makes stale: the existing one with this question added,
+    a new one (the prior flags and the row hash) when ``flags`` is given, else None."""
+    marker = row.get(QUESTION_STALE)
+    if isinstance(marker, dict):
+        return {**marker, 'questions': {**marker['questions'], question_id: version}}
+    if flags is None:
+        return None
+    return {'questions': {question_id: version}, **flags, **hash_value}
 
 
 def invalidate_question_evidence(subject: dict, question_id: str) -> None:
@@ -213,24 +293,38 @@ def invalidate_question_evidence(subject: dict, question_id: str) -> None:
     scoped = {**subject, 'clarifications': {question_id: question}}
     def affected(item_id):
         return bool(relevant_questions(scoped, {'item_id': item_id} if item_id else {}))
+    version = question['version']
     for proof in subject.get('verification_proofs', {}).values():
         if not affected(proof.get('item_id')):
             continue
-        # AL5: remember that only questions made this RED stale, so a non-material answer can make it fresh again.
-        marker = proof.get(QUESTION_STALE)
-        if isinstance(marker, dict):
-            marker = {**marker, 'questions': {**marker['questions'], question_id: question['version']}}
-        elif proof.get('fresh') is not False and _restorable_red(proof):
-            marker = {'questions': {question_id: question['version']}, 'fresh': proof.get('fresh'),
-                      'proof_hash': _proof_hash(proof)}
-        else:
-            marker = None
+        # AL5: remember that only questions made this RED (task 27i: or GREEN) stale, so a non-material answer can make
+        # it fresh again.
+        current = proof.get('fresh') is not False and _restorable(proof)
+        marker = _marked(proof, question_id, version, {'proof_hash': _proof_hash(proof)} if current else {},
+                         {'fresh': proof.get('fresh')} if current else None)
         invalidate_proof(proof, 'a question was asked in its scope')
         if marker is not None:  # only questions hold it stale: the marker is set again after the common invalidation
             proof[QUESTION_STALE] = marker
+    proofs = subject.get('verification_proofs', {})
     for proof in subject.get('verifier_proofs', {}).values():
-        if affected(proof.get('item_id')): proof.update(fresh=False, passed=False)
+        if not affected(proof.get('item_id')):
+            continue
+        # Task 27i (IA1): the gate proof of a restorable GREEN is restored with it.
+        current = (proof.get('passed') is True and proof.get('fresh') is not False
+                   and QUESTION_STALE in (proofs.get(proof.get('evidence_id')) or {}))
+        marker = _marked(proof, question_id, version, {'proof_hash': _row_hash(proof, ('fresh', 'passed'))} if current else {},
+                         {'fresh': proof.get('fresh'), 'passed': True} if current else None)
+        proof.update(fresh=False, passed=False)
+        if marker is not None:
+            proof[QUESTION_STALE] = marker
     for rows in subject.get('reviews', {}).values():
         for review in rows:
-            if affected(review.get('item_id')): review['fresh'] = False
+            if not affected(review.get('item_id')):
+                continue
+            current = review.get('fresh') is not False
+            marker = _marked(review, question_id, version, {'review_hash': _row_hash(review, ('fresh',))} if current else {},
+                             {'fresh': review.get('fresh')} if current else None)
+            review['fresh'] = False
+            if marker is not None:  # task 27i (IA1): restored when its package bindings are current again
+                review[QUESTION_STALE] = marker
     for acceptance in subject.get('acceptances', []): acceptance['fresh'] = False

@@ -79,8 +79,11 @@ def reduce_repair(subject,record):
         for row in updated.get(collection,{}).values():
             invalidate_proof(row,'session repair authorization')
             row['passed']=False
+    from .clarifications import clear_question_staleness
     for rows in updated.get('reviews',{}).values():
-        for row in rows:row['fresh']=False
+        for row in rows:
+            row['fresh']=False
+            clear_question_staleness(row)
     return reduce_session(updated,'authorize-session-repair',{'contract_hash':record['review_contract_hash'],
         'implementer_actor':record['implementer_actor'],'authorization':authorization})
 

@@ -417,6 +417,7 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
                     invalidate_proof(proof, "an approved test change is being applied")
                     if proof_id in affected_run.get("verifier_proofs", {}):
                         affected_run["verifier_proofs"][proof_id]["passed"] = False
+                        affected_run["verifier_proofs"][proof_id].pop("question_stale", None)
     elif kind == "test.change.applied":
         run = data.setdefault("runs", {}).get(payload.get("run_id"))
         proposal = run.get("test_change_proposals", {}).get(payload.get("proposal_id")) if run else None
@@ -435,6 +436,7 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
                     invalidate_proof(proof, "an approved test change was applied")
                     if proof_id in affected_run.get("verifier_proofs", {}):
                         affected_run["verifier_proofs"][proof_id]["passed"] = False
+                        affected_run["verifier_proofs"][proof_id].pop("question_stale", None)
     elif kind == "verification.typed.recorded":
         run = data.setdefault("runs", {}).get(payload.get("run_id"))
         proof = payload.get("proof")
@@ -626,12 +628,15 @@ def _apply_event_body(state: dict, event: dict, *, metrics_source_hash=None, rep
         if item_id not in run.get("items", {}):
             raise WorkflowError("INVALID_EVENT", "amendment references unknown item")
         run["items"][item_id]["status"] = "pending"
+        from .clarifications import clear_question_staleness  # task 27i (IA1): no later answer undoes this
         for proof in run.get("verifier_proofs", {}).values():
             if proof.get("item_id") == item_id:
                 proof["passed"] = False
+                clear_question_staleness(proof)
         for reviews in run.get("reviews", {}).values():
             for review in reviews:
                 review["fresh"] = False
+                clear_question_staleness(review)
         for acceptance in run.get("acceptances", []):
             acceptance["fresh"] = False
     elif kind == "run.approval.recorded":

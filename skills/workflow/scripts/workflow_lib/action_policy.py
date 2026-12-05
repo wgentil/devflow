@@ -95,9 +95,11 @@ def adopt_enforcement(run: dict, authorization: dict) -> dict:
         for proof in updated.get(collection, {}).values():
             invalidate_proof(proof, 'enforcement adoption')
             proof['passed'] = False
+    from .clarifications import clear_question_staleness
     for reviews in updated.get('reviews', {}).values():
         for review in reviews:
             review['fresh'] = False
+            clear_question_staleness(review)
     for acceptance in updated.get('acceptances', []):
         acceptance['fresh'] = False
     updated['state_version'] = run.get('state_version', 0) + 1

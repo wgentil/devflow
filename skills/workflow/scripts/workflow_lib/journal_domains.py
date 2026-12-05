@@ -169,9 +169,11 @@ def _reduce(data, kind, req, version, *, metrics_source_hash=None):
         from .clarifications import invalidate_proof
         for evidence in run.get('verification_proofs', {}).values():
             invalidate_proof(evidence, 'PR rework')
+        from .clarifications import clear_question_staleness
         for entries in run.get('reviews', {}).values():
             for row in entries:
                 row['fresh'] = False
+                clear_question_staleness(row)
         for acceptance in run.get('acceptances', []):
             acceptance['fresh'] = False
         for proof in run.get('hardening_proofs', {}).values():

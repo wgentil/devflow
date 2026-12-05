@@ -221,5 +221,38 @@ class ProjectedBindings(unittest.TestCase):
         self.assertTrue(contract_current(answered, contract))
 
 
+
+class EveryOtherInvalidationClearsTheMarker(unittest.TestCase):
+    """Structural: a function that makes a review stale or a gate proof not passed, other than
+    invalidate_question_evidence, also clears the question-staleness marker, so no later answer undoes it."""
+
+    def test_every_review_or_gate_invalidation_clears_the_marker(self):
+        import ast
+        library = ROOT / 'skills/workflow/scripts/workflow_lib'
+        missing = []
+        for path in sorted(library.glob('*.py')):
+            tree = ast.parse(path.read_text(encoding='utf-8'))
+            for fn in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+                if fn.name == 'invalidate_question_evidence':
+                    continue
+                writes = False
+                for node in ast.walk(fn):
+                    if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and node.value.value is False:
+                        for target in node.targets:
+                            if (isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant)
+                                    and target.slice.value in ('fresh', 'passed')):
+                                owner = ast.unparse(target.value)
+                                if target.slice.value == 'passed' or any(n in owner for n in ('review', 'row')):
+                                    writes = True
+                    if (isinstance(node, ast.Call) and getattr(node.func, 'attr', None) == 'update'
+                            and any(k.arg == 'passed' and isinstance(k.value, ast.Constant) and k.value.value is False
+                                    for k in node.keywords)):
+                        writes = True
+                text = ast.unparse(fn)
+                if writes and not any(name in text for name in ('clear_question_staleness', 'invalidate_proof', 'question_stale')):
+                    missing.append((path.name, fn.name))
+        self.assertEqual(missing, [])
+
+
 if __name__ == '__main__':
     unittest.main()

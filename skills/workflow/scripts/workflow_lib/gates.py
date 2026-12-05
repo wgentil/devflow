@@ -368,12 +368,15 @@ def amend_item(run: dict, item_id: str, replacement: dict, ruling: dict) -> dict
     updated.setdefault("amendments", []).append(amendment)
     updated["plan"] = new_plan
     updated["items"][item_id]["status"] = "pending"
+    from .clarifications import clear_question_staleness  # task 27i (IA1): no later answer undoes this
     for proof in updated.get("verifier_proofs", {}).values():
         if proof.get("item_id") == item_id:
             proof["passed"] = False
+            clear_question_staleness(proof)
     for reviews in updated.get("reviews", {}).values():
         for review in reviews:
             review["fresh"] = False
+            clear_question_staleness(review)
     for acceptance in updated.get("acceptances", []):
         acceptance["fresh"] = False
     return updated

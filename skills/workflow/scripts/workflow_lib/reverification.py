@@ -41,8 +41,10 @@ def begin_reverification(run: dict, item_id: str) -> dict:
 
 def invalidate_item_reviews(run: dict, item_id: str) -> None:
     """Retain evidence history but require new affected review/acceptance."""
+    from .clarifications import clear_question_staleness
     for role, records in run.get('reviews',{}).items():
         for row in records:
             if role in {'branch','acceptance'} or role == 'item' and row.get('item_id') == item_id:
                 row['fresh']=False
+                clear_question_staleness(row)  # task 27i (IA1): no later answer may make it current again
     for row in run.get('acceptances',[]): row['fresh']=False

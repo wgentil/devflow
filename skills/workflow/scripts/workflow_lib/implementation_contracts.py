@@ -37,8 +37,8 @@ def contract_binding(subject, scope):
     return digest(selected)
 
 
-def bindings(subject, scope):
-    return {k: v for k, v in review_bindings(subject, _scope(scope)).items() if k != 'contract_hash'}
+def bindings(subject, scope, like=None):
+    return {k: v for k, v in review_bindings(subject, _scope(scope), like=like).items() if k != 'contract_hash'}
 
 
 def authority_refs(subject, scope):
@@ -227,7 +227,7 @@ def contract_advisories(subject, record, context):
 
 
 def contract_current(subject, contract):
-    return (isinstance(contract, dict) and contract.get('bindings') == bindings(subject, contract.get('scope', {}))
+    return (isinstance(contract, dict) and contract.get('bindings') == bindings(subject, contract.get('scope', {}), like=contract.get('bindings'))
             and contract.get('contract_hash') == digest({k:v for k,v in contract.items() if k != 'contract_hash'}))
 
 

@@ -111,13 +111,17 @@ def apply_enforcement(subject: dict, action: str, record: dict, *, journal: bool
         updated['review_contract'] = replacement
         updated['review_contract_hash'] = replacement_hash
         updated['contract_approval'] = {'content_hash': replacement_hash, 'authorization': deepcopy(authorization)}
-        from .clarifications import invalidate_proof
+        from .clarifications import invalidate_proof, clear_question_staleness
         for proof in updated.get('verification_proofs', {}).values():
             invalidate_proof(proof, 'the standalone review contract was replaced')
         for collection in ('verifier_proofs', 'hardening_proofs'):
-            for proof in updated.get(collection, {}).values(): proof.update(fresh=False, passed=False)
+            for proof in updated.get(collection, {}).values():
+                proof.update(fresh=False, passed=False)
+                clear_question_staleness(proof)
         for rows in updated.get('reviews', {}).values():
-            for review in rows: review['fresh'] = False
+            for review in rows:
+                review['fresh'] = False
+                clear_question_staleness(review)
         for acceptance in updated.get('acceptances', []): acceptance['fresh'] = False
         updated['enforcement_revision'] = subject.get('enforcement_revision', 0) + 1
         return updated
