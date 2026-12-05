@@ -255,6 +255,14 @@ def _dispatch(parsed):
         from workflow_lib.native_models import codex_home_pin
         for key in ('codex_home','codex_home_id','codex_home_shown'):target.pop(key,None)
         if target.get('host') == 'codex':target.update(codex_home_pin())
+        if target is request and (request.get('refresh') is True or request.get('resume') is True) and parsed.root:
+            # Round 1 (M2): a refresh or resume keeps the first pin; one stored expanded is written in the hashed form.
+            from workflow_lib.native_models import refreshed_pin
+            pin_state = read_host(Path(parsed.root),binding_id=request.get('binding_id'),host=request.get('host'),session_id=request.get('session_id'),operation_id=getattr(parsed,'operation_id',None),request=request)
+            prior_binding = pin_state['data'].get('host_bindings',{}).get(request.get('binding_id'))
+            if prior_binding:
+                for key in ('codex_home_id','codex_home_shown'):target.pop(key,None)
+                target.update(refreshed_pin(prior_binding,target.get('host')))
         target['release'] = installed
         from workflow_lib.releases import PACKAGE_ROOT, release_manifest
         target['package_root'] = str(PACKAGE_ROOT)

@@ -16,11 +16,28 @@ BUDGET_FIELDS=('required_bytes','required_setting_bytes','max_bytes','component_
 _clock=time.monotonic
 
 
-def _stale_retry_window():
-    """Task 27i-2 (ruling IB6): a re-preparation is attempted only while the first attempt used under half of the
-    adapter's helper timeout, so both fit before the adapter gives up on the helper."""
-    from .limits import LIMITS
-    return LIMITS['claude_adapter.helper_timeout_seconds'].default/2
+ADAPTER_MARGIN=1  # seconds: the adapter's DEADLINE_MARGIN, and its own work before it starts the helper
+
+
+def _hook_limits(state, run_id, settings=None):
+    """The effective helper timeout and worker deadline (committed settings, then the run's overrides), as the adapter and
+    the hook worker use them."""
+    from .limits import effective_limit, hook_settings
+    if settings is None:settings=hook_settings(state)[0]
+    run=(state or {}).get('runs',{}).get(run_id) if isinstance(state,dict) else None
+    return {key:effective_limit(name,settings=settings,run=run)['value'] for key,name in
+            (('helper_timeout_seconds','claude_adapter.helper_timeout_seconds'),
+             ('worker_deadline_seconds','hook.worker_deadline_seconds'))}
+
+
+def _retry_fits(elapsed, limits):
+    """Task 27i-2 round 1 (ruling I2): a re-preparation can take a whole worker deadline. It is attempted only when that,
+    plus the adapter's margin, still ends before the effective helper timeout; otherwise the stale result blocks as it
+    always did, never the adapter's timeout advisory."""
+    if not isinstance(limits,dict):return False
+    helper=limits.get('helper_timeout_seconds');deadline=limits.get('worker_deadline_seconds')
+    if not all(type(v) in (int,float) for v in (helper,deadline)):return False
+    return elapsed+deadline+ADAPTER_MARGIN<=helper
 
 
 def evaluate(project_dir, session_id, event, task_id=None):
@@ -28,14 +45,15 @@ def evaluate(project_dir, session_id, event, task_id=None):
 
     Task 27i-2 (M5, ruling IB6): a brief whose preparation went stale (the journal moved while it was prepared, say the
     host's own background command committing) is prepared once more from the current state before the hook blocks.
-    Only CONTEXT_PREPARATION_STALE is retried, once, and only within the time window; a second stale result blocks,
+    Only CONTEXT_PREPARATION_STALE is retried, once, and only when a whole worker deadline still fits before the
+    effective helper timeout (``_retry_fits``); a second stale result blocks,
     so AUT-2's blocking preparation refusals are unchanged. The retry runs before the stop is recorded, so an absorbed
     race leaves no stop."""
     started=_clock()
     notes={'context':{'project_dir':str(project_dir),'session_id':session_id,'task_id':task_id}}
     result=_evaluate(project_dir,session_id,event,task_id,notes)
     if (isinstance(result,dict) and result.get('status')=='block' and result.get('reason_code')=='CONTEXT_PREPARATION_STALE'
-            and _clock()-started<_stale_retry_window()):
+            and _retry_fits(_clock()-started,notes.get('hook_limits'))):
         notes={'context':{'project_dir':str(project_dir),'session_id':session_id,'task_id':task_id}}
         result=_evaluate(project_dir,session_id,event,task_id,notes)
     result=_with_recovery(result,notes['context'])
@@ -185,7 +203,8 @@ def _evaluate(project_dir, session_id, event, task_id, notes):
     try:prior=json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
     except (OSError,ValueError):prior={}
     from .limits import hook_settings
-    notes['advisory']=hook_settings(state)[1]
+    settings,notes['advisory']=hook_settings(state)
+    notes['hook_limits']=_hook_limits(state,binding['run_id'],settings=settings)
     # Capture only parent-owned operation identity before worker dispatch.
     raw=host_brief(state,binding)
     scope={'consumer_id':session_id,'run_id':binding['run_id'],'binding_id':binding['binding_id'],

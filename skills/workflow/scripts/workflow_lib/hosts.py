@@ -162,9 +162,21 @@ def apply_host_event(state: dict, kind: str, request: dict) -> dict:
                     'declared_model cannot change on a refresh or resume; once declared it is fixed.')
             if 'declared_model' in prior:
                 req['declared_model'] = prior['declared_model']
-            # Task 27h (HA3): the Codex home pinned at first attach is kept. Task 27i-2 (IB1): as its hash and "~" form, or
-            # as the expanded path a binding stored before 27i-2 holds (kept as is, so old journals replay unchanged).
-            if isinstance(prior.get('codex_home_id'), str) or isinstance(prior.get('codex_home'), str):
+            # Task 27h (HA3): the Codex home pinned at first attach is kept. Task 27i-2 (IB1): as its hash and "~" form.
+            # Round 1 (M2): a pin stored expanded before 27i-2 is migrated when the refresh carries its hash (the command
+            # layer computes it from the prior binding) and dropped by a refresh that carries no pin (a Claude binding);
+            # an event recorded before 27i-2 carries the expanded path and replays exactly as it did.
+            legacy = isinstance(prior.get('codex_home'), str) and not isinstance(prior.get('codex_home_id'), str)
+            if legacy and 'codex_home' not in req:
+                from .native_models import codex_home_id
+                pinned = codex_home_id(prior['codex_home'])
+                shown = req.get('codex_home_shown') if req.get('codex_home_id') == pinned else None
+                for key in ('codex_home', 'codex_home_id', 'codex_home_shown'):
+                    req.pop(key, None)
+                if req.get('host') == 'codex':  # the first pin is kept, hashed; never the current environment's
+                    req.update(codex_home_id=pinned, codex_home_shown=shown if isinstance(shown, str) and shown
+                               else 'codex-home sha256:' + pinned[:12])
+            elif isinstance(prior.get('codex_home_id'), str) or legacy:
                 for key in ('codex_home', 'codex_home_id', 'codex_home_shown'):
                     req.pop(key, None)
                     if key in prior:

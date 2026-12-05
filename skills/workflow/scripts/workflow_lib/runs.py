@@ -75,7 +75,7 @@ def _next_review_scope(run: dict) -> dict:
                 if not review_coverage(run, "item", item)["complete"]:
                     return {"role": "item", "item_id": item}
             return {"role": "branch"} if not review_coverage(run, "branch")["complete"] else {"role": "acceptance"}
-    except (WorkflowError, ValueError, TypeError, KeyError):
+    except WorkflowError:  # round 1 (M6): a review policy that cannot be read; any other error surfaces
         return {"role": "branch"}
     reviews = run.get("reviews", {}) if isinstance(run.get("reviews"), dict) else {}
     passed = lambda row: isinstance(row, dict) and row.get("verdict") == "pass" and row.get("fresh") is not False

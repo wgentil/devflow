@@ -175,15 +175,18 @@ class RefreshKeepsThePin(unittest.TestCase):
                                                                  revision=record['revision']))
         self.assertEqual((refreshed['codex_home_id'], refreshed['codex_home_shown']), ('a' * 64, '~/.codex'))
 
-    def test_a_refresh_of_a_legacy_pin_keeps_it_for_replay(self):
+    def test_a_refresh_of_a_legacy_pin_writes_its_hash(self):
+        # Round 1 (M2): a 27i-2 refresh of a binding pinned expanded keeps that first pin, written hashed; a refresh
+        # recorded before 27i-2 (it carries codex_home) replays unchanged (test_task27i_r1_review_fixes).
         from workflow_lib.hosts import apply_host_event
         state = host_state('/tmp/project')
         record = apply_host_event(state, 'attach', attachment('/tmp/project', codex_home='/pinned/home'))
         refreshed = apply_host_event(state, 'attach', attachment('/tmp/project', codex_home_id='b' * 64,
                                                                  codex_home_shown='~/other', refresh=True,
                                                                  revision=record['revision']))
-        self.assertEqual(refreshed.get('codex_home'), '/pinned/home')
-        self.assertNotIn('codex_home_id', refreshed)
+        self.assertNotIn('codex_home', refreshed)
+        self.assertEqual(refreshed['codex_home_id'], hashlib.sha256(b'/pinned/home').hexdigest())
+        self.assertNotIn('/pinned/home', json.dumps(refreshed))
 
 if __name__ == '__main__':
     unittest.main()

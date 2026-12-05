@@ -7,7 +7,6 @@ import ntpath
 import os
 import re
 from pathlib import Path
-import select
 import selectors
 import shutil
 import signal
@@ -250,13 +249,28 @@ def codex_home_pin(environment=None):
     return {'codex_home_id':codex_home_id(home),'codex_home_shown':_shown(home)}
 
 
+def _legacy_shown(path):
+    """Round 1 (M2): the display form of a pin stored expanded before 27i-2: ``~`` when it lies under this HOME, else only
+    its hash, never the expanded path."""
+    shown=_shown(path)
+    return shown if shown.startswith('~') else 'codex-home sha256:'+codex_home_id(path)[:12]
+
+
 def _pinned(binding):
     """The (id, shown) pin of a binding; a binding stored before 27i-2 holds the expanded realpath, hashed here."""
     if isinstance(binding.get('codex_home_id'),str):
         return binding['codex_home_id'],binding.get('codex_home_shown') or '~'
     if isinstance(binding.get('codex_home'),str):
-        return codex_home_id(binding['codex_home']),_shown(binding['codex_home'])
+        return codex_home_id(binding['codex_home']),_legacy_shown(binding['codex_home'])
     return None
+
+
+def refreshed_pin(prior, host):
+    """Round 1 (M2): the pin a refresh or resume of ``prior`` writes. A Codex binding keeps its first pin, migrated to the
+    hashed form when it was stored expanded; any other binding carries none."""
+    if host!='codex' or not isinstance(prior,dict):return {}
+    found=_pinned(prior)
+    return {'codex_home_id':found[0],'codex_home_shown':found[1]} if found else {}
 
 
 def _shown(path):
@@ -554,7 +568,10 @@ class RPC:
             self.drain_stderr()
             remaining=end-time.monotonic()
             if not getattr(self,'stderr_open',False) or remaining<=0:break
-            try:select.select([self.process.stderr.fileno()],[],[],min(remaining,0.2))
+            try:  # round 1 (M4): selectors, not select.select, so a descriptor of 1024 or more still waits
+                with selectors.DefaultSelector() as waiter:
+                    waiter.register(self.process.stderr,selectors.EVENT_READ)
+                    waiter.select(min(remaining,0.2))
             except (OSError,ValueError):break
         self.stderr_final=stderr_tail_text(getattr(self,'stderr_tail',b''),getattr(self,'stderr_cut',False))
         return self.stderr_final
@@ -624,6 +641,9 @@ class RPC:
             self.send({'id':value['id'],'error':{'code':-32601,'message':'DevFlow does not authorize this server request.'}},deadline)
         return value
     def request(self,method,params,timeout=20):
+        try:return self._request(method,params,timeout)
+        except NativeError as exc:raise self._with_tail(exc)  # round 1 (M3): its own refusals carry the tail too
+    def _request(self,method,params,timeout=20):
         self.sequence+=1;identifier=self.sequence;deadline=time.monotonic()+timeout;self.send({'id':identifier,'method':method,'params':params},deadline)
         while True:
             value=self.next(deadline)

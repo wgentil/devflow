@@ -1116,21 +1116,23 @@ def _rerun_for_run(row: dict, classified: dict, later: list, run_id: str) -> boo
     operation = row.get('operation_id')
     if not isinstance(operation, str) or not operation or resolved.get('operation_id') != operation:
         return False
-    return any(isinstance(entry, dict) and entry.get('operation_id') == operation and entry.get('run_id') == run_id
-               and _succeeded(entry) for entry in later)
+    # Round 1 (M5): the resolver itself, the earliest later success of that operation and command, names the run.
+    resolver = next((entry for entry in later if isinstance(entry, dict) and entry.get('operation_id') == operation
+                     and _succeeded(entry) and ' '.join(_path(entry.get('argv'))) == resolved.get('command')), None)
+    return resolver is not None and resolver.get('run_id') == run_id
 
 
 def _governing_notes(root: Path, run_id: str) -> list:
     """Task 27i-2 (CX4-O1, ruling IB4): a run started with no governing inputs (its stored governing digest is null) is
     noted; it is allowed, so it is never a stop or a defect."""
-    try:
-        from .store import read_state
-        from .run_preflight import GOVERNING_NOTE
+    from .store import WorkflowError, read_state
+    from .run_preflight import GOVERNING_NOTE
+    try:  # round 1 (M6): an unreadable store adds no note (the report fails closed elsewhere); any other error surfaces
         run = read_state(root).get('data', {}).get('runs', {}).get(run_id) or {}
-        if 'governing_digest' in run and run['governing_digest'] is None:
-            return ['The run had ' + GOVERNING_NOTE + ': no governing documents applied to it.']
-    except Exception:
-        pass
+    except (WorkflowError, OSError, ValueError):
+        return []
+    if 'governing_digest' in run and run['governing_digest'] is None:
+        return ['The run had ' + GOVERNING_NOTE + ': no governing documents applied to it.']
     return []
 
 
