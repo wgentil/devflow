@@ -90,13 +90,14 @@ def record_human_approval(run: dict, record: dict) -> dict:
     return updated
 
 
-def red_evidence_decision(run: dict, item_id: str, behavior_id: str, choices=('accept-without-red',)):
+def red_evidence_decision(run: dict, item_id: str, behavior_id: str, choices=('accept-without-red',), targets=None):
     """Task 27i (ruling IA2): (approval key, record) of the person's recorded red-evidence decision for this behavior with
-    one of ``choices``, or None."""
+    one of ``choices`` (and, given ``targets``, exactly those target ids: review M1), or None."""
     for key, found in (run.get('human_approvals') or {}).items():
         subject = found.get('subject') if isinstance(found, dict) and isinstance(found.get('subject'), dict) else {}
         if (found.get('kind') == 'red-evidence-decision' and subject.get('item_id') == item_id
-                and subject.get('behavior_id') == behavior_id and subject.get('choice') in choices):
+                and subject.get('behavior_id') == behavior_id and subject.get('choice') in choices
+                and (targets is None or sorted(subject.get('target_ids') or []) == sorted(targets))):
             return key, found
     return None
 

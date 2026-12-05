@@ -207,7 +207,7 @@ def folded_without_red(subject, record):
     decision as accepting it without RED, so it needs the person's recorded red-evidence decision (choice restructure or
     accept-without-red). Fresh calls only; the reducer and replay are unchanged."""
     from .human_approvals import red_evidence_decision
-    from .test_challenges import _fails
+    from .test_challenges import behavior_covered
     scope = record.get('scope') if isinstance(record, dict) else None
     item_id = scope.get('item_id') if isinstance(scope, dict) else None
     prior = (subject.get('implementation_contracts') or {}).get(scope_key(scope)) if item_id else None
@@ -216,14 +216,12 @@ def folded_without_red(subject, record):
         return
     kept = {b.get('id') for b in behaviors if isinstance(b, dict)}
     named = {t for b in behaviors if isinstance(b, dict) for t in (b.get('target_ids') or []) if isinstance(t, str)}
-    reds = [p for p in (subject.get('verification_proofs') or {}).values() if p.get('phase') == 'RED' and p.get('item_id') == item_id
-            and p.get('passed') is True]
     missing, targets = [], set()
     for old in prior.get('behaviors') or []:
         old_targets = [t for t in (old.get('target_ids') or []) if isinstance(t, str)] if isinstance(old, dict) else []
         if (not old_targets or old.get('id') in kept or not set(old_targets) <= named
-                or any(_fails(p, old_targets) for p in reds)
-                or red_evidence_decision(subject, item_id, old.get('id'), ('restructure', 'accept-without-red'))):
+                or behavior_covered(subject, item_id, old_targets)  # review I1: the same G2 option A rule
+                or red_evidence_decision(subject, item_id, old.get('id'), ('restructure', 'accept-without-red'), targets=old_targets)):
             continue
         missing.append(str(old.get('id')))
         targets |= set(old_targets)

@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'skills/workflow/scripts'))
-sys.path.insert(0, str(ROOT / 'tests'))
+sys.path.insert(1, str(ROOT / 'tests'))  # M5: the scripts directory stays at sys.path[0]
 from workflow_lib.store import WorkflowError, read_state, transact  # noqa: E402
 import test_reviewer_requested_lineage as lineage  # noqa: E402
 import test_task27f_retained_red as retained  # noqa: E402

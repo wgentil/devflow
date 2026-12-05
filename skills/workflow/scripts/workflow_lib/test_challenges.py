@@ -386,9 +386,31 @@ def _retained_covers(subject,item_id,token,current,runner,proof,targets):
         contract_additions(integrity['contract'],current)
     except WorkflowError:
         return False
-    if isinstance(proof.get('runner'),dict) and isinstance(runner,dict) and proof['runner'].get('sha256')!=runner.get('sha256'):
+    if isinstance(proof.get('runner'),dict) and isinstance(runner,dict):
+        if proof['runner'].get('sha256')!=runner.get('sha256'):return False
+    elif current.get('argv_file_hashes'):  # review M2: no runner record to compare while the argv names a runner file
         return False
     return _fails(proof,targets)
+
+
+def behavior_covered(subject,item_id,targets):
+    """Task 27i (review I1): the G2 option A rule used at RED time and package time, for a caller with neither in hand
+    (the contract-merge route). Under the item's current GREEN, ``red_evidence`` (its own pair's RED or a valid retained
+    RED); without a GREEN, the latest passed RED of the current attempt or a valid retained RED for it; without either,
+    nothing covers the behavior."""
+    green=_current_green(subject,item_id)
+    if green is not None:
+        return bool(red_evidence(subject,green,targets)[0])
+    attempts=subject.get('items',{}).get(item_id,{}).get('attempts',[])
+    token=attempts[-1].get('token') if attempts else None
+    proofs=subject.get('verification_proofs',{})
+    reds=[p for p in proofs.values() if p.get('phase')=='RED' and p.get('item_id')==item_id and p.get('token')==token
+          and p.get('passed') is True and p.get('fresh') is not False and isinstance(p.get('integrity'),dict)]
+    if not reds:return False
+    latest=reds[-1]
+    if _fails(latest,targets):return True
+    current=latest['integrity'].get('contract') or {}
+    return any(_retained_covers(subject,item_id,token,current,latest.get('runner'),p,targets) for p in proofs.values())
 
 
 def uncovered_at_red(subject,item_id,token,integrity,runner):
@@ -404,7 +426,7 @@ def uncovered_at_red(subject,item_id,token,integrity,runner):
     for behavior in contract.get('behaviors') or []:
         targets=[t for t in (behavior.get('target_ids') or []) if isinstance(t,str)] if isinstance(behavior,dict) else []
         if not targets or not set(targets)&ran or _fails({'integrity':integrity},targets):continue
-        if red_evidence_decision(subject,item_id,behavior.get('id')):continue
+        if red_evidence_decision(subject,item_id,behavior.get('id'),targets=targets):continue
         if any(_retained_covers(subject,item_id,token,current,runner,p,targets) for p in subject.get('verification_proofs',{}).values()):
             continue
         missing.append(behavior)
@@ -422,7 +444,7 @@ def package_red_guard(subject,item_id):
     ran=set(((green.get('integrity') or {}).get('contract') or {}).get('targets') or [])
     for behavior in contract.get('behaviors') or []:
         targets=[t for t in (behavior.get('target_ids') or []) if isinstance(t,str)] if isinstance(behavior,dict) else []
-        if not targets or not set(targets)&ran or red_evidence_decision(subject,item_id,behavior.get('id')):continue
+        if not targets or not set(targets)&ran or red_evidence_decision(subject,item_id,behavior.get('id'),targets=targets):continue
         qualifying,refused=red_evidence(subject,green,targets)
         if not qualifying:
             raise WorkflowError('TEST_QUALITY_BLOCKED','No RED shows a target of behaviour '+str(behavior.get('id'))+' failing by '
