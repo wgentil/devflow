@@ -197,7 +197,11 @@ class HomePin(unittest.TestCase):
                                  '--operation-id', 'attach-1'], capture_output=True, text=True, env=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         binding = read_state(self.root)['data']['host_bindings']['b1']
-        self.assertEqual(binding['codex_home'], os.path.realpath(str(chosen)))
+        # Task 27i-2 (IB1): the pin is the hash of the realpath plus its "~" form, never the expanded path.
+        from workflow_lib.native_models import codex_home_id
+        self.assertEqual(binding['codex_home_id'], codex_home_id(os.path.realpath(str(chosen))))
+        self.assertEqual(binding['codex_home_shown'], '~/.codex-27h-fixture')
+        self.assertNotIn('codex_home', binding)
 
     def test_a_refresh_keeps_the_pin(self):
         state = host_state(str(self.project))

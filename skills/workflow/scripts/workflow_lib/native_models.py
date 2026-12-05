@@ -237,6 +237,27 @@ def effective_codex_home(environment=None):
     return os.path.realpath(os.path.expanduser(chosen))
 
 
+def codex_home_id(path):
+    """Task 27i-2 (ruling IB1): the stored identity of a Codex home, the sha256 of its realpath."""
+    return hashlib.sha256(path.encode('utf-8')).hexdigest()
+
+
+def codex_home_pin(environment=None):
+    """Task 27i-2 (ruling IB1): the pin `host attach` stores on a Codex binding: the hash of the effective home's realpath
+    and its "~" display form, never the expanded path."""
+    home=effective_codex_home(environment)
+    return {'codex_home_id':codex_home_id(home),'codex_home_shown':_shown(home)}
+
+
+def _pinned(binding):
+    """The (id, shown) pin of a binding; a binding stored before 27i-2 holds the expanded realpath, hashed here."""
+    if isinstance(binding.get('codex_home_id'),str):
+        return binding['codex_home_id'],binding.get('codex_home_shown') or '~'
+    if isinstance(binding.get('codex_home'),str):
+        return codex_home_id(binding['codex_home']),_shown(binding['codex_home'])
+    return None
+
+
 def _shown(path):
     home=os.path.expanduser('~')
     if home and home!='~' and isinstance(path,str):
@@ -260,16 +281,17 @@ def refuse_codex_home(bindings,run,project,roots,environment=None):
     registered repository or the temporary directory. A home the host built for the run is never DevFlow's launch
     environment, so its reviewer could be routed or configured anywhere."""
     home=effective_codex_home(environment)
-    pins=sorted({b['codex_home'] for b in (bindings or {}).values() if isinstance(b,dict) and b.get('run_id')==run.get('id')
-                 and b.get('status','active')=='active' and isinstance(b.get('codex_home'),str)})
+    pinned=dict(sorted({_pinned(b) for b in (bindings or {}).values() if isinstance(b,dict) and b.get('run_id')==run.get('id')
+                        and b.get('status','active')=='active' and _pinned(b)}))
+    pins=set(pinned)
     details={'effective_home':_shown(home)}
-    if pins:details['pinned_home']=_shown(pins[0]) if len(pins)==1 else [_shown(p) for p in pins]
+    if pins:details['pinned_home']=next(iter(pinned.values())) if len(pinned)==1 else sorted(pinned.values())
     protected={_file_identity(path) for path in [project,*roots] if path}-{None}
     if _within(home,protected):
         reason='inside-protected-tree'
     elif _within(home,_temporary_roots()):
         reason='temporary-directory'
-    elif pins and home not in pins:
+    elif pins and codex_home_id(home) not in pins:
         reason='changed'
     else:
         return home

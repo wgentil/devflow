@@ -250,8 +250,11 @@ def _dispatch(parsed):
             raise WorkflowError('INVALID_INPUT', message, details)
         target['project_dir'] = str(discover_project(Path(target['project_dir'])))
         # Task 27h (ruling HA3): the Codex home this host process uses is pinned at attach, from the environment only.
-        from workflow_lib.native_models import effective_codex_home
-        target['codex_home'] = effective_codex_home()
+        # Task 27i-2 (ruling IB1): only a Codex binding is pinned, as the sha256 of the realpath plus a "~" form; the
+        # expanded path is never stored or printed. Any pin the attach file supplies is dropped.
+        from workflow_lib.native_models import codex_home_pin
+        for key in ('codex_home','codex_home_id','codex_home_shown'):target.pop(key,None)
+        if target.get('host') == 'codex':target.update(codex_home_pin())
         target['release'] = installed
         from workflow_lib.releases import PACKAGE_ROOT, release_manifest
         target['package_root'] = str(PACKAGE_ROOT)

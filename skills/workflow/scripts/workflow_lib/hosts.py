@@ -162,8 +162,13 @@ def apply_host_event(state: dict, kind: str, request: dict) -> dict:
                     'declared_model cannot change on a refresh or resume; once declared it is fixed.')
             if 'declared_model' in prior:
                 req['declared_model'] = prior['declared_model']
-            if isinstance(prior.get('codex_home'), str):  # task 27h (HA3): the Codex home pinned at first attach is kept
-                req['codex_home'] = prior['codex_home']
+            # Task 27h (HA3): the Codex home pinned at first attach is kept. Task 27i-2 (IB1): as its hash and "~" form, or
+            # as the expanded path a binding stored before 27i-2 holds (kept as is, so old journals replay unchanged).
+            if isinstance(prior.get('codex_home_id'), str) or isinstance(prior.get('codex_home'), str):
+                for key in ('codex_home', 'codex_home_id', 'codex_home_shown'):
+                    req.pop(key, None)
+                    if key in prior:
+                        req[key] = prior[key]
         if req.get('resume'):
             require(not req.get('refresh') and prior and prior['status']=='detached' and prior['revision']==req.get('revision'), 'Resume needs exact detached binding revision.', 'STALE_BINDING')
             require(all(prior.get(k)==req.get(k) for k in ('host','session_id','actor_id','role','run_id','project_dir','package_hash','item_id')), 'Resume cannot change attachment identity or work scope.')
