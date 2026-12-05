@@ -247,9 +247,9 @@ class RecordedDecision(unittest.TestCase):
 
 
 class ContractMerge(unittest.TestCase):
-    def merged(self):
+    def merged(self, in_place=True):
         from workflow_lib.implementation_contracts import contract_admission
-        subject, _, _ = retained.fixture(in_place=True)
+        subject, _, _ = retained.fixture(in_place=in_place)
         subject['id'] = 'run'
         old = subject['implementation_contracts']['item:W3']
         record = {k: copy.deepcopy(v) for k, v in old.items() if k not in ('bindings', 'intent_hash', 'contract_hash', 'schema_version')}
@@ -276,8 +276,8 @@ class ContractMerge(unittest.TestCase):
         admission(subject, record)
 
     def test_folding_a_covered_behavior_needs_no_decision(self):
-        subject, record, admission = self.merged()
-        admission(subject, record)  # r1 failed t_empty by assertion
+        subject, record, admission = self.merged(in_place=False)
+        admission(subject, record)  # r1, a valid retained RED (bound files and runner unchanged), failed t_empty
 
 
 if __name__ == '__main__':
