@@ -287,11 +287,23 @@ def _finding_next_action(run: dict, blockers: list) -> dict:
             "finding_sources": sources}
 
 
-def amend_approval_subject(run: dict, item_id: str, replacement: dict) -> dict:
-    """The subject a human approves for ``run amend-item``: this run, this item, this replacement over this plan."""
+RULING_FIELDS = ("decision", "why", "cost_if_wrong")
+
+
+def amend_ruling_text(ruling: dict) -> dict:
+    """The ruling a person approves for ``run amend-item`` (task 27i-2, ruling IB5): its decision, why and cost."""
+    return {key: ruling.get(key) for key in RULING_FIELDS}
+
+
+def amend_approval_subject(run: dict, item_id: str, replacement: dict, ruling: dict | None = None) -> dict:
+    """The subject a human approves for ``run amend-item``: this run, this item, this replacement over this plan, and
+    (task 27i-2, ruling IB5) this ruling text, by hash."""
     from .document_units import digest
-    return {"run_id": run.get("id"), "item_id": item_id, "replacement_hash": digest(replacement),
-            "plan_hash": hashlib.sha256(_canonical(run.get("plan", {})).encode()).hexdigest()}
+    subject = {"run_id": run.get("id"), "item_id": item_id, "replacement_hash": digest(replacement),
+               "plan_hash": hashlib.sha256(_canonical(run.get("plan", {})).encode()).hexdigest()}
+    if isinstance(ruling, dict):
+        subject["ruling_hash"] = digest(amend_ruling_text(ruling))
+    return subject
 
 
 def amend_item(run: dict, item_id: str, replacement: dict, ruling: dict) -> dict:
@@ -356,11 +368,19 @@ def amend_item(run: dict, item_id: str, replacement: dict, ruling: dict) -> dict
         # Checked here, after the replacement validates and at the command entry point; the journal reducer only
         # stores the recorded approval_hash.
         from .human_approvals import approval_key, require_human_approval
-        subject = amend_approval_subject(run, item_id, replacement)
-        require_human_approval(run, "amend-item", subject)
+        subject = amend_approval_subject(run, item_id, replacement, ruling)
+        try:
+            approved = require_human_approval(run, "amend-item", subject)
+        except WorkflowError as exc:
+            if exc.code == "HUMAN_APPROVAL_REQUIRED":  # the person approves the ruling text it binds, so show it
+                exc.details["ruling"] = amend_ruling_text(ruling)
+            raise
         approval_hash = approval_key("amend-item", subject)
+    recorded = {key: ruling[key] for key in ("actor_id", "decision", "why", "cost_if_wrong")}
+    if approval_hash:  # task 27i-2 (IB5): the approving person is the ruling's actor; the agent that wrote it proposed it
+        recorded = {**recorded, "actor_id": approved["actor_id"], "proposed_by": ruling["actor_id"]}
     amendment = {"item_id": item_id, "old": deepcopy(old), "replacement": deepcopy(replacement),
-                 "ruling": {key: ruling[key] for key in ("actor_id", "decision", "why", "cost_if_wrong")},
+                 "ruling": recorded,
                  "old_plan_hash": expected_hash,
                  **({"approval_hash": approval_hash} if approval_hash else {})}
     new_plan["work_items"][position] = deepcopy(replacement)

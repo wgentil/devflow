@@ -147,7 +147,7 @@ class InRunAmendmentTests(unittest.TestCase):
 
     def approve(self, replacement, ruling):
         from workflow_lib.gates import amend_approval_subject
-        subject = amend_approval_subject(self.run_state(), 'W1', replacement)
+        subject = amend_approval_subject(self.run_state(), 'W1', replacement, ruling)  # task 27i-2: binds the ruling
         path = self.base / 'approval.json'
         path.write_text(json.dumps({'kind': 'amend-item', 'subject': subject, 'actor_id': 'user-1', 'provenance': USER}))
         return self.cli('run', 'approve', '--root', self.root, '--run-id', 'run', '--input', path,

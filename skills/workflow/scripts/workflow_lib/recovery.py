@@ -345,6 +345,8 @@ def _approval(details, context, required):
     if isinstance(details.get('subject'), dict):
         approval['subject'] = details['subject']
         approval['needs'] = ['actor_id', "provenance {kind: 'user-message', ref}"]
+    if isinstance(details.get('ruling'), dict):  # task 27i-2 (IB5): the ruling text the subject's ruling_hash binds
+        approval['ruling'] = details['ruling']
     return [human(decision, ['run', 'approve', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<approval.json>'],
                   inputs={'--input': approval},
                   then=ctx.rerun(), **extra)]
