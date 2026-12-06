@@ -133,8 +133,11 @@ judge the package independently, oracle authority included; the package's
 acceptance reviewers (`review dispatch`, `review drive` reviewer settings and
 `host model-run` on a reviewer binding) a host `prompt` never reaches the
 reviewer, and neither does free text in task facts: `required_output` is
-replaced by DevFlow's fixed text, and `evidence_refs` and `scope` keep only ids
-and relative repository paths. When either is supplied, the result and the
+replaced by DevFlow's fixed text, and `evidence_refs`, `scope` and `task_id` keep
+only reference shapes: a relative path of filename-like segments (optionally
+`:line` or `:line-line`) or `<kind>:<id>` with a kind DevFlow issues (such as
+`plan`, `item`, `requirements`, `spec`, `package`, `finding`, `gate`); a
+replaced `task_id` becomes a hash of itself, so its routing lineage is kept. When either is supplied, the result and the
 receipt record `host_prompt_ignored` or `host_task_ignored` (sha256 and the
 replaced fields) only, never the text; `review dispatch` output adds a
 `HOST_PROMPT_IGNORED` or `HOST_TASK_TEXT_IGNORED` advisory, and the acceptance

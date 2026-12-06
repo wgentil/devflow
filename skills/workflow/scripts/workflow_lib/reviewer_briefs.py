@@ -122,23 +122,37 @@ def correction_text(correction_of, code, field, rule, expected):
             'independently as before; this note corrects only that field.')
 
 
-# Task 27i-3 (review I1): the task facts a host may attach to a reviewer invocation. Only identifiers and repository
-# references survive; free text is replaced, never rendered into the reviewer's turn and never stored.
+# Task 27i-3 (review I1, N1): the task facts a host may attach to a reviewer invocation. Only reference-shaped values
+# survive; free text is replaced, never rendered into the reviewer's turn and never stored.
 REVIEWER_REQUIRED_OUTPUT = "The review report that DevFlow's fixed brief and the package's report_contract define."
-_REFERENCE = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.@/#:+=-]{0,255}$')
-_IDENTIFIER = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.:@/#-]{0,127}$')
+# The reference kinds DevFlow issues or documents: package/journal/spec/verification evidence and authority refs
+# (adversarial_reviews, host_completion, implementation_contracts), item/finding/gate/contract/question ids (contracts,
+# findings, gates and clarifications), review and proof records, and the plan/requirement refs of task facts
+# (docs/examples/delegation-request.json uses requirements:R1).
+REFERENCE_KINDS = frozenset({'package', 'journal', 'spec', 'verification', 'proof', 'item', 'finding', 'gate', 'contract',
+                             'question', 'review', 'plan', 'requirement', 'requirements'})
+_KIND_REF = re.compile(r'^([a-z]+):([A-Za-z0-9][A-Za-z0-9_.#-]{0,95})$')
+_SEGMENT = re.compile(r'^[A-Za-z0-9_@+][A-Za-z0-9_.@+-]{0,63}$')
+_LINES = re.compile(r'^(.*?)(?::[0-9]{1,7}(?:-[0-9]{1,7})?)?$')
 
 
 def _reference(value):
-    """An id (``plan:W1``, ``spec:<hash>#R1``) or a relative repository path (``src/a.py``, ``src/a.py:3``): no
-    whitespace, no absolute path, no parent step."""
-    return (isinstance(value, str) and bool(_REFERENCE.match(value)) and not value.startswith('/')
-            and '..' not in value.split('/'))
+    """A repository-relative path of filename-like segments, with an optional ``:line`` or ``:line-line``
+    (``src/a.py``, ``code.py:3``), or ``<kind>:<id>`` with a kind DevFlow issues (``plan:W1``, ``spec:<hash>#R1``)."""
+    if not isinstance(value, str) or len(value.encode('utf-8')) > 256:
+        return False
+    match = _KIND_REF.match(value)
+    if match:
+        return match.group(1) in REFERENCE_KINDS
+    path = _LINES.match(value).group(1)
+    segments = path.split('/')
+    return bool(path) and len(segments) <= 16 and all(_SEGMENT.match(part) and part not in ('.', '..') for part in segments)
 
 
 def reviewer_task_facts(facts):
     """``(facts, disclosure)``: ``facts`` with the host's free text replaced (``required_output`` by DevFlow's fixed
-    text; ``evidence_refs`` and ``scope`` keep only references; a free-text ``task_id`` becomes a hash id), and
+    text; ``evidence_refs`` and ``scope`` keep only references; a ``task_id`` that is not reference-shaped becomes a hash
+    of itself), and
     ``{'sha256': <of the facts as supplied>, 'fields': [...]}`` when anything was replaced, else None."""
     if not isinstance(facts, dict):
         return facts, None
@@ -154,7 +168,8 @@ def reviewer_task_facts(facts):
         if kept != values:
             clean[key] = kept
             fields.append(key)
-    if isinstance(clean.get('task_id'), str) and not _IDENTIFIER.match(clean['task_id']):
-        clean['task_id'] = 'host-task-' + supplied[:16]
+    if isinstance(clean.get('task_id'), str) and not _reference(clean['task_id']):
+        # Review N2: the replacement hashes only the original id, so a retry keeps its routing lineage.
+        clean['task_id'] = 'host-task-' + hashlib.sha256(clean['task_id'].encode('utf-8')).hexdigest()[:16]
         fields.append('task_id')
     return clean, ({'sha256': supplied, 'fields': sorted(fields)} if fields else None)
