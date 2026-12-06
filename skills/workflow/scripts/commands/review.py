@@ -48,6 +48,8 @@ def register_commands(parser: argparse.ArgumentParser) -> None:
         action.add_argument('--input',required=True)
         action.add_argument('--operation-id',required=name not in {'prerequisites','coverage'})
         action.add_argument('--expected-version',type=int)
+        if name=='coverage':  # task 27j item 2: refuse an incomplete scope by name instead of answering ok
+            action.add_argument('--require-complete',action='store_true')
     for name in ('start','status','next','report','recover','repair-proposal','authorize-repair'):
         action=actions.add_parser(name)
         action.add_argument('--session',required=True)
@@ -298,6 +300,9 @@ def dispatch(parsed: argparse.Namespace) -> dict:
         from workflow_lib.adversarial_reviews import review_coverage
         scope=cli_json_file(parsed.input)
         state=read_current(root,run_id=parsed.run_id)
+        if getattr(parsed,'require_complete',False):
+            from workflow_lib.adversarial_reviews import require_complete_coverage
+            require_complete_coverage(state['data']['runs'][parsed.run_id],scope['role'],scope.get('item_id'),control_root=root,live=True)
         result=review_coverage(state['data']['runs'][parsed.run_id],scope['role'],scope.get('item_id'), control_root=root, live=True)
         effective=result.pop('effective',{})
         return {**result,'effective_reviews':{p:{k:r.get(k) for k in ('review_id','package_hash','verdict','actor_id','invocation_ref','model_invocation_id')} for p,r in effective.items()}}

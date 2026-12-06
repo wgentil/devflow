@@ -314,6 +314,40 @@ def review_coverage(subject:dict,role:str,item_id:str|None=None,*,control_root=N
         'disagreements':disagreements,'prerequisites':prerequisites,'assessment_hash':requirements['assessment_hash']}
 
 
+def coverage_blocker(subject,role,item_id=None,*,control_root=None,live=False):
+    """Task 27j item 2 (W9-F2): the details naming why ``role``/``item_id`` coverage is not complete once its current
+    package exists: the reason codes, the perspectives that need a new report (missing, invalid, and code for a missing
+    or invalid risk_confirmation), the open blocking findings and the package. None when complete or no current package."""
+    coverage=review_coverage(subject,role,item_id,control_root=control_root,live=live)
+    if coverage.get('complete'):return None
+    try:current=adversarial_bindings(subject,logical_scope(role,item_id))
+    except (WorkflowError,ValueError,TypeError,KeyError):return None
+    from .stored_records import require_package
+    packages=[require_package(p) for p in (subject.get('review_packages') or {}).values()]
+    package=next((p for p in reversed(packages) if p and p.get('role')==role and p.get('item_id')==item_id
+                  and p.get('adversarial_bindings')==current),None)
+    if package is None:return None
+    redo=set(coverage.get('missing_perspectives') or [])|set(coverage.get('invalid') or {})
+    if {'INDEPENDENT_BRANCH_RISK_CONFIRMATION_REQUIRED','RISK_CONFIRMATION_INVALID'}&set(coverage.get('reason_codes') or []):
+        redo.add('code')
+    return {'role':role,**({'item_id':item_id} if item_id else {}),'package_hash':package.get('package_hash'),
+            'reason_codes':list(coverage.get('reason_codes') or []),'redispatch_perspectives':[p for p in PERSPECTIVES if p in redo],
+            'blocking_findings':list(coverage.get('blocking_findings') or [])}
+
+
+def require_complete_coverage(subject,role,item_id=None,*,control_root=None,live=False):
+    """Task 27j item 2: `review coverage --require-complete`: the coverage, or REVIEW_COVERAGE_INCOMPLETE naming the
+    blocker (a named stop the AUT-10 scorer classifies). `review coverage` without the flag keeps answering ok."""
+    coverage=review_coverage(subject,role,item_id,control_root=control_root,live=live)
+    if coverage.get('complete'):return coverage
+    blocker=coverage_blocker(subject,role,item_id,control_root=control_root,live=live) or {
+        'role':role,**({'item_id':item_id} if item_id else {}),'reason_codes':list(coverage.get('reason_codes') or []),
+        'redispatch_perspectives':[],'blocking_findings':list(coverage.get('blocking_findings') or [])}
+    raise WorkflowError('REVIEW_COVERAGE_INCOMPLETE','The '+role+' review'+(' of '+item_id if item_id else '')+' coverage is '
+                        'not complete: '+', '.join(blocker['reason_codes']),
+                        {**blocker,'blocker_ids':['coverage:'+c for c in blocker['reason_codes']]})
+
+
 REPORT_FIELDS=('verdict','findings','blockers','reviewed_files','test_oracles','test_quality',
                'risk_confirmation','closure_dispositions','protected_dispositions','diagnostic','reviewed_inputs','review_input_ref','finding_equivalences','finding_partitions','finding_dispositions')
 

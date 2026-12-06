@@ -1222,6 +1222,46 @@ def _native_evidence_invalid(details, context):
 _native_evidence_invalid.scope, _native_evidence_invalid.ids, _native_evidence_invalid.invariant = 'host', (), True
 
 
+def _coverage_recovery(blocker, context):
+    """Task 27j item 2 (W9-F2): a scope whose package and reports exist but whose coverage is not complete. Each open
+    blocking finding is closed first; each perspective that needs a new report is dispatched again against the package
+    (a code report of a whole-scope review must carry risk_confirmation as report_contract states)."""
+    ctx = _Ctx(context)
+    out = []
+    reasons = [str(r) for r in blocker.get('reason_codes') or []]
+    findings = [str(f) for f in blocker.get('blocking_findings') or []]
+    if findings:
+        out.append(command(['run', 'inspect', '--root', ctx.root, '--run-id', ctx.run_id],
+                           note='Open blocking findings: ' + ', '.join(findings) + '. Correct each as its '
+                                'requested_correction says, then review again.'))
+    role = blocker.get('role') if blocker.get('role') in ('item', 'branch') else 'branch'
+    for perspective in blocker.get('redispatch_perspectives') or []:
+        why = ('the code report must carry risk_confirmation exactly as report_contract.risk_confirmation.code states'
+               if perspective == 'code' and {'INDEPENDENT_BRANCH_RISK_CONFIRMATION_REQUIRED', 'RISK_CONFIRMATION_INVALID'} & set(reasons)
+               else 'no passing, current report of this perspective counts')
+        out.append(command(['review', 'dispatch', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<dispatch.json>',
+                            '--operation-id', ctx.op('dispatch-' + str(perspective), blocker.get('item_id') or role)],
+                           {'--input': {'schema': 'review-dispatch', 'role': role, 'package_hash': blocker.get('package_hash'),
+                                        'perspective': perspective, **({'item_id': blocker['item_id']} if blocker.get('item_id') else {}),
+                                        'needs': ['a new invocation_id']}},
+                           note='The ' + role + ' package exists and its reports are recorded, but coverage is not complete ('
+                                + ', '.join(reasons) + '): ' + why + '. Dispatch the ' + str(perspective) + ' perspective '
+                                'again and record exactly the report it returns.'))
+    if not out:
+        out.append(command(['review', 'coverage', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<scope.json>'],
+                           {'--input': {'role': role, **({'item_id': blocker['item_id']} if blocker.get('item_id') else {})}},
+                           note='Coverage is not complete (' + ', '.join(reasons) + '); read the scope\'s coverage.'))
+    return out
+
+
+def _review_coverage_incomplete(details, context):
+    return _coverage_recovery(details, context)
+
+
+_review_coverage_incomplete.scope, _review_coverage_incomplete.ids, _review_coverage_incomplete.invariant = (
+    'review', ('run_id', 'package_hash', 'reason_codes', 'blocker_ids'), False)
+
+
 def _no_eligible_work(details, context):
     """Task 27i-2 (M5-F1, ruling IB3): every item is complete. Each blocking question is the person's answer; then the
     next review phase's package. An item waiting on a dependency keeps the catalog recovery."""
@@ -1231,6 +1271,8 @@ def _no_eligible_work(details, context):
     from .prerequisite_recovery import question_answer
     out = [question_answer(ctx.root, ctx.run_id, str(q['id']), q.get('version'))
            for q in details.get('questions') or [] if isinstance(q, dict) and q.get('id')]
+    if isinstance(details.get('coverage'), dict) and details['coverage'].get('package_hash'):
+        return out + _coverage_recovery(details['coverage'], context)  # task 27j item 2: the actual blocker
     scope = details.get('next_scope') if isinstance(details.get('next_scope'), dict) else {'role': 'branch'}
     role = scope.get('role') if scope.get('role') in ('item', 'branch', 'acceptance') else 'branch'
     item = scope.get('item_id') if role == 'item' and isinstance(scope.get('item_id'), str) else None
@@ -1952,7 +1994,7 @@ RECOVERY = {
     'FINDING_INDEX_BLOCKED': _finding_index_blocked,
     'RELEASE_MISMATCH': _reattach, 'RUN_UNAVAILABLE': _reattach,
     'REPAIR_LEASE_ACTIVE': _repair_status, 'ATTEMPT_ACTIVE': _attempt_active, 'ITEM_INELIGIBLE': _item_ineligible,
-    'NO_ELIGIBLE_WORK': _no_eligible_work, 'NATIVE_MESSAGE_EVIDENCE_INVALID': _native_evidence_invalid,
+    'NO_ELIGIBLE_WORK': _no_eligible_work, 'REVIEW_COVERAGE_INCOMPLETE': _review_coverage_incomplete, 'NATIVE_MESSAGE_EVIDENCE_INVALID': _native_evidence_invalid,
     'ATTEMPT_TOKEN_INVALID': _attempt_token_invalid, 'INVALID_EVENT': _invalid_event,
     'NATIVE_UNAVAILABLE': _native_unavailable, 'NESTED_SANDBOX_UNAVAILABLE': _nested_sandbox,
     'ITEM_REVIEW_SUPERSEDED': _item_review_superseded, 'REVIEW_INPUT_PATHS_INVALID': _review_input_paths, 'FINDING_CLOSURE_BLOCKED': _finding_closure_blocked, 'ORACLE_REVIEW_REQUIRED': _oracle_review_required, 'PATH_ACCESS_DENIED': _path_access, 'PATH_UNAVAILABLE': _path_access,

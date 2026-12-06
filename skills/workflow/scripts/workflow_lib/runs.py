@@ -105,6 +105,17 @@ def no_eligible_work(run: dict) -> WorkflowError:
         " (" + ", ".join("question " + q["id"] for q in questions) + " pending: the person answers it first)" if questions else "")
     details = {"reason": "ITEMS_COMPLETE", "questions": questions, "next_phase": phase, "next_scope": scope,
                "blocker_ids": blockers}
+    if scope["role"] in ("item", "branch"):
+        # Task 27j item 2 (W9-F2): once the scope's package and records exist, the blocker is its coverage, not the phase.
+        try:
+            from .adversarial_reviews import coverage_blocker
+            blocker = coverage_blocker(run, scope["role"], scope.get("item_id"))
+        except (WorkflowError, ValueError, TypeError, KeyError):
+            blocker = None
+        if blocker:
+            details["coverage"] = blocker
+            details["blocker_ids"] = blockers + ["coverage:" + code for code in blocker["reason_codes"]]
+            message += " (coverage: " + ", ".join(blocker["reason_codes"]) + ")"
     return WorkflowError("NO_ELIGIBLE_WORK", message, details)
 
 
