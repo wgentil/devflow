@@ -231,15 +231,19 @@ def refuse_project_supplied(host,launch,roots):
 
 
 def effective_codex_home(environment=None):
-    """Task 27h (ruling HA3): the realpath of the Codex home the app-server would use (CODEX_HOME, else ~/.codex)."""
+    """Task 27h (ruling HA3): the realpath of the Codex home the app-server would use (CODEX_HOME, else ~/.codex).
+    Round 3: the user's home is os.path.expanduser's, which on Windows is USERPROFILE (HOME is ignored there), the
+    profile directory Codex itself resolves; attach, refresh and refuse_codex_home all derive the home here."""
     environment=os.environ if environment is None else environment
     chosen=environment.get('CODEX_HOME') or os.path.join(os.path.expanduser('~'),'.codex')
     return os.path.realpath(os.path.expanduser(chosen))
 
 
-def codex_home_id(path):
-    """Task 27i-2 (ruling IB1): the stored identity of a Codex home, the sha256 of its realpath."""
-    return hashlib.sha256(path.encode('utf-8')).hexdigest()
+def codex_home_id(path, pathmod=os.path):
+    """Task 27i-2 (ruling IB1): the stored identity of a Codex home, the sha256 of its realpath. Round 3: normalized with
+    ``normcase`` first, so on Windows the case and separator spelling of the same directory give the same identity (an
+    identity on POSIX, where normcase changes nothing)."""
+    return hashlib.sha256(pathmod.normcase(path).encode('utf-8')).hexdigest()
 
 
 def codex_home_pin(environment=None):
@@ -273,12 +277,17 @@ def refreshed_pin(prior, host):
     return {'codex_home_id':found[0],'codex_home_shown':found[1]} if found else {}
 
 
-def _shown(path):
-    home=os.path.expanduser('~')
+def _shown(path, pathmod=os.path, home=None):
+    """``path`` with the user's home shown as ``~``. Round 3: the home prefix matches without regard to case where the
+    platform ignores it (normcase), and the shown form always uses "/" as its separator."""
+    home=pathmod.expanduser('~') if home is None else home
     if home and home!='~' and isinstance(path,str):
-        real=os.path.realpath(home)
+        real=pathmod.realpath(home)
+        seen=pathmod.normcase(path)
         for prefix in sorted({home,real},key=len,reverse=True):
-            if path==prefix or path.startswith(prefix+os.sep):return '~'+path[len(prefix):]
+            folded=pathmod.normcase(prefix).rstrip(pathmod.sep)
+            if seen==folded or seen.startswith(folded+pathmod.sep):
+                return '~'+path[len(folded):].replace(pathmod.sep,'/')
     return path
 
 
