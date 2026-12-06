@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 from .context import literal_repo_path
+from contextlib import contextmanager
 from .store import WorkflowError
 import subprocess
 from .subprocess_env import minimal_env
@@ -464,6 +465,24 @@ def _accept_refusal(code, message, **details):
     return NamedRejection(code, message, {k: v for k, v in details.items() if v is not None})
 
 
+@contextmanager
+def _repository_readable(repositories: dict):
+    """Task 27j round 1 (I3): git or a repository path that fails while `run accept` rebuilds the package or reads the
+    changed paths (prepare_review, git_paths) is ACCEPTANCE_REPOSITORY_UNREADABLE, naming the repositories and the cause:
+    the host repairs the repository (a missing or moved checkout, git that cannot run, an untracked path that leaves the
+    repository through a link), then runs accept again. A named refusal (WorkflowError) passes through unchanged."""
+    import subprocess
+    try:
+        yield
+    except WorkflowError:
+        raise
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        raise _accept_refusal('ACCEPTANCE_REPOSITORY_UNREADABLE', 'run accept could not read the reviewed repository: '
+                              + (str(exc)[:300] or type(exc).__name__),
+                              repo_ids=sorted(repositories), cause=type(exc).__name__,
+                              locations=sorted(str((v or {}).get('location')) for v in repositories.values())) from exc
+
+
 def acceptance_not_ready(run: dict, gates: dict, control_root=None):
     """Task 27j item 3 (CX5-F1): ACCEPTANCE_NOT_READY names why acceptance cannot run yet: the gate stage, every review
     scope whose coverage is not complete (stale after a later round, say), the open mandatory findings and the
@@ -525,7 +544,8 @@ def accept_requirements(run: dict, report: dict, repository_snapshots: dict, *, 
     from .reviews import prepare_review
     repo_inputs = {repo_id: {"location": value["location"], "base": value["base"], "head": value["head"]}
                    for repo_id, value in package.get("repositories", {}).items()}
-    current_package = prepare_review(run, "acceptance", repo_inputs, package.get("prior_findings", []))
+    with _repository_readable(repo_inputs):
+        current_package = prepare_review(run, "acceptance", repo_inputs, package.get("prior_findings", []))
     changed = acceptance_package_changes(package, current_package)
     if enforcement_version(run) is None and not changed:
         # Task 27h round 1: an unenforced run has no gate_status check of open mandatory findings here, so a finding
@@ -554,9 +574,10 @@ def accept_requirements(run: dict, report: dict, repository_snapshots: dict, *, 
                                   'heads', option='--repositories-json', repo_id=repo_id, head=value.get('head'))
         location = Path(value["location"])
         from .git_paths import git_paths
-        changed = set(git_paths(location, "diff", "--name-only", f"{value['base']}..{value['head']}"))
-        changed.update(git_paths(location, "diff", "--name-only", "HEAD"))
-        changed.update(git_paths(location, "ls-files", "--others", "--exclude-standard"))
+        with _repository_readable({repo_id: value}):
+            changed = set(git_paths(location, "diff", "--name-only", f"{value['base']}..{value['head']}"))
+            changed.update(git_paths(location, "diff", "--name-only", "HEAD"))
+            changed.update(git_paths(location, "ls-files", "--others", "--exclude-standard"))
         verified_snapshots[repo_id] = {"location": str(location), "head": value["head"],
                                        "changed_paths": sorted(changed)}
     required = {rid for item in run.get("plan", {}).get("work_items", []) for rid in item.get("requirement_ids", [])}

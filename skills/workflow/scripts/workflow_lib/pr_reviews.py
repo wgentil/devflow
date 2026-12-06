@@ -244,7 +244,9 @@ def require_enveloped_pr_package(package, *, reporting=False) -> None:
             'New PR review packages must carry the hosted-text envelope; prepare them with review pr-prepare.')
 
 
-def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict, *, control_root=None) -> dict:
+def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict, *, control_root=None, fresh=False) -> dict:
+    # ``fresh``: a review being recorded now (review record, a correction revalidation). The store re-runs this validator
+    # when it applies and replays a review.recorded event, without it, so a record made before a newer rule replays.
     # Reducers call this pure validator without a root. Live commands also guard
     # recording and operation responses before reaching the locked append guard.
     if control_root is not None:
@@ -395,8 +397,9 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
             from .store import WorkflowError
             raise WorkflowError('ADVERSARIAL_REVIEW_BLOCKED', 'Reviewer reports for enveloped PR packages may not '
                                 'include human_decision; the user records decisions with review pr-human-decision.')
-        from .adversarial_reviews import require_gate_fields  # task 27j (W9-F1): fresh records only
-        require_gate_fields(run,package,body)
+        if fresh:  # task 27j (W9-F1; round 1 C1): new records only, never the store's apply or replay
+            from .adversarial_reviews import require_gate_fields
+            require_gate_fields(run,package,body)
         validate_adversarial_review(run,package,body)
         from .oracle_acceptance import validate_oracle_acceptance
         body['semantic_approvals']=validate_oracle_acceptance(run,package,body)

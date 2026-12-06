@@ -1244,9 +1244,10 @@ def _coverage_recovery(blocker, context):
                            {'--input': {'schema': 'review-dispatch', 'role': role, 'package_hash': blocker.get('package_hash'),
                                         'perspective': perspective, **({'item_id': blocker['item_id']} if blocker.get('item_id') else {}),
                                         'needs': ['a new invocation_id']}},
-                           note='The ' + role + ' package exists and its reports are recorded, but coverage is not complete ('
-                                + ', '.join(reasons) + '): ' + why + '. Dispatch the ' + str(perspective) + ' perspective '
-                                'again and record exactly the report it returns.'))
+                           note='The ' + role + ' package exists, but coverage is not complete (' + ', '.join(reasons)
+                                + '): ' + why + '. Dispatch the ' + str(perspective) + ' perspective'
+                                + (' again' if perspective in (blocker.get('recorded_perspectives') or []) else '')
+                                + ' and record exactly the report it returns.'))
     if not out:
         out.append(command(['review', 'coverage', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<scope.json>'],
                            {'--input': {'role': role, **({'item_id': blocker['item_id']} if blocker.get('item_id') else {})}},
@@ -1800,6 +1801,20 @@ _acceptance_input_invalid.scope, _acceptance_input_invalid.ids, _acceptance_inpu
     'run', ('run_id', 'field', 'repo_id'), False)
 
 
+def _acceptance_repository_unreadable(details, context):
+    """Task 27j round 1 (I3): git or a repository path failed while run accept read the reviewed repositories."""
+    repos = ', '.join(str(r) for r in details.get('repo_ids') or []) or 'the reviewed repository'
+    return [_package_again({}, context, 'run accept could not read ' + repos + ' (' + str(details.get('cause') or 'error')
+                           + '). Repair the repository first: the checkout must exist at its recorded location, git must '
+                           'run there, and no untracked path may leave it through a link. Then prepare the acceptance '
+                           'package again, dispatch and record its review, and run accept with that package.',
+                           role='acceptance')]
+
+
+_acceptance_repository_unreadable.scope, _acceptance_repository_unreadable.ids, _acceptance_repository_unreadable.invariant = (
+    'run', ('run_id', 'repo_ids'), False)
+
+
 def _acceptance_package_stale(details, context):
     changed = [str(k) for k in details.get('changed') or []] if isinstance(details.get('changed'), list) else []
     return [_package_again(details, context, 'The acceptance package changed after it was prepared ('
@@ -1974,7 +1989,8 @@ RECOVERY = {
     'VERIFICATION_DECLARATION_MISSING': _declaration_missing, 'VERIFY_ARGV_UNBOUND': _argv_unbound,
     'VERIFY_ARGV_OUTSIDE_REPOSITORY': _argv_outside_repository, 'NATIVE_HOME_CHANGED': _native_home_changed,
     'ACCEPTANCE_PACKAGE_STALE': _acceptance_package_stale, 'ACCEPTANCE_NOT_READY': _acceptance_not_ready,
-    'ACCEPTANCE_REVIEW_REQUIRED': _acceptance_review_required, 'ACCEPTANCE_INPUT_INVALID': _acceptance_input_invalid, 'REVIEW_HEAD_NOT_VERIFIED': _review_head_not_verified,
+    'ACCEPTANCE_REVIEW_REQUIRED': _acceptance_review_required, 'ACCEPTANCE_INPUT_INVALID': _acceptance_input_invalid,
+    'ACCEPTANCE_REPOSITORY_UNREADABLE': _acceptance_repository_unreadable, 'REVIEW_HEAD_NOT_VERIFIED': _review_head_not_verified,
     'REVIEW_REVISION_ABBREVIATED': _review_revision_abbreviated, 'REVIEW_REPOSITORY_INCOMPLETE': _review_repository_incomplete,
     'REVIEW_TOOL_UNCONFIRMED': _review_tool_unconfirmed, 'IMPLEMENTER_MODEL_UNDECLARED': _implementer_model_undeclared,
     'REVIEW_PROPOSAL_NOT_ISSUED': _proposal_not_issued,

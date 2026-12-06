@@ -90,7 +90,13 @@ def correction_note(root, run, binding, correction_of):
                 'tool_available': True, 'model_invocation_id': correction_of,
                 **({'perspective': binding['perspective']} if binding.get('perspective') else {})}
     try:
-        record_review(run, binding.get('package_hash'), reviewer, report, control_root=root)
+        if role == 'pr':  # task 27j round 1 (I2): a PR report revalidates through the PR record path, fresh
+            from .pr_reviews import record_pr_review
+            record_pr_review(run, binding.get('package_hash'), reviewer,
+                             {**report, **({'perspective': binding['perspective']} if binding.get('perspective') else {})},
+                             control_root=root, fresh=True)
+        else:
+            record_review(run, binding.get('package_hash'), reviewer, report, control_root=root)
     except WorkflowError as exc:
         details = exc.details if isinstance(exc.details, dict) else {}
         field = details.get('field')

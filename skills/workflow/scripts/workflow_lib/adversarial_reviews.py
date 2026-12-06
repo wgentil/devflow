@@ -332,6 +332,7 @@ def coverage_blocker(subject,role,item_id=None,*,control_root=None,live=False):
         redo.add('code')
     return {'role':role,**({'item_id':item_id} if item_id else {}),'package_hash':package.get('package_hash'),
             'reason_codes':list(coverage.get('reason_codes') or []),'redispatch_perspectives':[p for p in PERSPECTIVES if p in redo],
+            'recorded_perspectives':sorted(set(coverage.get('effective') or {})),
             'blocking_findings':list(coverage.get('blocking_findings') or [])}
 
 

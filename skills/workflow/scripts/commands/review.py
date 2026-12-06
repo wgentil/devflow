@@ -445,7 +445,7 @@ def dispatch(parsed: argparse.Namespace) -> dict:
             snapshot = read_pr_snapshot(GithubClient(), run['pending_pr'],
                                         _hash(state['data'].get('governing_input_receipt', {})))
             validate_pr_snapshot(package, snapshot)
-            review = record_pr_review(run, parsed.package_hash, reviewer, report, control_root=root)
+            review = record_pr_review(run, parsed.package_hash, reviewer, report, control_root=root, fresh=True)
         else:
             review = record_review(run, parsed.package_hash, reviewer, report, control_root=root)
         response = transact(root, state["version"], operation_id,
