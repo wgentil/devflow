@@ -70,7 +70,8 @@ class ReportContract(unittest.TestCase):
         owned = fields_fixture.ReviewReportFieldsTests()
         self.addCleanup(owned.doCleanups)
         _, _, _, package, _, _ = owned.fixture()
-        self.assertEqual(package['report_contract'], report_contract())
+        # Task 27j (W9-F1): a branch package's contract states its own assessment_hash for risk_confirmation.
+        self.assertEqual(package['report_contract'], report_contract(package['role'], assessment=package['review_requirements']))
 
 
 if __name__ == '__main__':
