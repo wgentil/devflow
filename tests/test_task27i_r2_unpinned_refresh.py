@@ -32,7 +32,7 @@ class UnpinnedRefresh(unittest.TestCase):
         self.loaded = self.base / 'loaded.json'
         self.loaded.write_text(json.dumps(release_descriptor()))
         self.env = {key: value for key, value in os.environ.items() if key != 'CODEX_HOME'}
-        self.env['HOME'] = str(self.home)
+        self.env['HOME'] = self.env['USERPROFILE'] = str(self.home)  # Windows: expanduser reads USERPROFILE
 
     def refresh(self, host):
         state = host_state(str(self.project))
@@ -52,7 +52,7 @@ class UnpinnedRefresh(unittest.TestCase):
     def test_a_codex_refresh_pins_the_current_home_hashed(self):
         binding, out = self.refresh('codex')
         real = os.path.realpath(str(self.home / '.codex'))
-        self.assertEqual(binding.get('codex_home_id'), hashlib.sha256(real.encode('utf-8')).hexdigest())
+        self.assertEqual(binding.get('codex_home_id'), hashlib.sha256(os.path.normcase(real).encode('utf-8')).hexdigest())
         self.assertEqual(binding.get('codex_home_shown'), '~/.codex')
         self.assertNotIn('codex_home', binding)
         self.assertNotIn(str(self.home), out)

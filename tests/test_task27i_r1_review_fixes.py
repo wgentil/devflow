@@ -62,7 +62,7 @@ class LegacyHomePin(unittest.TestCase):
         state = host_state('/tmp/project')
         record = apply_host_event(state, 'attach', attachment('/tmp/project', codex_home=self.LEGACY))
         pin = native_models.refreshed_pin(record, 'codex')
-        self.assertEqual(pin['codex_home_id'], hashlib.sha256(self.LEGACY.encode()).hexdigest())
+        self.assertEqual(pin['codex_home_id'], hashlib.sha256(os.path.normcase(self.LEGACY).encode('utf-8')).hexdigest())
         self.assertNotIn(self.LEGACY, json.dumps(pin))
         refreshed = apply_host_event(state, 'attach', attachment('/tmp/project', refresh=True, revision=record['revision'],
                                                                  **pin))
@@ -94,7 +94,7 @@ class LegacyHomePin(unittest.TestCase):
         (base / 'home' / '.codex').mkdir(parents=True)
         bindings = {'b1': {'run_id': 'run', 'status': 'active', 'host': 'codex', 'codex_home': self.LEGACY}}
         environment = {k: v for k, v in os.environ.items() if k != 'CODEX_HOME'}
-        environment['HOME'] = str(base / 'home')
+        environment['HOME'] = environment['USERPROFILE'] = str(base / 'home')
         with mock.patch.dict(os.environ, environment, clear=True), \
                 mock.patch.object(native_models, '_temporary_roots', return_value=set()), \
                 self.assertRaises(WorkflowError) as caught:

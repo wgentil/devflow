@@ -71,7 +71,7 @@ class AttachPin(unittest.TestCase):
         self.loaded = self.base / 'loaded.json'
         self.loaded.write_text(json.dumps(release_descriptor()))
         self.env = {key: value for key, value in os.environ.items() if key != 'CODEX_HOME'}
-        self.env['HOME'] = str(self.home)
+        self.env['HOME'] = self.env['USERPROFILE'] = str(self.home)  # Windows: expanduser reads USERPROFILE
 
     def attach(self, **binding):
         request = attachment(str(self.project), **binding)
@@ -98,7 +98,7 @@ class AttachPin(unittest.TestCase):
         binding = read_state(self.root)['data']['host_bindings']['b1']
         real = os.path.realpath(str(self.home / '.codex'))
         self.assertEqual(binding.get('codex_home_shown'), '~/.codex')
-        self.assertEqual(binding.get('codex_home_id'), hashlib.sha256(real.encode('utf-8')).hexdigest())
+        self.assertEqual(binding.get('codex_home_id'), hashlib.sha256(os.path.normcase(real).encode('utf-8')).hexdigest())
         self.assertNotIn('codex_home', binding)
         expanded = {str(self.home).encode('utf-8'), os.path.realpath(str(self.home)).encode('utf-8')}
         for value in expanded:
@@ -133,16 +133,16 @@ class ChangedHome(unittest.TestCase):
     def pinned(self):
         real = os.path.realpath(str(self.first / '.codex'))
         return {'b1': {'run_id': 'run', 'status': 'active', 'host': 'codex',
-                       'codex_home_id': hashlib.sha256(real.encode('utf-8')).hexdigest(), 'codex_home_shown': '~/.codex'}}
+                       'codex_home_id': hashlib.sha256(os.path.normcase(real).encode('utf-8')).hexdigest(), 'codex_home_shown': '~/.codex'}}
 
     def test_the_same_home_passes(self):
-        self.refuse(self.pinned(), {'HOME': str(self.first)})
+        self.refuse(self.pinned(), {'HOME': str(self.first), 'USERPROFILE': str(self.first)})
 
     def test_another_codex_home_is_refused(self):
         other = self.base / 'elsewhere'
         other.mkdir()
         with self.assertRaises(WorkflowError) as caught:
-            self.refuse(self.pinned(), {'HOME': str(self.first), 'CODEX_HOME': str(other)})
+            self.refuse(self.pinned(), {'HOME': str(self.first), 'USERPROFILE': str(self.first), 'CODEX_HOME': str(other)})
         self.assertEqual((caught.exception.code, caught.exception.details['reason']), ('NATIVE_HOME_CHANGED', 'changed'))
         self.assertEqual(caught.exception.details['pinned_home'], '~/.codex')
 
@@ -150,17 +150,17 @@ class ChangedHome(unittest.TestCase):
         second = self.base / 'home-two'
         (second / '.codex').mkdir(parents=True)
         with self.assertRaises(WorkflowError) as caught:
-            self.refuse(self.pinned(), {'HOME': str(second)})
+            self.refuse(self.pinned(), {'HOME': str(second), 'USERPROFILE': str(second)})
         self.assertEqual(caught.exception.details['reason'], 'changed')
 
     def test_a_legacy_expanded_pin_still_compares(self):
         legacy = {'b1': {'run_id': 'run', 'status': 'active', 'host': 'codex',
                          'codex_home': os.path.realpath(str(self.first / '.codex'))}}
-        self.refuse(legacy, {'HOME': str(self.first)})
+        self.refuse(legacy, {'HOME': str(self.first), 'USERPROFILE': str(self.first)})
         second = self.base / 'home-two'
         (second / '.codex').mkdir(parents=True)
         with self.assertRaises(WorkflowError) as caught:
-            self.refuse(legacy, {'HOME': str(second)})
+            self.refuse(legacy, {'HOME': str(second), 'USERPROFILE': str(second)})
         self.assertEqual(caught.exception.details['reason'], 'changed')
 
 
@@ -185,7 +185,7 @@ class RefreshKeepsThePin(unittest.TestCase):
                                                                  codex_home_shown='~/other', refresh=True,
                                                                  revision=record['revision']))
         self.assertNotIn('codex_home', refreshed)
-        self.assertEqual(refreshed['codex_home_id'], hashlib.sha256(b'/pinned/home').hexdigest())
+        self.assertEqual(refreshed['codex_home_id'], hashlib.sha256(os.path.normcase('/pinned/home').encode('utf-8')).hexdigest())
         self.assertNotIn('/pinned/home', json.dumps(refreshed))
 
 if __name__ == '__main__':
