@@ -243,7 +243,8 @@ class RecordedDecision(unittest.TestCase):
         rows = [r for r in journal_records(h.root, 'run-1') if r['kind'] == 'red-evidence-decision']
         self.assertEqual(len(rows), 1, rows)
         self.assertEqual((rows[0]['item'], rows[0]['subject']), ('W1', 'B2'))
-        self.assertIn('accepted without RED', rows[0].get('disclosure', ''))
+        # Task 27j item 6 (M6-R1): no test review applied it, so it is disclosed as recorded, not applied.
+        self.assertIn('red-evidence decision recorded, not applied', rows[0].get('disclosure', ''))
 
 
 class ContractMerge(unittest.TestCase):
