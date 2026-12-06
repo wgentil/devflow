@@ -87,9 +87,21 @@ def inventory_hash(parsed):
     if request['repo_id'] not in (run.get('repositories') or {}):
         raise WorkflowError('INVALID_INPUT', 'repo_id must name a repository of the run.', {'reason': 'INVENTORY_REQUEST_INVALID'})
     inventory = {'paths': list(paths), 'governing_digest': run.get('governing_digest')}
-    return {'run_id': request['run_id'], 'repo_id': request['repo_id'], 'inventory': inventory,
-            'inventory_hash': digest(inventory), 'governing_digest': run.get('governing_digest'),
-            'authorization_needs': ['approved: true', 'actor_id', 'reason', 'inventory_hash', 'governing_digest']}
+    # Task 27j item 4: name the paths protect-inventory would refuse as uncommitted, before the person authorizes them.
+    from workflow_lib.run_preflight import uncommitted_paths
+    location = (run.get('repositories') or {}).get(request['repo_id'], {}).get('location')
+    try:
+        dirty = uncommitted_paths(Path(location), list(paths)) if location else []
+    except WorkflowError:
+        dirty = None
+    out = {'run_id': request['run_id'], 'repo_id': request['repo_id'], 'inventory': inventory,
+           'inventory_hash': digest(inventory), 'governing_digest': run.get('governing_digest'),
+           'authorization_needs': ['approved: true', 'actor_id', 'reason', 'inventory_hash', 'governing_digest'],
+           'uncommitted_paths': dirty if dirty is not None else list(paths)}
+    if dirty is None or dirty:
+        out['advisory'] = ('commit before protect-inventory: ' + ', '.join(out['uncommitted_paths'])
+                           + (' (git could not tell whether they are committed)' if dirty is None else ''))
+    return out
 
 
 def _dispatch(parsed, holder):

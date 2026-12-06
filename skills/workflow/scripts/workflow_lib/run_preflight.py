@@ -369,6 +369,11 @@ def effect_limits_pending(root: Path, run: dict) -> dict | None:
     return {**problem, 'severity': 'pending-human'}
 
 
+COMMIT_REQUIREMENT = ('Every path of the protected inventory, the approved spec pair included, must be committed: commit '
+                      'before protect-inventory (it refuses PROTECTED_PATHS_UNCOMMITTED otherwise). enforcement '
+                      'inventory-hash names any path still uncommitted.')
+
+
 def protection_inventory_pending(root: Path, data: dict, run: dict) -> list[dict]:
     """Task 27c F1c (AUT-4): each repository of an enforced run with no protected inventory yet, as a pending human step.
 
@@ -386,6 +391,8 @@ def protection_inventory_pending(root: Path, data: dict, run: dict) -> list[dict
                         f'Repository {repo_id} has no protected inventory: the person authorizes the exact governing '
                         'inventory with enforcement protect-inventory before extend-tests, RED or GREEN.', context),
              'severity': 'pending-human',
+             # Task 27j item 4: protect-inventory refuses PROTECTED_PATHS_UNCOMMITTED otherwise; said here, first.
+             'commit_requirement': COMMIT_REQUIREMENT,
              # Task 27i (P-F1): the read-only command that prints the inventory hash the person authorizes.
              'inventory_hash_argv': ['enforcement', 'inventory-hash', '--root', str(root), '--input', '<inventory-request.json>']}
             for repo_id in sorted(r for r in repositories if isinstance(r, str)) if repo_id not in declared]
