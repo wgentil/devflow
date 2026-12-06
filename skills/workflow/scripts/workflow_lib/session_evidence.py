@@ -346,8 +346,10 @@ def prepare(path,operation_id):
         package['adversarial_bindings']=adversarial_bindings(subject,{'role':'session'})
         package['review_inputs']=subject['review_contract']['request'].get('review_inputs',[])
         package['review_requirements']=assessment(subject,{'role':'session'})
-        from .adversarial_reviews import report_contract
+        from .adversarial_reviews import report_contract,risk_confirmation_contract
         package['report_contract']=report_contract('session')
+        # Task 27j (W9-F1): the session contract states this package's literal assessment_hash.
+        package['report_contract']['risk_confirmation']=risk_confirmation_contract(package['review_requirements'].get('assessment_hash'))
         from .adversarial_reviews import review_material
         package.update(review_material(subject,{'role':'session'}))
         package['risk_record']=subject.get('risk_assessments',{}).get(digest({'role':'session'}))
@@ -367,6 +369,10 @@ def record_review(path,report,operation_id):
     state=_read(path);observations=_live(state['subject'],diagnostic=True)
     package=state['subject'].get('review_packages',{}).get(report.get('package_hash'),{})
     need(package.get('protection_observations')==observations,'Protection observation changed since review preparation.')
+    from .review_policy import review_version
+    if review_version(state['subject']) is not None and package:  # task 27j (W9-F1): fresh records only
+        from .adversarial_reviews import require_gate_fields
+        require_gate_fields(state['subject'],{'role':'session',**package},{'role':'session',**report})
     from .storage_objects import read_object
     for oracle in report.get('test_oracles',[]):
         for key in ('red_proof_id','green_proof_id'):

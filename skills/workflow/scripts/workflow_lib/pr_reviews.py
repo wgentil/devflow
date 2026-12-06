@@ -132,7 +132,7 @@ def prepare_pr_review(run: dict, pr_snapshot: dict, repo: Path,
         body['review_inputs']=[{'repo_id':repo_id,'path':name} for name in sorted(body['changed_files'])]
         body['review_policy']=run['review_policy'];body['review_requirements']=assessment(run,{'role':'pr'})
         from .adversarial_reviews import report_contract
-        body['report_contract']=report_contract('pr')
+        body['report_contract']=report_contract('pr',assessment=body['review_requirements'])
         from .adversarial_reviews import review_material
         body.update(review_material(run,{'role':'pr'}))
         body['risk_record']=run.get('risk_assessments',{}).get(_hash({'role':'pr'}))
@@ -395,6 +395,8 @@ def record_pr_review(run: dict, package_hash: str, reviewer: dict, report: dict,
             from .store import WorkflowError
             raise WorkflowError('ADVERSARIAL_REVIEW_BLOCKED', 'Reviewer reports for enveloped PR packages may not '
                                 'include human_decision; the user records decisions with review pr-human-decision.')
+        from .adversarial_reviews import require_gate_fields  # task 27j (W9-F1): fresh records only
+        require_gate_fields(run,package,body)
         validate_adversarial_review(run,package,body)
         from .oracle_acceptance import validate_oracle_acceptance
         body['semantic_approvals']=validate_oracle_acceptance(run,package,body)

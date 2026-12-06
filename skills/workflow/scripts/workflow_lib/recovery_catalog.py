@@ -439,11 +439,28 @@ _FIELD_REDISPATCH = step(['review', 'dispatch', '--root', '$root', '--run-id', '
                          'own correction note to the reviewer\'s brief. Record exactly the report it returns.', then=RECORD_REVIEW)
 
 
+# Task 27j item 7: a refusal that names a field but no expected value (TEST_QUALITY_BLOCKED, ADVERSARIAL_REVIEW_BLOCKED) is
+# never a mechanical field: correction_note refuses it NOT_MECHANICAL, so its redispatch names no correction_of.
+_PLAIN_FIELD_REDISPATCH = step(['review', 'dispatch', '--root', '$root', '--run-id', '$run_id', '--input', '<dispatch.json>',
+                                '--operation-id', '$op:redispatch'],
+                               {'--input': {'schema': 'review-dispatch', 'perspective': '{perspective}',
+                                            'package_hash': '{package_hash}', 'fix': '{field}: {rule}',
+                                            'needs': ['a new invocation_id']}},
+                               'The {perspective} report breaks the rule for {field} ({rule}). The recorded report must be the '
+                               'reviewer\'s actual output, so dispatch the perspective again under a new invocation_id. '
+                               'No DevFlow correction note applies (this refusal states no expected value); the package\'s '
+                               'report_contract states the rule. Record exactly the report it returns.',
+                               then=RECORD_REVIEW)
+
+
 def report_field_redispatch(details, context):
     """Task 27c F6: a test-perspective report that breaks a named rule is cured by a new dispatch naming the field.
     Task 27i-3 item 5: the dispatch names the refused report's invocation (``correction_of``, from the refused command's
-    --model-invocation-id when it has one); DevFlow states the correction, so no expected value is relayed."""
+    --model-invocation-id when it has one); DevFlow states the correction, so no expected value is relayed. Task 27j item
+    7: only a refusal that states the expected value is a mechanical field; any other gets a plain redispatch."""
     ctx = _Ctx(context)
+    if 'expected' not in details:
+        return [_build(_PLAIN_FIELD_REDISPATCH, {'perspective': 'test', 'package_hash': '<package-hash>', **details}, ctx)]
     entries = [_build(_FIELD_REDISPATCH, {'perspective': 'test', 'package_hash': '<package-hash>', **details}, ctx)]
     argv = [a for a in (ctx.argv or []) if isinstance(a, str)]
     if '--model-invocation-id' in argv[:-1]:

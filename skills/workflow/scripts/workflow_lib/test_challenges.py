@@ -372,6 +372,29 @@ def _red_exemption(subject,contract,behavior,row,at,assertions):
     return found[0]
 
 
+def applicable_red_exemptions(subject,scope):
+    """Task 27j (M6-F2): ``{item_id: {behavior_id: {'approval_key', 'target_ids'}}}`` for the behaviors of ``scope``'s
+    contracts that ``_red_exemption`` accepts: the person's accept-without-red decision names all of the behavior's
+    targets, every target passes in the item's current GREEN, and no RED qualifies for them. The package lists these and
+    `review record` requires each one's row to cite its approval key."""
+    from .human_approvals import red_evidence_decision
+    from .implementation_contracts import selected_contracts
+    out={}
+    try:contracts=selected_contracts(subject,scope)
+    except (WorkflowError,KeyError,TypeError,AttributeError):return out
+    for contract in contracts:
+        item_id=((contract or {}).get('scope') or {}).get('item_id') if isinstance(contract,dict) else None
+        green=_current_green(subject,item_id) if item_id else None
+        if green is None:continue
+        outcomes=(green.get('integrity') or {}).get('outcomes') or {}
+        for behavior in contract.get('behaviors') or []:
+            targets=[t for t in (behavior.get('target_ids') or []) if isinstance(t,str)] if isinstance(behavior,dict) else []
+            found=red_evidence_decision(subject,item_id,behavior.get('id'),targets=targets) if targets else None
+            if not found or not all(outcomes.get(t)=='passed' for t in targets) or red_evidence(subject,green,targets)[0]:continue
+            out.setdefault(item_id,{})[behavior['id']]={'approval_key':found[0],'target_ids':list(targets)}
+    return out
+
+
 def _retained_covers(subject,item_id,token,current,runner,proof,targets):
     """Task 27i (ruling IA2): ``proof`` is a valid retained RED (task 27f G2, option A) for a RED being recorded under
     ``current``: a passed, fresh, versioned RED of an earlier attempt of this item whose bound test files and runner are

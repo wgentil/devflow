@@ -91,6 +91,60 @@ def refuse_deferred_question(review):
                  'means business intent is missing, which a deferred finding cannot carry.',details)
 
 
+def risk_confirmation_problem(confirmation,package):
+    """Task 27j: why ``confirmation`` is not the one review_coverage accepts for ``package`` (its exact rule), or None."""
+    if not isinstance(confirmation,dict):return 'missing'
+    expected=(package.get('review_requirements') or {}).get('assessment_hash')
+    if confirmation.get('assessment_hash')!=expected:return 'assessment_hash'
+    if confirmation.get('disposition') not in RISK_DISPOSITIONS:return 'disposition'
+    if not (isinstance(confirmation.get('reason'),str) and confirmation['reason'].strip()):return 'reason'
+    refs=confirmation.get('evidence_refs')
+    if not isinstance(refs,list) or 'package:'+str(package.get('package_hash')) not in refs:return 'evidence_refs'
+    if confirmation['disposition']=='raise':
+        extra=confirmation.get('required_perspectives')
+        if not isinstance(extra,list) or not extra or not set(extra).issubset(PERSPECTIVES):return 'required_perspectives'
+    return None
+
+
+def _gate_field_refusal(message,field,expected,rule,reason,review,package):
+    from .reviews import report_invalid
+    error=report_invalid(message,field=field,expected=expected,package_hash=package.get('package_hash'))
+    error.details.update(rule=rule,reason=reason,perspective=review.get('perspective'),role=package.get('role'))
+    return error
+
+
+def require_gate_fields(subject,package,review):
+    """Task 27j (W9-F1, M6-F2): refuse a passing report that leaves out, or gets wrong, a field its gate requires: the
+    risk_confirmation of a whole-scope code report (review_coverage) and the red_exemption of each behavior the package
+    lists in red_exemptions (validate_test_quality). A mechanical field refusal (REVIEW_REPORT_INVALID with the field and
+    the expected value), so the correction_of redispatch is the recovery. Fresh records only: replay never calls this."""
+    if review.get('verdict')!='pass':return
+    role=package.get('role') or review.get('role');perspective=review.get('perspective')
+    if perspective=='code' and role in WHOLE_SCOPE_ROLES and 'review_requirements' in package:
+        problem=risk_confirmation_problem(review.get('risk_confirmation'),package)
+        if problem:
+            expected={**risk_confirmation_shape((package.get('review_requirements') or {}).get('assessment_hash')),
+                      'evidence_refs':['package:'+str(package.get('package_hash'))]}
+            raise _gate_field_refusal('A passing '+str(role)+' code report needs risk_confirmation, which the coverage gate '
+                                      'requires ('+problem+' '+('is missing' if problem=='missing' else 'is not valid')+').',
+                                      'risk_confirmation',expected,'the risk_confirmation report_contract.risk_confirmation '
+                                      'states, with the exact assessment_hash and package evidence','RISK_CONFIRMATION_REQUIRED',
+                                      review,package)
+    if perspective=='test':
+        listed=package.get('red_exemptions') if isinstance(package.get('red_exemptions'),dict) else {}
+        quality=review.get('test_quality') if isinstance(review.get('test_quality'),dict) else {}
+        rows=[r for r in quality.get('behaviors') or [] if isinstance(r,dict)]
+        for item_id,behaviors in sorted(listed.items()):
+            for behavior_id,row in sorted((behaviors or {}).items()):
+                match=next((r for r in rows if r.get('id')==behavior_id and r.get('item_id',review.get('item_id'))==item_id),None)
+                if match is None or match.get('red_exemption')==row.get('approval_key'):continue
+                raise _gate_field_refusal('Behavior '+str(behavior_id)+' of '+str(item_id)+' has no RED and the person '
+                                          'accepted it without one; its row must cite that decision.',
+                                          'test_quality.behaviors['+str(behavior_id)+'].red_exemption',row.get('approval_key'),
+                                          'the approval_key package.red_exemptions lists for this behavior','RED_EXEMPTION_REQUIRED',
+                                          review,package)
+
+
 def normalized_findings(review):
     findings=review.get('findings');need(isinstance(findings,list),'Explicit structured findings required.',_named(review,'findings','a JSON array'))
     seen=set();result=[]
@@ -402,7 +456,27 @@ def publish_review_input(root,package):
         'instruction':'Read the complete value.package, including all repository diffs, inputs, proofs and obligations before assessment. Missing input blocks a pass.'}
 
 
-def report_contract(role=None):
+RISK_DISPOSITIONS=('confirmed','conservative','raise')
+# Task 27j (W9-F1): the report fields a review gate requires of one perspective beyond common_required, by role. The
+# package's report_contract states each with its exact shape and `review record` refuses a passing report without it.
+WHOLE_SCOPE_ROLES=('branch','pr','session')
+
+
+def risk_confirmation_shape(assessment_hash=None):
+    """The risk_confirmation the coverage gate accepts. ``assessment_hash``: the package's literal value, when known."""
+    return {'assessment_hash':assessment_hash if isinstance(assessment_hash,str) and assessment_hash else
+                'review_requirements.assessment_hash',
+            'disposition':'|'.join(RISK_DISPOSITIONS),'reason':'nonempty','evidence_refs':['package:<package_hash>'],
+            'required_perspectives':'raise only'}
+
+
+def risk_confirmation_contract(assessment_hash=None):
+    """Task 27j: report_contract.risk_confirmation: the shape a code report of a whole-scope review carries."""
+    return {'code':risk_confirmation_shape(assessment_hash)}
+
+
+def report_contract(role=None,assessment=None):
+    """``assessment``: the package's review_requirements, so the contract states its literal assessment_hash (task 27j)."""
     from .reviews import (REVIEW_VERDICTS,PR_VERDICTS,FINDING_SHAPE,PERSPECTIVES,RECORD_FIELDS,LINEAGE_RECORD_FIELDS,
                           RECORD_SHAPE,closure_contract)
     from .oracle_acceptance import TEST_ORACLE_FIELDS
@@ -430,8 +504,10 @@ def report_contract(role=None):
         'finding_lineage':{'finding_equivalences':'id, member_ids, exact finding_hashes, source_identity, same_failure (trigger/observed/expected), same_correction, reason, evidence_refs.',
             'finding_partitions':'id, canonical_id, groups covering every original member exactly once, exact finding_hashes, source_identity, reason, evidence_refs.',
             'finding_dispositions':'id, finding_id, exact finding_hash, source_identity, disposition rejected/deferred, reason, evidence_refs and approved authority_refs for rejection; no model waiver or unproved resolution.'},
-        'whole_scope_code':'risk_confirmation needs exact review_requirements.assessment_hash, disposition confirmed/conservative/raise, reason and package evidence; raising lists required_perspectives.',
         'limitations':'Unavailable or surviving required discrimination blocks pass. Missing business intent creates an actual question. Do not invent proof, decisions or execution.'}
+    if role in WHOLE_SCOPE_ROLES:
+        hash_=assessment.get('assessment_hash') if isinstance(assessment,dict) else None
+        contract['risk_confirmation']=risk_confirmation_contract(hash_)
     if role=='session':
         # Review F5 (27f round 1): a standalone session review keeps its test-quality rules but approves no oracles.
         contract['test_perspective'].pop('test_oracles')
@@ -516,7 +592,9 @@ def review_material(subject,scope):
         own=contracts.get('item:'+scope['item_id']) or {}
         marking={'carried_contracts':carried,'expected_behaviors':[[scope['item_id'],b.get('id')] for b in own.get('behaviors',[])
                                                                    if isinstance(b,dict)]}
-    return {**({'red_evidence':evidence} if evidence else {}),**marking,'finding_index':deepcopy(subject.get('finding_index',{})),
+    from .test_challenges import applicable_red_exemptions  # task 27j (M6-F2): what each test row must cite
+    exemptions=applicable_red_exemptions(subject,scope)
+    return {**({'red_evidence':evidence} if evidence else {}),**marking,**({'red_exemptions':exemptions} if exemptions else {}),'finding_index':deepcopy(subject.get('finding_index',{})),
         'verification_proofs':proofs,'implementation_contracts':contracts,
         'test_extensions':{key:deepcopy(value) for key,value in subject.get('test_extensions',{}).items() if not ids or key in ids},
         'fix_rationales':{key:deepcopy(value) for key,value in subject.get('fix_rationales',{}).items()

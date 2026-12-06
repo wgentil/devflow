@@ -327,7 +327,7 @@ def prepare_review(run: dict, role: str, repo_heads: dict,
         body['adversarial_bindings']=adversarial_bindings(run,scope)
         body['review_inputs']=review_inputs
         from .adversarial_reviews import report_contract
-        body['report_contract']=report_contract(role)
+        body['report_contract']=report_contract(role,assessment=assessment(run,scope))
         from .adversarial_reviews import review_material
         body.update(review_material(run,scope))
         if role in ('item','branch'):
@@ -504,7 +504,10 @@ def record_review(run: dict, package_hash: str, reviewer: dict, report: dict, *,
             review['model_invocation_id']=reviewer.get('model_invocation_id') or report['model_invocation_id']
         for key in ('risk_confirmation','diagnostic','test_quality','reviewed_inputs','review_input_ref','finding_equivalences','finding_partitions','finding_dispositions'):
             if key in report:review[key]=deepcopy(report[key])
-        if role!='acceptance':validate_adversarial_review(run,package,review)
+        if role!='acceptance':
+            from .adversarial_reviews import require_gate_fields  # task 27j (W9-F1): fresh records only
+            require_gate_fields(run,package,review)
+            validate_adversarial_review(run,package,review)
         else:
             from .adversarial_reviews import validate_acceptance_review
             from .review_authorizations import controlled_acceptance
