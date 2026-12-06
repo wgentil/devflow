@@ -185,7 +185,14 @@ def red_evidence(subject,green,targets):
     return qualifying,refused
 
 
-def _no_red_evidence(subject,green,row,targets,wrong,alternative,cited):
+def target_split(subject,green,behavior_targets):
+    """Task 27j item 5 (M6-F1): a behavior's targets, and those a qualifying RED shows failing by assertion under ``green``.
+    A red-evidence decision applies only to a behavior with none proven, naming all of its targets."""
+    targets=[t for t in behavior_targets or [] if isinstance(t,str)]
+    return {'behavior_target_ids':targets,'proven_target_ids':[t for t in targets if red_evidence(subject,green,[t])[0]]}
+
+
+def _no_red_evidence(subject,green,row,targets,wrong,alternative,cited,behavior_targets=None):
     """Task 27f side defect 1: the cited RED does not show a cited target failing. If another admissible RED does, the
     reviewer can cite it (a field refusal). If none does, no report can cure it: RED_EVIDENCE_UNAVAILABLE, whose recovery is
     the evidence step (a regression test in a new test file under unchanged RED-bound files), never a redispatch."""
@@ -201,6 +208,7 @@ def _no_red_evidence(subject,green,row,targets,wrong,alternative,cited):
         {'field':wrong+'.red_proof_id','rule':'a RED in which a cited target failed by assertion','perspective':'test',
          'reason':'RED_EVIDENCE_UNAVAILABLE','item_id':green.get('item_id'),'behavior_id':row.get('id'),
          'target_ids':list(targets),'red_proof_id':alternative.get('red_proof_id'),
+         **target_split(subject,green,behavior_targets if behavior_targets is not None else targets),
          'refused_reds':{str(k):v for k,v in sorted(refused.items(),key=lambda kv:str(kv[0]))}})
 
 
@@ -296,7 +304,7 @@ def validate_test_quality(subject:dict,package:dict,report:dict)->dict:
             if retained(red,green):  # task 27f G2 (option A): a retained RED of an earlier attempt, a separate path
                 validate_green_pair(own_red(subject,green).get('integrity',{}),green,verification)  # (iv) the current pair
                 problem=retained_red_refusal(subject,red,green)
-                if problem:_no_red_evidence(subject,green,row,relevant,wrong,alternative,{red.get('id'):problem})
+                if problem:_no_red_evidence(subject,green,row,relevant,wrong,alternative,{red.get('id'):problem},behavior.get('target_ids'))
             else:
                 validate_green_pair(red.get('integrity',{}),green,verification)
                 need(red['integrity']['source_identity']!=integrity['source_identity'],'Unchanged source does not demonstrate a corrected implementation defect.',
@@ -307,7 +315,7 @@ def validate_test_quality(subject:dict,package:dict,report:dict)->dict:
                  'Cite only targets this behavior asserts.',
                  field=wrong+'.target_ids',rule="nonempty, and each target_id one of this behavior's assertions[].target_id")
             if not _fails(red,relevant):
-                _no_red_evidence(subject,green,row,relevant,wrong,alternative,{})
+                _no_red_evidence(subject,green,row,relevant,wrong,alternative,{},behavior.get('target_ids'))
             for challenge_id in alternative.get('challenge_ids',[]):
                 challenge=subject.get('test_challenges',{}).get(challenge_id,{})
                 need(challenge.get('detected') is True and challenge.get('user_source_unchanged') is True,'Surviving relevant wrong behavior prevents a pass.',
@@ -475,6 +483,7 @@ def package_red_guard(subject,item_id):
                 'No reviewer can supply it, so no package is prepared; the person decides.',
                 {'field':'package','rule':'every contract behavior has RED evidence','perspective':'test',
                  'reason':'RED_EVIDENCE_UNAVAILABLE','item_id':item_id,'behavior_id':behavior.get('id'),'target_ids':targets,
+                 **target_split(subject,green,targets),
                  'refused_reds':{str(k):v for k,v in sorted(refused.items(),key=lambda kv:str(kv[0]))}})
 
 

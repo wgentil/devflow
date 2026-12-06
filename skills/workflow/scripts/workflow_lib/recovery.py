@@ -1471,6 +1471,26 @@ def _red_evidence_unavailable(details, context):
              'how to continue, for example redoing the item in a new run whose regression test is written in a new test '
              'file and proved RED before the fix, or stopping. Never remove implementation to manufacture a RED. For the '
              'next review-driven fix: put its regression test in a new test file (`build extend-tests`) before fixing.')
+    behavior_targets = [str(t) for t in details.get('behavior_target_ids') or [] if isinstance(t, str)]
+    proven = [str(t) for t in details.get('proven_target_ids') or [] if isinstance(t, str)]
+    if behavior_targets and proven:
+        # Task 27j item 5 (M6-F1): a decision applies only to a behavior with no RED-proven target, naming all of them, so
+        # the unproven targets move into a behavior of their own first (the contract route), and the decision follows.
+        unproven = [t for t in behavior_targets if t not in proven]
+        behavior = details.get('behavior_id') or '<behavior-id>'
+        note = ('Behavior ' + str(behavior) + ' mixes RED-proven targets (' + ', '.join(proven) + ') with unproven ones ('
+                + ', '.join(unproven) + '), and a red-evidence decision applies only to a behavior none of whose targets a '
+                'RED proves, naming all of them. First split the unproven targets into their own behavior: renew the '
+                'implementation contract with `review contract` (the clarification route for the item\'s behaviors). '
+                'The next package then asks the person to decide for the new behavior, with exactly those targets. ' + why)
+        renew = command(['review', 'contract', '--root', ctx.root, '--run-id', ctx.run_id, '--input', '<contract.json>',
+                         '--operation-id', ctx.op('contract-split', item)],
+                        {'--input': {'schema': 'implementation-contract', 'fix': 'split the unproven targets of behavior '
+                                     + str(behavior) + ' into a new behavior', 'behavior_id': behavior,
+                                     'split_target_ids': unproven, 'keep_target_ids': proven}}, note=note)
+        return [renew]  # the package guard then names the new behavior's decision, with its own targets
+    if behavior_targets:
+        details = {**details, 'target_ids': behavior_targets}  # the decision names every target of the behavior
     return [red_decision_entry(ctx, details, why)]
 
 
