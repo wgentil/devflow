@@ -1700,6 +1700,64 @@ def _package_again(details, context, why, role=None):
         note=why)
 
 
+def _acceptance_not_ready(details, context):
+    """Task 27j item 3 (CX5-F1): `run accept` before the gate reaches acceptance. Each open mandatory finding is closed
+    first (read it, correct it, review again); each review scope whose coverage is not complete (stale after a later
+    round, say) gets a new package and a review from every required perspective; then run accept again."""
+    ctx = _Ctx(context)
+    out = []
+    findings = [str(f) for f in details.get('blocking_findings') or [] if isinstance(f, (str, int))]
+    if findings:
+        out.append(command(['run', 'inspect', '--root', ctx.root, '--run-id', ctx.run_id],
+                           note='Open mandatory findings block acceptance: ' + ', '.join(findings) + '. Read each '
+                                "finding's requested_correction, make that correction (a new attempt of the affected item "
+                                'or `build extend-tests`), then review again: a finding closes only when a later review '
+                                'disposes of it as resolved, or the person decides it.'))
+    for scope in details.get('stale_reviews') or []:
+        if not isinstance(scope, dict) or scope.get('role') not in ('item', 'branch'):
+            continue
+        reasons = ', '.join(str(r) for r in scope.get('reason_codes') or []) or 'coverage incomplete'
+        out.append(_package_again(scope, context, 'The ' + scope['role'] + ' review'
+                                  + (' of ' + str(scope['item_id']) if scope.get('item_id') else '') + ' is not current ('
+                                  + reasons + '). Prepare its package again, dispatch every required perspective and '
+                                  'record each report, then run accept again.', role=scope['role']))
+    for item in details.get('unverified_items') or []:
+        out.append(command(['run', 'reverify', '--root', ctx.root, '--run-id', ctx.run_id, '--item', str(item),
+                            '--operation-id', ctx.op('reverify', str(item))],
+                           note='Item ' + str(item) + ' has no current proof: reverify it (GREEN, then run result), one '
+                                'item at a time.'))
+    if not out:
+        out.append(command(['run', 'status', '--root', ctx.root, '--run-id', ctx.run_id],
+                           note='The gate is at ' + str(details.get('stage')) + ', not acceptance: finish that stage first.'))
+    return out
+
+
+_acceptance_not_ready.scope, _acceptance_not_ready.ids, _acceptance_not_ready.invariant = (
+    'run', ('run_id', 'stage', 'blocking_findings', 'unverified_items'), False)
+
+
+def _acceptance_review_required(details, context):
+    return [_package_again(details, context, 'run accept binds a fresh, passing acceptance review of the package it names. '
+                           'Prepare the acceptance package, dispatch and record its review, then run accept with that '
+                           'package_hash.', role='acceptance')]
+
+
+_acceptance_review_required.scope, _acceptance_review_required.ids, _acceptance_review_required.invariant = (
+    'run', ('run_id', 'package_hash'), False)
+
+
+def _acceptance_input_invalid(details, context):
+    ctx = _Ctx(context)
+    option = details.get('option') if details.get('option') in ('--report-json', '--repositories-json') else '--report-json'
+    fix = {k: details[k] for k in ('field', 'requirement_ids', 'repo_ids', 'repo_id', 'head') if k in details}
+    return [command(ctx.rerun(), {option: {'fix': 'as the refusal message names', **fix}},
+                    note='Correct ' + option + ' as the refusal names, then run accept again.')]
+
+
+_acceptance_input_invalid.scope, _acceptance_input_invalid.ids, _acceptance_input_invalid.invariant = (
+    'run', ('run_id', 'field', 'repo_id'), False)
+
+
 def _acceptance_package_stale(details, context):
     changed = [str(k) for k in details.get('changed') or []] if isinstance(details.get('changed'), list) else []
     return [_package_again(details, context, 'The acceptance package changed after it was prepared ('
@@ -1873,7 +1931,8 @@ RECOVERY = {
     'REVIEWER_BRIEF_OVER_LIMIT': _limit_with_approval('review.reviewer_prompt_max_bytes'),
     'VERIFICATION_DECLARATION_MISSING': _declaration_missing, 'VERIFY_ARGV_UNBOUND': _argv_unbound,
     'VERIFY_ARGV_OUTSIDE_REPOSITORY': _argv_outside_repository, 'NATIVE_HOME_CHANGED': _native_home_changed,
-    'ACCEPTANCE_PACKAGE_STALE': _acceptance_package_stale, 'REVIEW_HEAD_NOT_VERIFIED': _review_head_not_verified,
+    'ACCEPTANCE_PACKAGE_STALE': _acceptance_package_stale, 'ACCEPTANCE_NOT_READY': _acceptance_not_ready,
+    'ACCEPTANCE_REVIEW_REQUIRED': _acceptance_review_required, 'ACCEPTANCE_INPUT_INVALID': _acceptance_input_invalid, 'REVIEW_HEAD_NOT_VERIFIED': _review_head_not_verified,
     'REVIEW_REVISION_ABBREVIATED': _review_revision_abbreviated, 'REVIEW_REPOSITORY_INCOMPLETE': _review_repository_incomplete,
     'REVIEW_TOOL_UNCONFIRMED': _review_tool_unconfirmed, 'IMPLEMENTER_MODEL_UNDECLARED': _implementer_model_undeclared,
     'REVIEW_PROPOSAL_NOT_ISSUED': _proposal_not_issued,

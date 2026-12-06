@@ -458,6 +458,37 @@ def acceptance_package_changes(stored: dict, rebuilt: dict) -> list:
     return changed
 
 
+def _accept_refusal(code, message, **details):
+    """Task 27j item 3 (CX5-F1): a named `run accept` refusal, still a ValueError for a caller that catches one."""
+    from .store import NamedRejection
+    return NamedRejection(code, message, {k: v for k, v in details.items() if v is not None})
+
+
+def acceptance_not_ready(run: dict, gates: dict, control_root=None):
+    """Task 27j item 3 (CX5-F1): ACCEPTANCE_NOT_READY names why acceptance cannot run yet: the gate stage, every review
+    scope whose coverage is not complete (stale after a later round, say), the open mandatory findings and the
+    unverified items, so the recovery renews exactly those reviews or closes exactly those findings."""
+    stale = []
+    from .review_policy import review_version
+    if review_version(run) is not None:
+        from .adversarial_reviews import review_coverage
+        scopes = [('item', row.get('id')) for row in (run.get('plan') or {}).get('work_items', []) if isinstance(row, dict)]
+        for role, item_id in scopes + [('branch', None)]:
+            try:
+                coverage = review_coverage(run, role, item_id, control_root=control_root)
+            except (WorkflowError, ValueError, TypeError, KeyError):
+                continue
+            if not coverage.get('complete'):
+                stale.append({'role': role, **({'item_id': item_id} if item_id else {}),
+                              'reason_codes': list(coverage.get('reason_codes') or [])})
+    stage = gates.get('underlying_stage', gates.get('stage'))
+    return _accept_refusal('ACCEPTANCE_NOT_READY', 'Acceptance requires current proofs, independent reviews and resolved '
+                           'mandatory findings (gate stage ' + str(stage) + ').', stage=stage,
+                           blocking_findings=list(gates.get('blocking_findings') or []),
+                           unverified_items=list(gates.get('unverified_items') or []), stale_reviews=stale,
+                           next_action=gates.get('next_action'))
+
+
 def accept_requirements(run: dict, report: dict, repository_snapshots: dict, *, control_root=None) -> dict:
     from .review_evidence import verify_current_evidence
     verify_current_evidence(control_root,run,{'acceptance'})
@@ -474,13 +505,14 @@ def accept_requirements(run: dict, report: dict, repository_snapshots: dict, *, 
         gates = gate_status(run, control_root=control_root, fingerprints=fingerprints)
         if (gates.get('underlying_stage', gates.get('stage')) not in {'acceptance', 'hardening', 'delivery'}
                 or gates.get('blocking_findings') or gates.get('unverified_items')):
-            raise ValueError('Acceptance requires current proofs, independent reviews and resolved mandatory findings.')
+            raise acceptance_not_ready(run, gates, control_root)
     package_hash = report.get("package_hash") if isinstance(report, dict) else None
     acceptance_reviews = run.get("reviews", {}).get("acceptance", [])
     if not package_hash or not any(review.get("package_hash") == package_hash and
                                    review.get("verdict") == "pass" and review.get("fresh", True)
                                    for review in acceptance_reviews):
-        raise ValueError("requirement acceptance must bind a fresh independent acceptance review")
+        raise _accept_refusal('ACCEPTANCE_REVIEW_REQUIRED', 'requirement acceptance must bind a fresh independent '
+                              'acceptance review', package_hash=package_hash)
     from .review_evidence import verify_review_evidence
     selected = next(review for review in reversed(acceptance_reviews) if review.get('package_hash') == package_hash and review.get('verdict') == 'pass' and review.get('fresh',True))
     verify_review_evidence(control_root,run,selected)
@@ -488,7 +520,8 @@ def accept_requirements(run: dict, report: dict, repository_snapshots: dict, *, 
     from .stored_records import require_package
     package = require_package(package)
     if not package or package.get("role") != "acceptance":
-        raise ValueError("acceptance review package is unavailable")
+        raise _accept_refusal('ACCEPTANCE_REVIEW_REQUIRED', 'acceptance review package is unavailable',
+                              package_hash=package_hash)
     from .reviews import prepare_review
     repo_inputs = {repo_id: {"location": value["location"], "base": value["base"], "head": value["head"]}
                    for repo_id, value in package.get("repositories", {}).items()}
@@ -511,12 +544,14 @@ def accept_requirements(run: dict, report: dict, repository_snapshots: dict, *, 
         raise NamedRejection('ACCEPTANCE_PACKAGE_STALE', 'acceptance review package is stale: ' + ', '.join(changed)
                              + ' changed after it was prepared', {'package_hash': package_hash, 'changed': changed})
     if set(repository_snapshots) != set(package.get("repositories", {})):
-        raise ValueError("acceptance repository snapshots must cover the reviewed repositories")
+        raise _accept_refusal('ACCEPTANCE_INPUT_INVALID', 'acceptance repository snapshots must cover the reviewed '
+                              'repositories', option='--repositories-json', repo_ids=sorted(package.get('repositories', {})))
     verified_snapshots = {}
     for repo_id, value in package.get("repositories", {}).items():
         supplied = repository_snapshots.get(repo_id, {})
         if supplied.get("head") != value.get("head") or literal_repo_path(supplied.get("location", "")) != literal_repo_path(value["location"]):
-            raise ValueError("acceptance repository snapshots differ from the reviewed heads")
+            raise _accept_refusal('ACCEPTANCE_INPUT_INVALID', 'acceptance repository snapshots differ from the reviewed '
+                                  'heads', option='--repositories-json', repo_id=repo_id, head=value.get('head'))
         location = Path(value["location"])
         from .git_paths import git_paths
         changed = set(git_paths(location, "diff", "--name-only", f"{value['base']}..{value['head']}"))
@@ -527,14 +562,17 @@ def accept_requirements(run: dict, report: dict, repository_snapshots: dict, *, 
     required = {rid for item in run.get("plan", {}).get("work_items", []) for rid in item.get("requirement_ids", [])}
     entries = report.get("requirements") if isinstance(report, dict) else None
     if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
-        raise ValueError("acceptance report must include a requirement array")
+        raise _accept_refusal('ACCEPTANCE_INPUT_INVALID', 'acceptance report must include a requirement array',
+                              option='--report-json', field='requirements')
     if {entry.get("id") for entry in entries} != required or len(entries) != len(required):
-        raise ValueError("acceptance must address every planned requirement exactly once")
+        raise _accept_refusal('ACCEPTANCE_INPUT_INVALID', 'acceptance must address every planned requirement exactly '
+                              'once', option='--report-json', field='requirements', requirement_ids=sorted(required))
     normalized = []
     for entry in entries:
         verdict, citations = entry.get("verdict"), entry.get("citations")
         if verdict not in {"MET", "NOT MET", "CANNOT VERIFY"} or not isinstance(citations, list):
-            raise ValueError("each requirement needs a supported verdict and citations list")
+            raise _accept_refusal('ACCEPTANCE_INPUT_INVALID', 'each requirement needs a supported verdict and citations '
+                                  'list', option='--report-json', field='requirements')
         if verdict == "MET" and (not citations or any(not isinstance(c, dict) or not _citation_valid(c, verified_snapshots)
                                                        for c in citations)):
             verdict = "NOT MET"
@@ -545,7 +583,8 @@ def accept_requirements(run: dict, report: dict, repository_snapshots: dict, *, 
     current = {entry["id"]: entry["verdict"] for entry in normalized}
     regressed = sorted(rid for rid in prior_met if current.get(rid) != "MET")
     if regressed:
-        raise ValueError(f"previously accepted requirements cannot regress silently: {regressed}")
+        raise _accept_refusal('ACCEPTANCE_INPUT_INVALID', f'previously accepted requirements cannot regress silently: '
+                              f'{regressed}', option='--report-json', field='requirements', requirement_ids=regressed)
     acceptance = {"schema_version": 2 if protection_receipts is not None else 1,
         "run_id": run.get("id"), "requirements": normalized, "package_hash": package_hash,
         "complete": all(entry["verdict"] == "MET" for entry in normalized),
