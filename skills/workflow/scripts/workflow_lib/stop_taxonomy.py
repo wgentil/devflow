@@ -1112,8 +1112,10 @@ def journal_records(root: Path, run_id: str) -> list:
                 # Task 27i (ruling IA2): the person's red-evidence decision for a behavior, disclosed in the report; it
                 # stays outside the AUT-10 list, so the run fails.
                 choice = subject.get('choice')
+                applied = choice == 'accept-without-red' and _exemption_applied(run, subject)
                 add(decision, subject.get('behavior_id') or digest_of(subject), subject.get('item_id'), choice=choice,
-                    disclosure=('accepted without RED: ' if choice == 'accept-without-red' else 'red-evidence decision ('
+                    disclosure=('accepted without RED: ' if applied else 'red-evidence decision recorded, not applied: '
+                                if choice == 'accept-without-red' else 'red-evidence decision ('
                                 + str(choice) + '): ') + 'behavior ' + str(subject.get('behavior_id')) + ' of '
                                + str(subject.get('item_id')) + ' (targets ' + ', '.join(str(t) for t in subject.get('target_ids') or []) + ')')
             elif decision and _authority(approval):
@@ -1125,6 +1127,23 @@ def journal_records(root: Path, run_id: str) -> list:
                 scope = question.get('scope')
                 add('reviewer-question-answer', record.get('id'), scope[0] if isinstance(scope, list) and len(scope) == 1 else None)
     return out
+
+
+def _exemption_applied(run: dict, subject: dict) -> bool:
+    """Task 27j item 6 (M6-R1): an accept-without-red decision was applied when a recorded passing test review cites its
+    approval key as the red_exemption of that item's behavior row (review record validated it then)."""
+    from .human_approvals import approval_key
+    key = approval_key('red-evidence-decision', subject)
+    for rows in (run.get('reviews') or {}).values():
+        for review in rows if isinstance(rows, list) else []:
+            if not isinstance(review, dict) or review.get('perspective') != 'test' or review.get('verdict') != 'pass':
+                continue
+            quality = review.get('test_quality') if isinstance(review.get('test_quality'), dict) else {}
+            for row in quality.get('behaviors') or []:
+                if (isinstance(row, dict) and row.get('red_exemption') == key and row.get('id') == subject.get('behavior_id')
+                        and row.get('item_id', review.get('item_id')) == subject.get('item_id')):
+                    return True
+    return False
 
 
 def _pending_questions(root: Path, run_id: str) -> list:
