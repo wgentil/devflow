@@ -62,6 +62,16 @@ class RunNext(unittest.TestCase):
         for entry in recovery:
             assert_entry_parses(self, entry)
 
+    def test_a_package_with_no_report_yet_is_not_described_as_recorded(self):
+        from workflow_lib.runs import no_eligible_work
+        subject, _ = walkthrough9()
+        subject['reviews'].pop('branch')  # round 1 (M5): the package exists, no branch report is recorded yet
+        error = no_eligible_work(subject)
+        recovery = attach(error.code, error.details, CTX)['recovery']
+        dispatch = [e for e in recovery if e['argv'][:2] == ['review', 'dispatch']]
+        self.assertEqual(len(dispatch), 4)
+        self.assertNotIn('reports are recorded', dispatch[0]['note'])
+
     def test_without_a_package_the_advice_is_still_to_prepare_one(self):
         from workflow_lib.runs import no_eligible_work
         subject, _ = walkthrough9()
@@ -92,7 +102,8 @@ class CoverageRequireComplete(unittest.TestCase):
         stop = {'run_id': 'r', 'reason_code': error.code, 'result': 'error', 'recovery': recovery,
                 'argv': ['review', 'coverage', '--root', '/control', '--run-id', 'r', '--input', 'scope.json',
                          '--require-complete']}
-        self.assertIn(classify_stop(stop, [])['class'], ('defect', 'agent-recovered', 'human-approval'))
+        # Round 1 (M4): with no later success it is an unresolved named stop, which the AUT-10 scorer counts as a defect.
+        self.assertEqual(classify_stop(stop, [])['class'], 'defect')
 
     def test_a_complete_scope_passes_and_the_parser_accepts_the_flag(self):
         import run as devflow_run

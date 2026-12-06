@@ -36,13 +36,19 @@ def old_pr_code_review():
     from workflow_lib.pr_reviews import record_pr_review
     subject, package, reports = AdversarialReviewTests().fixture('pr', envelope=True)
     code = next(r for r in reports if r['perspective'] == 'code')
+    # The package as pr_reviews prepares it carries review_requirements; the receipt and report bind that package.
+    package = subject['review_packages'][package['package_hash']]
+    package['review_requirements'] = api.assessment(subject, api.logical_scope('pr', None))
+    code['review_input_ref'] = api.review_input_id(package)
+    receipt = subject['model_receipts'][code['model_invocation_id']]
+    fact = api.expected_review_input_validation(package)
+    receipt['review_input_validation'] = {'before': fact, 'after': fact}
+    refused = {k: v for k, v in code.items() if k != 'risk_confirmation'}  # what the reviewer returned before 27j
+    receipt['review_report_hash'] = api.semantic_report_hash(refused)
     pristine = copy.deepcopy(subject)
-    stored = record_pr_review(subject, package['package_hash'], {
+    old = record_pr_review(subject, package['package_hash'], {  # recorded as pre-27j `review record` did: no gate check
         'role': 'pr', 'actor_id': code['actor_id'], 'invocation_ref': code['invocation_ref'],
-        'model_invocation_id': code['model_invocation_id'], 'tool_available': True}, code)
-    old = {k: v for k, v in stored.items() if k != 'risk_confirmation'}
-    pristine['review_packages'][package['package_hash']]['review_requirements'] = api.assessment(
-        pristine, api.logical_scope('pr', None))
+        'model_invocation_id': code['model_invocation_id'], 'tool_available': True}, refused)
     pristine['id'] = 'r'
     return pristine, package, code, old
 
@@ -92,6 +98,9 @@ class PrCorrection(unittest.TestCase):
                          ('risk_confirmation', 'REVIEW_REPORT_INVALID'))
         self.assertIn(run['review_packages'][package['package_hash']]['review_requirements']['assessment_hash'],
                       result['note'])
+        # The redispatch's receipt seals the corrected report (the fixture reuses the invocation's identity).
+        from workflow_lib.adversarial_reviews import semantic_report_hash
+        run['model_receipts'][code['model_invocation_id']]['review_report_hash'] = semantic_report_hash(code)
         recorded = record_pr_review(run, package['package_hash'], {
             'role': 'pr', 'actor_id': code['actor_id'], 'invocation_ref': code['invocation_ref'],
             'model_invocation_id': code['model_invocation_id'], 'tool_available': True}, code, fresh=True)

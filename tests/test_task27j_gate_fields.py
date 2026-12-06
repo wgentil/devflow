@@ -375,7 +375,7 @@ class GateFieldGuard(unittest.TestCase):
         stated = json.dumps(report_contract('item')['test_perspective']) + brief('item/test')
         for field in sorted(seen):
             with self.subTest(field=field):
-                self.assertIn(field, stated)
+                self.assertRegex(stated, r'\b' + re.escape(field) + r'\b')  # round 1 (M3): a whole word
 
 
 if __name__ == '__main__':
